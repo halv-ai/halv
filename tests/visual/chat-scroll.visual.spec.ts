@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ChatDeltaPayload } from "../../src/types.ts";
 import { openVisualState } from "./capture";
+import { useWebKitGtkShiftTab } from "./webkitGtkKeys";
 
 const JUMP = "Scroll to bottom";
 const PARAGRAPH = `${"The reply keeps growing while the reader looks at it. ".repeat(6)}\n\n`;
@@ -531,36 +532,42 @@ async function streamSmallDeltas(page: Page, conversationId: string) {
   await expect(page.getByText("word3 ")).toBeAttached();
 }
 
-test("Shift+Tab during a reply keeps the focused control in view", async ({ page }) => {
-  const { card, conversationId, jump, target } = await runCommands(page);
-  await card("pnpm test").locator("summary").focus();
-  await streamSmallDeltas(page, conversationId);
+// The Linux app gives Shift+Tab another key name.
+const SHIFT_TAB_ENGINES = ["", " (WebKitGTK key name)"];
 
-  const offScreen: string[] = [];
-  let inTranscript = 0;
-  for (let press = 1; press <= 12; press += 1) {
-    await page.keyboard.press("Shift+Tab");
-    // Two or more updates come before the place is read.
-    await page.waitForTimeout(250);
-    const focus = await target.evaluate((node) => {
-      const control = document.activeElement;
-      if (!control || !node.contains(control)) return null;
-      const view = node.getBoundingClientRect();
-      const box = control.getBoundingClientRect();
-      return {
-        name: control.getAttribute("aria-label") ?? control.textContent?.slice(0, 40),
-        visible: box.bottom > view.top && box.top < view.bottom,
-      };
-    });
-    if (!focus) continue;
-    inTranscript += 1;
-    if (!focus.visible) offScreen.push(`${press}: ${focus.name}`);
-  }
-  expect(inTranscript).toBeGreaterThan(6);
-  expect(offScreen).toEqual([]);
-  await expect(jump).toBeVisible();
-  expect(await fromEnd(target)).toBeGreaterThan(96);
-});
+for (const engine of SHIFT_TAB_ENGINES) {
+  test(`Shift+Tab during a reply keeps the focused control in view${engine}`, async ({ page }) => {
+    if (engine) await useWebKitGtkShiftTab(page);
+    const { card, conversationId, jump, target } = await runCommands(page);
+    await card("pnpm test").locator("summary").focus();
+    await streamSmallDeltas(page, conversationId);
+
+    const offScreen: string[] = [];
+    let inTranscript = 0;
+    for (let press = 1; press <= 12; press += 1) {
+      await page.keyboard.press("Shift+Tab");
+      // Two or more updates come before the place is read.
+      await page.waitForTimeout(250);
+      const focus = await target.evaluate((node) => {
+        const control = document.activeElement;
+        if (!control || !node.contains(control)) return null;
+        const view = node.getBoundingClientRect();
+        const box = control.getBoundingClientRect();
+        return {
+          name: control.getAttribute("aria-label") ?? control.textContent?.slice(0, 40),
+          visible: box.bottom > view.top && box.top < view.bottom,
+        };
+      });
+      if (!focus) continue;
+      inTranscript += 1;
+      if (!focus.visible) offScreen.push(`${press}: ${focus.name}`);
+    }
+    expect(inTranscript).toBeGreaterThan(6);
+    expect(offScreen).toEqual([]);
+    await expect(jump).toBeVisible();
+    expect(await fromEnd(target)).toBeGreaterThan(96);
+  });
+}
 
 // The browser can move the view before the app receives the scroll event.
 async function holdScrollEvents(target: Scroller) {
@@ -577,29 +584,32 @@ async function holdScrollEvents(target: Scroller) {
   return () => release.evaluate((resume) => resume());
 }
 
-test("Shift+Tab keeps Copy in view when the reply updates before the scroll event", async ({ page }) => {
-  const { card, emit, jump, target } = await runCommands(page);
-  await card("pnpm test").locator("summary").focus();
-  await emit({ kind: "delta", text: "First words. " });
-  await expect(page.getByText("First words.")).toBeAttached();
-  await twoFrames(page);
+for (const engine of SHIFT_TAB_ENGINES) {
+  test(`Shift+Tab keeps Copy in view when the reply updates before the scroll event${engine}`, async ({ page }) => {
+    if (engine) await useWebKitGtkShiftTab(page);
+    const { card, emit, jump, target } = await runCommands(page);
+    await card("pnpm test").locator("summary").focus();
+    await emit({ kind: "delta", text: "First words. " });
+    await expect(page.getByText("First words.")).toBeAttached();
+    await twoFrames(page);
 
-  const release = await holdScrollEvents(target);
-  for (let press = 0; press < 12 && (await fromEnd(target)) < 96; press += 1) {
-    await page.keyboard.press("Shift+Tab");
-  }
-  const copy = page.getByRole("button", { name: "Copy", exact: true }).and(page.locator(":focus"));
-  await expect(copy).toBeInViewport();
-  await emit({ kind: "delta", text: "More words." });
-  await expect(page.getByText("More words.")).toBeAttached();
-  await twoFrames(page);
-  expect(await jump.isVisible()).toBe(true);
-  await expect(copy).toBeInViewport({ timeout: 1 });
-  await release();
-  await twoFrames(page);
-  await expect(copy).toBeInViewport({ timeout: 1 });
-  await expect(jump).toBeVisible();
-});
+    const release = await holdScrollEvents(target);
+    for (let press = 0; press < 12 && (await fromEnd(target)) < 96; press += 1) {
+      await page.keyboard.press("Shift+Tab");
+    }
+    const copy = page.getByRole("button", { name: "Copy", exact: true }).and(page.locator(":focus"));
+    await expect(copy).toBeInViewport();
+    await emit({ kind: "delta", text: "More words." });
+    await expect(page.getByText("More words.")).toBeAttached();
+    await twoFrames(page);
+    expect(await jump.isVisible()).toBe(true);
+    await expect(copy).toBeInViewport({ timeout: 1 });
+    await release();
+    await twoFrames(page);
+    await expect(copy).toBeInViewport({ timeout: 1 });
+    await expect(jump).toBeVisible();
+  });
+}
 
 test("Find in task goes to its match during a reply", async ({ page }) => {
   const { conversationId, jump } = await runCommands(page);

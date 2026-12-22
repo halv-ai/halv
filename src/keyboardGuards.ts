@@ -38,6 +38,15 @@ export function handleDialogKey(event: DialogKeyEvent, onCancel: () => void): bo
   return ignoreHeldActivation(event);
 }
 
+/**
+ * True for Tab, with or without Shift. WebKitGTK gives Shift+Tab the name
+ * "Unidentified", because GTK has a different symbol for it. React corrects
+ * the name for its own handlers. A native listener must use this function.
+ */
+export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
+  return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
+}
+
 const dialogControls =
   ':is(a[href], button, input, select, textarea, summary, [tabindex]):not(:disabled, [hidden], [type="hidden"], [tabindex="-1"])';
 

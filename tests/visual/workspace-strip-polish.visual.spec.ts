@@ -7,6 +7,7 @@ import {
   tabKeys,
   tabTitles,
 } from "./workspaceTabsProbe";
+import { useWebKitGtkShiftTab } from "./webkitGtkKeys";
 
 // Stage S7 of ADR 0010 (parity polish of the strip, copied from Orca): drag
 // reorder with an insertion bar, the "› N more" overflow menu (issue #128),
@@ -446,6 +447,20 @@ test.describe("Ctrl+Tab and the workspace chords", () => {
   function switcher(page: Page) {
     return page.getByRole("listbox", { name: "Switch tabs" });
   }
+
+  test("Shift+Tab moves the switcher up with the WebKitGTK key name", async ({ page }) => {
+    await useWebKitGtkShiftTab(page);
+    await openWorkspaceTabsWithShells(page);
+    await openShells(page, 2);
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Tab");
+    await expect(switcher(page).getByRole("option", { selected: true })).toHaveText(/Terminal 1$/);
+    await page.keyboard.press("Shift+Tab");
+    await expect(switcher(page).getByRole("option", { selected: true })).toHaveText(/Terminal 2$/);
+    await page.keyboard.up("Control");
+    await expect(switcher(page)).toHaveCount(0);
+    await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 2");
+  });
 
   test("Ctrl+Tab lists recent tabs while Ctrl is down; the release shows the selection", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { answerInAcpChat, checkComposerChoice, connections, openAcpChoice, showChoice } from "./acpHarness";
+import { useWebKitGtkShiftTab } from "./webkitGtkKeys";
 
 type Harness = typeof import("../../src/harness/mock-ipc.ts");
 
@@ -182,6 +183,16 @@ test("the ACP agent's own modes show in the composer, switch, and follow the age
   await translated.click();
   await expect(page.getByRole("listbox", { name: "Modos do agente ACP" })).toBeVisible();
   await shot("acp-modes-menu-pt-BR.png");
+});
+
+test("Shift+Tab on the chip closes the ACP mode list with the WebKitGTK key name", async ({ page }, testInfo) => {
+  await useWebKitGtkShiftTab(page);
+  const { mode, menu } = await openModesChat(page, testInfo);
+  await mode("Ask").click();
+  await expect(menu).toBeVisible();
+  await mode("Ask").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(menu).toHaveCount(0);
 });
 
 test("the ACP mode list works from the keyboard and drops a refusal the agent later took back", async ({ page }, testInfo) => {

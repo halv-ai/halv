@@ -1,4 +1,5 @@
 import type { FeatureFlagName } from "./featureFlags";
+import { isTabKey } from "./keyboardGuards.ts";
 
 export type ShortcutCategory = "General" | "Task" | "Input" | "Workspace";
 
@@ -481,6 +482,7 @@ export function normalizeShortcutKey(key: string, code = "", physicalFallback = 
   if (normalizedCode === "bracketright" || key === "]") return "bracketright";
   if (normalizedCode === "backquote" || key === "`") return "backquote";
   if (key === " ") return "space";
+  if (isTabKey({ key, code })) return "tab";
   return key.toLowerCase();
 }
 

@@ -4,6 +4,7 @@ import {
   focusFirstEnabled,
   focusFirstLive,
   ignoreHeldActivationAfterFocusMove,
+  isTabKey,
   wrapDialogTab,
 } from "../src/keyboardGuards.ts";
 
@@ -92,6 +93,14 @@ test("dialog Tab wraps at either end and otherwise leaves native navigation alon
   assert.equal(ownerDocument.activeElement, middle);
   controls.length = 0;
   assert.equal(press(false), false);
+});
+
+test("a native listener reads Shift+Tab from the code when WebKitGTK gives no name", () => {
+  assert.equal(isTabKey({ key: "Tab", code: "Tab" }), true);
+  assert.equal(isTabKey({ key: "Unidentified", code: "Tab" }), true);
+  assert.equal(isTabKey({ key: "Unidentified", code: "KeyA" }), false);
+  // A layout can put another key on the place of Tab.
+  assert.equal(isTabKey({ key: "Escape", code: "Tab" }), false);
 });
 
 test("initial focus skips disabled controls and falls back to the dialog", () => {

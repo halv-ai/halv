@@ -304,3 +304,11 @@ test("a saved shortcut change does not recreate the terminal", () => {
   assert.match(source, /shortcutOverridesRef\.current = shortcutOverrides;/);
   assert.doesNotMatch(source, /\}, \[[^\]]*\bshortcutOverrides\b[^\]]*\]\);/);
 });
+
+test("Shift+Tab matches and records its chord with the WebKitGTK key name", () => {
+  const event = keyEvent("Unidentified", { code: "Tab", ctrlKey: true, shiftKey: true });
+  assert.equal(shortcutMatchesEvent(event, "ctrl+shift+tab", "Linux x86_64"), true);
+  assert.equal(shortcutMatchesEvent({ ...event, shiftKey: false }, "ctrl+tab", "Linux x86_64"), true);
+  assert.equal(shortcutFromKeyboardEvent(event, "Linux x86_64"), "mod+shift+tab");
+  assert.equal(shortcutMatchesEvent({ ...event, code: "KeyJ" }, "ctrl+shift+tab", "Linux x86_64"), false);
+});
