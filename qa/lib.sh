@@ -57,7 +57,7 @@ finish() {
   local why=$1 code=$2; trap - EXIT TERM
   shot final; ax nc > "$O/final.nc.jsonl" 2> "$O/final.nc.err"; echo "final tree: $(wc -l < "$O/final.nc.jsonl") rows $(head -c 300 "$O/final.nc.err")"
   [ -f "$O/app.log" ] && { echo "=== app log"; cat "$O/app.log"; }
-  lim 60 log show --last 18m --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter") AND (eventMessage CONTAINS "qaprobe" OR eventMessage CONTAINS "qa38nil2879")' > "$O/usernoted.log"; tail -30 "$O/usernoted.log" | cut -c1-400
+  lim 60 log show --last 30m --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter") AND (eventMessage CONTAINS "qaprobe" OR eventMessage CONTAINS "qa38nil2879")' > "$O/usernoted.log"; tail -30 "$O/usernoted.log" | cut -c1-400
   echo "RESULT: $why"; kill "$DOG" 2> /dev/null; [ -n "$V" ] && kill -INT "$V" 2> /dev/null; sleep 1; ls -la "$O"; exit "$code"
 }
 watchdog() { local me=$$; ( trap 'kill $S 2> /dev/null; exit' TERM; sleep "$1" & S=$!; wait $S; kill -TERM $me ) & DOG=$!; trap 'finish "stopped by the watchdog at step: $STEP" 1' TERM; trap 'finish "the script ended early at step: $STEP" 1' EXIT; }

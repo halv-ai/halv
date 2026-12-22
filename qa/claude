@@ -1,4 +1,4 @@
 #!/bin/bash
-# Fake Claude Code CLI: it only says that it is signed in, so the app leaves its connect screen.
+# Fake Claude Code CLI: signed in, no network. The chat turns of the app go to the stream-json fixture beside it.
 case "$1 $2" in "--version "*) echo "2.1.100 (Claude Code)"; exit;; "auth status") echo "Logged in (QA fixture)"; exit;; "auth login") exit 1;; esac
-echo "QA fixture"
+exec /usr/bin/python3 -I "$(dirname "$0")/fake-claude" "$@"
