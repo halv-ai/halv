@@ -329,6 +329,7 @@ for (const [name, fallback] of [["", false], [" through the hidden textarea", tr
     await expect(copy).toBeInViewport({ ratio: 1 });
     await twoFrames(page);
     expect(await fromEnd(target)).toBe(0);
+    const copied = await recordCopied(target);
     const gap = await copy.evaluate(
       async (button: HTMLElement, [id, payload]) => {
         const modulePath = "/src/harness/mock-ipc.ts";
@@ -357,7 +358,7 @@ for (const [name, fallback] of [["", false], [" through the hidden textarea", tr
       [conversationId, { kind: "delta", text: `\`\`\`text\n${lines("reply")}\`\`\`\n` }] as const,
     );
     expect(gap).toBeGreaterThanOrEqual(96);
-    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+    await expect.poll(copied).toBe(true);
     await twoFrames(page);
     expect(await fromEnd(target)).toBe(0);
     await expect(jump).toBeHidden();
@@ -392,6 +393,7 @@ for (const [name, timing] of Object.entries(LATE_OUTPUT)) {
     await expect(copy).toBeInViewport({ ratio: 1 });
     await twoFrames(page);
     expect(await fromEnd(target)).toBe(0);
+    const copied = await recordCopied(target);
     await copy.evaluate(
       async (button: HTMLElement, [id, payloads, when]) => {
         const modulePath = "/src/harness/mock-ipc.ts";
@@ -417,7 +419,7 @@ for (const [name, timing] of Object.entries(LATE_OUTPUT)) {
         timing,
       ] as const,
     );
-    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+    await expect.poll(copied).toBe(true);
     await expect(page.getByText("late 40")).toBeAttached();
     await twoFrames(page);
     expect(await fromEnd(target)).toBe(0);
@@ -706,8 +708,9 @@ test("a move up that the page makes after Copy keeps the follow", async ({ page 
     .getByRole("button", { name: "Copy", exact: true })
     .first();
   await expect(copy).toBeInViewport({ ratio: 1 });
+  const copied = await recordCopied(target);
   await copy.click();
-  await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+  await expect.poll(copied).toBe(true);
   // Later output after the press is followed.
   await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
   await twoFrames(page);
