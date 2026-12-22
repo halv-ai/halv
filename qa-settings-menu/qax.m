@@ -59,7 +59,7 @@ int main(int n, char **a) { @autoreleasepool {
     [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:NSApplicationActivateAllWindows];
     AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue); return 0;
   }
-  if ([c isEqual:@"menubar"] || [c isEqual:@"openmenu"] || [c isEqual:@"menupress"]) {
+  if ([c isEqual:@"menubar"] || [c isEqual:@"openmenu"] || [c isEqual:@"menupress"] || [c isEqual:@"menuframe"]) {
     // The first item of the menu bar is the Apple menu, the second is the app menu.
     CFTypeRef bar = NULL, tops = NULL, subs = NULL, items = NULL;
     if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar)) return 3;
@@ -73,6 +73,12 @@ int main(int n, char **a) { @autoreleasepool {
       AXUIElementCopyAttributeValue(e, kAXTitleAttribute, &t); AXUIElementCopyAttributeValue(e, kAXMenuItemCmdCharAttribute, &k); AXUIElementCopyAttributeValue(e, kAXMenuItemCmdModifiersAttribute, &m);
       NSDictionary *r = @{@"title": S((__bridge id)t), @"char": S((__bridge id)k), @"mods": @([S((__bridge id)m) intValue])};
       if ([c isEqual:@"menubar"]) puts([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:r options:0 error:nil] encoding:NSUTF8StringEncoding].UTF8String);
+      else if ([c isEqual:@"menuframe"]) {
+        if (n < 4 || ![r[@"title"] isEqual:@(a[3])]) continue;
+        CFTypeRef pv = NULL, sv = NULL; CGPoint p = {0, 0}; CGSize s = {0, 0}; AXUIElementCopyAttributeValue(e, kAXPositionAttribute, &pv); AXUIElementCopyAttributeValue(e, kAXSizeAttribute, &sv);
+        if (pv) AXValueGetValue(pv, kAXValueTypeCGPoint, &p); if (sv) AXValueGetValue(sv, kAXValueTypeCGSize, &s);
+        printf("%g %g %g %g\n", p.x, p.y, s.width, s.height); return 0;
+      }
       else if (n > 3 && [r[@"title"] isEqual:@(a[3])]) { printf("%d\n", AXUIElementPerformAction(e, kAXPressAction)); return 0; }
     }
     return [c isEqual:@"menubar"] ? 0 : 1;

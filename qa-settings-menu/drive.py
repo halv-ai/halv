@@ -268,12 +268,35 @@ def in_terminal():
     t = terminal(); pointer("click", wait(lambda: find("AXTextArea", "Terminal input"), 20, "terminal input"), .5); qax("text", "cat -v > ~/keys"); key(RETURN); time.sleep(1); f = focused()
     s = shoot(); snap("terminal-command-comma"); closed = close_settings(); time.sleep(1); f2 = focused(); qax("text", "x"); key(RETURN); key(2, "ctrl"); time.sleep(1.5)
     return t, {"focus": f, "Settings": s, "closed with Escape": closed, "focus after Escape": f2, "the program got": open(H + "/keys").read()}
-def panel():
+def panel(q="Open application settings"):
     """The palette opens the panel: macOS gives Cmd+Shift+/ to its Help menu."""
     front(); must("AXButton", "^Commands$"); time.sleep(1); qax("text", "shortcuts"); time.sleep(1.2); key(RETURN); time.sleep(1.5); find("AXButton", "^Close keyboard shortcuts$") or snap("no-shortcuts-panel")
     r = find("AXTextField", "") or next((x for x in tree() if x["role"] == "AXTextField"), None)
     if r: pointer("click", r)
-    qax("text", "Open application settings"); time.sleep(1.2)
+    qax("text", q); time.sleep(1.2)
+def search(q): pointer("click", next(x for x in tree() if x["role"] == "AXTextField")); key(KA, "cmd"); qax("text", q); time.sleep(1.2)
+def record(shown, code, mods, want):
+    """Clicks the recorder that shows a chord, presses a new one, and checks what the recorder shows."""
+    must("AXButton", shown); time.sleep(.6); key(code, mods); time.sleep(.8); ok = bool(find("AXButton", want)); check("the recorder takes " + want, ok, [n for r in tree() if r["role"] == "AXButton" for n in names(r) if re.search("[⌘⌃⌥⇧]", n) or "already" in n]); return ok
+def sidebar(t): return "closed" if find("AXButton", "^Expand sidebar$", t) else "open" if find("AXButton", "^Collapse sidebar$", t) else "?"
+def look():
+    t = tree(); return [bool(find("*", "^(Settings categories|Close settings)$", t)) or "Current version" in text(t), sidebar(t)]
+def both(code, mods, t=2.5):
+    """The changes of [Settings is open, sidebar] after one key press."""
+    front(); seen = [look()]; qax("key", code, mods); end = time.time() + t
+    while time.time() < end:
+        o = look()
+        if o != seen[-1]: seen.append(o)
+    return seen
+def click_item(label):
+    """Opens the app menu and clicks Settings… with the pointer."""
+    front(); qax("openmenu", pid()); time.sleep(1); f = qax("menuframe", pid(), "Settings…")[1]; snap(label); x, y, w, h = map(float, f.split()[-4:]); assert w > 10 and h > 5, f
+    qax("click", x + w / 2, y + h / 2); time.sleep(1.8); return f
+def got(code, mods):
+    """What a program in the focused terminal gets, and the changes of [Settings, sidebar]."""
+    qax("text", "cat -v > ~/keys"); key(RETURN); time.sleep(1); s = both(code, mods); f = focused(); close_settings(); qax("text", "x"); key(RETURN); key(2, "ctrl"); time.sleep(1.5); return {"changes": s, "focus": f, "the program got": open(H + "/keys").read()}
+def go(i): pointer("click", tabs()[i], .3); time.sleep(1.8)
+def visible(): return {"focus": focused(), "tabs": titles(), "Message on screen": bool(find("AXTextArea", "^Message$")), "terminal on screen": bool(find("AXTextArea", "Terminal input"))}
 def save(label): must("AXButton", "^Save shortcuts$"); time.sleep(1.5); snap(label)
 def leave_panel(): press("AXButton", "^Close keyboard shortcuts$", 4); time.sleep(1)
 
@@ -311,8 +334,47 @@ def after():
     panel(); s = shoot(); check("Cmd+Comma does nothing while the shortcuts panel is open", s == [False] and bool(find("AXButton", "^Close keyboard shortcuts$")), s); choose(); check("the menu item replaces the shortcuts panel with Settings", settings_open() and not find("AXButton", "^Close keyboard shortcuts$")); snap("panel-replaced"); check("the item has its key again", chord(item()) == (",", 0), chord(item())); close_settings(); alive("fix"); quit_()
 
 
+def swapped(where, focus_box=True):
+    """Settings on Ctrl+Comma, Toggle sidebar on Cmd+Comma: each key does its own action one time."""
+    if focus_box: pointer("click", wait(box, 15, "composer"))
+    a = sidebar(tree()); b = {"open": "closed", "closed": "open"}.get(a); f = focused()
+    s = both(COMMA, "ctrl"); snap(where + "-ctrl-comma"); check(where + ": Ctrl+Comma opens Settings one time and leaves the sidebar", s == [[False, a], [True, a]], {"focus": f, "changes": s}); check(where + ": Settings closes", close_settings())
+    s = both(COMMA, "cmd"); snap(where + "-cmd-comma"); check(where + ": Cmd+Comma changes the sidebar one time and leaves Settings closed", s == [[False, a], [False, b]], s)
+    s = both(COMMA, "cmd"); check(where + ": Cmd+Comma again puts the sidebar back", s == [[False, b], [False, a]], s)
+def ctrl():
+    put(DMG); world(); check("the default is Cmd+Comma", chord(item()) == (",", 0), chord(item()))
+    # 1. Settings on Ctrl+Comma and Cmd+Comma on another action.
+    panel(); record("^⌘,$", COMMA, "ctrl", "^⌃,$"); search("Show or hide the task sidebar"); snap("sidebar-row"); record("^⌘B$", COMMA, "cmd", "^⌘,$"); save("saved-swap"); leave_panel()
+    check("the item is there with no key", bool(item()) and not item()["char"], item()); menu_photo("menu-without-key"); swapped("composer")
+    s = both(11, "cmd"); check("the old Cmd+B does nothing", len(s) == 1, s)
+    t = terminal(); pointer("click", wait(lambda: find("AXTextArea", "Terminal input"), 20, "terminal input")); r = got(COMMA, "cmd"); check("terminal: Cmd+Comma does not open Settings", all(not x[0] for x in r["changes"]), r); r = got(COMMA, "ctrl"); check("terminal: Ctrl+Comma does not open Settings (the terminal keeps it)", all(not x[0] for x in r["changes"]), r); snap("terminal-swap")
+    n = click_item("menu-click-swap"); check("a click on the item without a key opens Settings", settings_open(), n); close_settings(); f = visible(); check("then the focus is in the terminal", "Terminal input" in (f["focus"] or []), f)
+    quit_(); r = early("early-swap"); check("after a restart the item has no key", r["menu item at the press"] is not None and not r["menu item at the press"][0] and bool(item()) and not item()["char"], r); check("an early Cmd+Comma does not open Settings", not r["Settings open"], r); snap("restart-swap")
+    go(0); swapped("after a restart")
+    # Reset of both.
+    panel("Show or hide the task sidebar"); must("AXButton", "^Reset$"); search("Open application settings"); snap("before-reset"); must("AXButton", "^Reset$"); time.sleep(.5); check("Reset shows Cmd+Comma", bool(find("AXButton", "^⌘,$"))); save("saved-reset"); leave_panel()
+    check("Reset puts Cmd+Comma back on the item", chord(item()) == (",", 0), chord(item())); menu_photo("menu-reset"); pointer("click", box()); s = shoot(); check("after Reset Cmd+Comma opens Settings one time", s == [False, True], s); close_settings(); s = both(COMMA, "ctrl"); check("after Reset Ctrl+Comma does nothing", len(s) == 1, s); a = sidebar(tree()); s = both(11, "cmd"); check("after Reset Cmd+B changes the sidebar", len(s) == 2 and s[1][1] != a and not s[1][0], s); both(11, "cmd")
+    # 2. Settings on Cmd+Shift+S.
+    panel(); record("^⌘,$", 1, "cmd,shift", "^⌘⇧S$|^⇧⌘S$"); save("saved-cmd-shift-s"); leave_panel(); check("the item shows Cmd+Shift+S", chord(item()) == ("S", 1), chord(item())); menu_photo("menu-cmd-shift-s")
+    pointer("click", box()); s = shoot(1, "cmd,shift"); snap("composer-cmd-shift-s"); check("composer: Cmd+Shift+S opens Settings one time", s == [False, True], s); close_settings(); s = shoot(); check("composer: Cmd+Comma does nothing", s == [False], s)
+    go(-1); pointer("click", wait(lambda: find("AXTextArea", "Terminal input"), 20, "terminal input")); s = shoot(1, "cmd,shift"); check("terminal: Cmd+Shift+S opens Settings one time", s == [False, True], s); close_settings()
+    panel(); must("AXButton", "^Reset$"); time.sleep(.5); save("saved-reset-2"); leave_panel(); check("Reset goes from Cmd+Shift+S to Cmd+Comma", chord(item()) == (",", 0), chord(item())); s = shoot(1, "cmd,shift"); check("after Reset Cmd+Shift+S does nothing", s == [False], s); s = shoot(); check("terminal: after Reset Cmd+Comma opens Settings one time", s == [False, True], s); close_settings()
+    # 3. The menu item, by pointer, and the focus after the panel closes.
+    for where, i, want in (("terminal", -1, "Terminal input"), ("composer", 0, "Message")):
+        go(i); pointer("click", wait(lambda: find("AXTextArea", want), 20, want)); f0 = focused()
+        for how in ("Escape", "Close button"):
+            click_item("menu-click-%s-%s" % (where, how)); o = settings_open(); (key(ESC) if how == "Escape" else must("AXButton", "^Close settings$")); time.sleep(1.5); f = visible(); snap("closed-%s-%s" % (where, how)); check("%s, %s: the item opens Settings and the focus comes back" % (where, how), o and not settings_open() and want in (f["focus"] or []), {"before": f0, "opened": o, "after": f})
+    quit_(); start("restored"); s = shoot(); check("no click after the start: Cmd+Comma opens Settings one time", s == [False, True], s); close_settings(); alive("ctrl")
+    # A film of the swap. It is evidence only; the checks above are the gate.
+    try:
+        go(0); panel(); record("^⌘,$", COMMA, "ctrl", "^⌃,$"); search("Show or hide the task sidebar"); record("^⌘B$", COMMA, "cmd", "^⌘,$"); save("film-saved"); leave_panel()
+        v = sp.Popen(["screencapture", "-v", "-V", "35", O + "/film.mov"], stdin=sp.DEVNULL); time.sleep(4); menu_photo("film-menu"); swapped("film"); v.wait(60)
+    except Exception as e: info("film", str(e))
+    quit_()
+
+
 os.makedirs(O, exist_ok=True)
-try: {"before": before, "after": after}[CASE]()
+try: {"before": before, "after": after, "ctrl": ctrl}[CASE]()
 except Exception as e:
     traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:4000])
 time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
