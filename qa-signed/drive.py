@@ -66,7 +66,7 @@ RETURN, ESC, KA, KG, KQ, COMMA = 36, 53, 0, 5, 12, 43
 def install(dmg, label):
     """Like a user: the DMG has the quarantine of a download, and Finder copies the app over the one that is there."""
     m = T + "/mnt"; os.makedirs(m, exist_ok=True)
-    cmd("xattr", "-w", "com.apple.quarantine", "0083;%x;Safari;8D3B0E52-0000-4000-8000-%012d" % (time.time(), time.time() % 1e12), dmg)
+    cmd("xattr", "-w", "com.apple.quarantine", "0083;%x;Safari;8D3B0E52-0000-4000-8000-%012d" % (int(time.time()), int(time.time())), dmg)
     c, out = cmd("hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", m, dmg, t=180); assert c == 0, out
     there = os.path.exists(APP)
     c, out = cmd("osascript", "-e", 'tell application "Finder" to duplicate (POSIX file "%s/Halv.app" as alias) to (POSIX file "/Applications" as alias) replacing yes' % m, t=180); how = "Finder"
