@@ -442,6 +442,29 @@ impl InFlightRequest {
     }
 }
 
+/// The registered request of a native turn. Drop clears it, so an early return
+/// cannot leave the conversation and its workspace busy.
+struct RegisteredRequest<'a> {
+    chat: &'a ChatManager,
+    conversation_id: String,
+    request: Arc<InFlightRequest>,
+}
+
+impl std::ops::Deref for RegisteredRequest<'_> {
+    type Target = Arc<InFlightRequest>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.request
+    }
+}
+
+impl Drop for RegisteredRequest<'_> {
+    fn drop(&mut self) {
+        self.chat
+            .clear_request(&self.conversation_id, &self.request);
+    }
+}
+
 impl ChatManager {
     pub fn new() -> Self {
         Self {
@@ -503,6 +526,25 @@ impl ChatManager {
         in_flight.insert(conversation_id.to_string(), request.clone());
         drop(truncating);
         Ok(request)
+    }
+
+    fn register_native_turn(
+        &self,
+        conversation_id: &str,
+        project: Option<&storage::Project>,
+        dispatch_id: Option<Uuid>,
+    ) -> Result<RegisteredRequest<'_>, String> {
+        let request = self.try_register_request_for_workspace(
+            conversation_id,
+            None,
+            project.map(|project| project.root_path.as_str()),
+            dispatch_id,
+        )?;
+        Ok(RegisteredRequest {
+            chat: self,
+            conversation_id: conversation_id.to_string(),
+            request,
+        })
     }
 
     pub(crate) fn is_in_flight(&self, conversation_id: &str) -> bool {
@@ -2019,6 +2061,25 @@ fn restricted_account(launch: &agent_sessions::ConversationLaunch) -> Result<Opt
     Ok(None)
 }
 
+/// Refuses a send that only an agent session can serve. Otherwise, removes the
+/// saved agent route, because the conversation now uses a native model.
+fn enter_native_route(
+    storage: &Storage,
+    conversation_id: &str,
+    stored_backend: Option<&str>,
+    launch: &agent_sessions::ConversationLaunch,
+) -> Result<(), String> {
+    if launch.needs_agent_session() {
+        return Err("A chosen account or a new session needs an agent session model.".to_string());
+    }
+    if stored_backend.is_some() {
+        storage
+            .set_conversation_agent_backend(conversation_id, None, None)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_send(
@@ -2296,43 +2357,20 @@ pub async fn chat_send(
             )
             .await;
         }
-        _ if launch.needs_agent_session() => {
-            return Err(
-                "A chosen account or a new session needs an agent session model."
-                    .to_string()
-                    .into(),
-            );
-        }
-        ConversationBackendRoute::Native if stored_backend.is_some() => {
-            storage
-                .set_conversation_agent_backend(&conversation_id, None, None)
-                .map_err(|error| error.to_string())?;
-        }
-        ConversationBackendRoute::Native => {}
+        ConversationBackendRoute::Native => enter_native_route(
+            storage.inner(),
+            &conversation_id,
+            stored_backend.as_deref(),
+            &launch,
+        )?,
     }
-    let request = chat.try_register_request_for_workspace(
-        &conversation_id,
-        None,
-        runtime
-            .project
-            .as_ref()
-            .map(|project| project.root_path.as_str()),
+    let (request, send) = begin_native_send(
+        chat.inner(),
+        storage.inner(),
+        extensions.inner(),
+        app.state::<PreferencesManager>().inner(),
+        runtime.project.as_ref(),
         dispatch_id,
-    )?;
-    let prior_messages = match storage.get_messages(&conversation_id) {
-        Ok(messages) => messages,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string().into());
-        }
-    };
-    if let Err(error) = validate_image_attachment_history(&prior_messages)
-        .and_then(|()| validate_new_attachments_against_history(&prior_messages, &attachments))
-    {
-        chat.clear_request(&conversation_id, &request);
-        return Err(error.into());
-    }
-    let user_message = match storage.insert_queued_message(
         NewMessage {
             conversation_id: &conversation_id,
             role: "user",
@@ -2345,33 +2383,13 @@ pub async fn chat_send(
         },
         &attachments,
         queue_head,
-    ) {
-        Ok(message) => message,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string().into());
-        }
-    };
-    let turn_id = user_message.id.clone();
-    request.set_turn(&turn_id, &user_message.id);
-    let messages = match storage.get_messages(&conversation_id) {
-        Ok(messages) => messages,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string().into());
-        }
-    };
-    if let Err(error) = validate_image_attachment_history(&messages) {
-        chat.clear_request(&conversation_id, &request);
-        return Err(error.into());
-    }
-    let project_context = match project_prompt_context_for_turn(&runtime, &messages) {
-        Ok(context) => context,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.into());
-        }
-    };
+    )?;
+    let NativeSendTurn {
+        turn_id,
+        messages,
+        inputs,
+    } = send;
+    let project_context = project_prompt_context_for_turn(&runtime, &messages)?;
     let referenced_files_context = build_referenced_files_context(
         runtime
             .project
@@ -2379,19 +2397,6 @@ pub async fn chat_send(
             .map(|project| Path::new(&project.root_path)),
         Some(&mentions),
     );
-    let selected_skill_context = extensions::selected_skill_instructions(
-        extensions.inner(),
-        runtime
-            .project
-            .as_ref()
-            .map(|project| Path::new(&project.root_path)),
-        runtime
-            .project
-            .as_ref()
-            .and_then(|project| project.trust_level.as_deref())
-            == Some("trusted"),
-        &text,
-    )?;
     run_registered_chat_turn(
         &app,
         chat.inner(),
@@ -2409,12 +2414,12 @@ pub async fn chat_send(
             project_root: runtime.project.map(|project| project.root_path),
             agent_mode_enabled: runtime.agent_mode_enabled,
             plan_mode: runtime.plan_mode,
-            ponytail_mode: app.state::<PreferencesManager>().ponytail()?,
+            ponytail_mode: inputs.ponytail_mode,
             project_context,
             conversation_context,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
-                selected_skill_context,
+                inputs.selected_skill_context,
             ),
             skipped_mentions: referenced_files_context.skipped_mentions,
         },
@@ -3148,22 +3153,17 @@ pub async fn chat_regenerate(
     let (request, retry) = begin_native_regenerate(
         chat.inner(),
         storage.inner(),
+        extensions.inner(),
+        app.state::<PreferencesManager>().inner(),
+        runtime.project.as_ref(),
         &conversation_id,
-        runtime
-            .project
-            .as_ref()
-            .map(|project| project.root_path.as_str()),
     )?;
     let NativeRegenerateTurn {
         turn_id,
-        user_content,
         messages,
+        inputs,
     } = retry;
-    let Some(last_user_message) = messages.iter().rev().find(|message| message.role == "user")
-    else {
-        chat.clear_request(&conversation_id, &request);
-        return Err("Cannot regenerate because no prior user message was found".to_string());
-    };
+    let last_user_message = last_native_user_message(&messages)?;
     let referenced_files_context = build_referenced_files_context(
         runtime
             .project
@@ -3171,27 +3171,7 @@ pub async fn chat_regenerate(
             .map(|project| Path::new(&project.root_path)),
         last_user_message.mentions.as_deref(),
     );
-    let project_context = match project_prompt_context_for_turn(&runtime, &messages) {
-        Ok(context) => context,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error);
-        }
-    };
-    let selected_skill_context = extensions::selected_skill_instructions(
-        extensions.inner(),
-        runtime
-            .project
-            .as_ref()
-            .map(|project| Path::new(&project.root_path)),
-        runtime
-            .project
-            .as_ref()
-            .and_then(|project| project.trust_level.as_deref())
-            == Some("trusted"),
-        &user_content,
-    )?;
-
+    let project_context = project_prompt_context_for_turn(&runtime, &messages)?;
     run_registered_chat_turn(
         &app,
         chat.inner(),
@@ -3209,12 +3189,12 @@ pub async fn chat_regenerate(
             project_root: runtime.project.map(|project| project.root_path),
             agent_mode_enabled: runtime.agent_mode_enabled,
             plan_mode: runtime.plan_mode,
-            ponytail_mode: app.state::<PreferencesManager>().ponytail()?,
+            ponytail_mode: inputs.ponytail_mode,
             project_context,
             conversation_context: None,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
-                selected_skill_context,
+                inputs.selected_skill_context,
             ),
             skipped_mentions: referenced_files_context.skipped_mentions,
         },
@@ -3223,62 +3203,135 @@ pub async fn chat_regenerate(
     .await
 }
 
+/// The skill instructions and the preference that a native turn reads before it
+/// starts.
+struct NativeTurnInputs {
+    selected_skill_context: Option<String>,
+    ponytail_mode: PonytailMode,
+}
+
+fn read_native_turn_inputs(
+    extensions: &ExtensionManager,
+    preferences: &PreferencesManager,
+    project: Option<&storage::Project>,
+    prompt: &str,
+) -> Result<NativeTurnInputs, String> {
+    Ok(NativeTurnInputs {
+        selected_skill_context: extensions::selected_skill_instructions(
+            extensions,
+            project.map(|project| Path::new(&project.root_path)),
+            project.and_then(|project| project.trust_level.as_deref()) == Some("trusted"),
+            prompt,
+        )?,
+        ponytail_mode: preferences.ponytail()?,
+    })
+}
+
+struct NativeSendTurn {
+    turn_id: String,
+    messages: Vec<StoredMessage>,
+    inputs: NativeTurnInputs,
+}
+
+/// Starts a send of a native chat. It reads the turn inputs before it saves
+/// the message, so a failed read does not leave a message without a reply.
+#[allow(clippy::too_many_arguments)]
+fn begin_native_send<'a>(
+    chat: &'a ChatManager,
+    storage: &Storage,
+    extensions: &ExtensionManager,
+    preferences: &PreferencesManager,
+    project: Option<&storage::Project>,
+    dispatch_id: Option<Uuid>,
+    message: NewMessage<'_>,
+    attachments: &[NewMessageAttachment],
+    queue_head: Option<storage::HeldQueueHead<'_>>,
+) -> Result<(RegisteredRequest<'a>, NativeSendTurn), String> {
+    let conversation_id = message.conversation_id;
+    let request = chat.register_native_turn(conversation_id, project, dispatch_id)?;
+    let prior_messages = storage
+        .get_messages(conversation_id)
+        .map_err(|error| error.to_string())?;
+    validate_image_attachment_history(&prior_messages)?;
+    validate_new_attachments_against_history(&prior_messages, attachments)?;
+    let inputs = read_native_turn_inputs(extensions, preferences, project, message.content)?;
+    let turn_id = storage
+        .insert_queued_message(message, attachments, queue_head)
+        .map_err(|error| error.to_string())?
+        .id;
+    request.set_turn(&turn_id, &turn_id);
+    let messages = storage
+        .get_messages(conversation_id)
+        .map_err(|error| error.to_string())?;
+    validate_image_attachment_history(&messages)?;
+    Ok((
+        request,
+        NativeSendTurn {
+            turn_id,
+            messages,
+            inputs,
+        },
+    ))
+}
+
 struct NativeRegenerateTurn {
     /// The ID of the new reply. The turn records its file changes under it.
     turn_id: String,
-    user_content: String,
     messages: Vec<StoredMessage>,
+    inputs: NativeTurnInputs,
+}
+
+fn last_native_user_message(messages: &[StoredMessage]) -> Result<&StoredMessage, String> {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")
+        .ok_or_else(|| "Cannot regenerate because no prior user message was found".to_string())
 }
 
 /// Starts a retry of the last reply of a native chat. The retry keeps the
 /// user message, so it cannot use that message ID as its turn ID: the turn
 /// that failed may already have a diff under it. The retry uses the ID that
 /// its reply will get, and keeps the user message as the anchor of its diff.
-/// On error, the request is cleared.
-fn begin_native_regenerate(
-    chat: &ChatManager,
+/// It reads the turn inputs before it deletes the reply. After a failed read,
+/// the user can still retry.
+fn begin_native_regenerate<'a>(
+    chat: &'a ChatManager,
     storage: &Storage,
+    extensions: &ExtensionManager,
+    preferences: &PreferencesManager,
+    project: Option<&storage::Project>,
     conversation_id: &str,
-    workspace_root: Option<&str>,
-) -> Result<(Arc<InFlightRequest>, NativeRegenerateTurn), String> {
-    let request =
-        chat.try_register_request_for_workspace(conversation_id, None, workspace_root, None)?;
-    let fail = |error: String| {
-        chat.clear_request(conversation_id, &request);
-        Err(error)
-    };
-    let user_content = match storage.delete_trailing_assistant(conversation_id) {
-        Ok(Some(content)) => content,
-        Ok(None) => {
-            return fail(
-                "Cannot regenerate because the conversation has no trailing assistant response"
-                    .to_string(),
-            );
-        }
-        Err(error) => return fail(error.to_string()),
-    };
-    let messages = match storage.get_messages(conversation_id) {
-        Ok(messages) => messages,
-        Err(error) => return fail(error.to_string()),
-    };
-    let Some(last_user_message) = messages.iter().rev().find(|message| message.role == "user")
-    else {
-        return fail("Cannot regenerate because no prior user message was found".to_string());
-    };
+) -> Result<(RegisteredRequest<'a>, NativeRegenerateTurn), String> {
+    let request = chat.register_native_turn(conversation_id, project, None)?;
+    let prior_messages = storage
+        .get_messages(conversation_id)
+        .map_err(|error| error.to_string())?;
+    let prompt = &last_native_user_message(&prior_messages)?.content;
+    let inputs = read_native_turn_inputs(extensions, preferences, project, prompt)?;
+    let user_content = storage
+        .delete_trailing_assistant(conversation_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| {
+            "Cannot regenerate because the conversation has no trailing assistant response"
+                .to_string()
+        })?;
+    let messages = storage
+        .get_messages(conversation_id)
+        .map_err(|error| error.to_string())?;
+    let last_user_message = last_native_user_message(&messages)?;
     if user_content.trim().is_empty() && last_user_message.attachments.is_empty() {
-        return fail("Cannot regenerate because no prior user message was found".to_string());
+        return Err("Cannot regenerate because no prior user message was found".to_string());
     }
-    if let Err(error) = validate_image_attachment_history(&messages) {
-        return fail(error);
-    }
+    validate_image_attachment_history(&messages)?;
     let turn_id = storage::new_uuid_v4();
     request.set_turn(&turn_id, &last_user_message.id);
     Ok((
         request,
         NativeRegenerateTurn {
             turn_id,
-            user_content,
             messages,
+            inputs,
         },
     ))
 }
@@ -3422,7 +3475,7 @@ async fn run_registered_chat_turn(
     sidecar: &SidecarManager,
     extensions: &ExtensionManager,
     mut turn: PreparedChatTurn,
-    request: Arc<InFlightRequest>,
+    request: RegisteredRequest<'_>,
 ) -> Result<ChatSendResponse, String> {
     let headroom_project = gui_turn_headroom_project(&turn.conversation_id, &turn.turn_id);
     let rtk_database_path = exec::rtk_gui_turn_database_path(&turn.turn_id);
@@ -3566,7 +3619,7 @@ async fn run_registered_chat_turn(
             }
         }
     };
-    chat.clear_request(&turn.conversation_id, &request);
+    drop(request);
     crate::auth::wake_savings_reporter();
     response
 }
@@ -19424,6 +19477,216 @@ mod tests {
         (fixture, root, db_path, storage, conversation)
     }
 
+    fn begin_retry<'a>(
+        chat: &'a ChatManager,
+        storage: &Storage,
+        preferences: &PreferencesManager,
+        conversation: &str,
+    ) -> Result<(RegisteredRequest<'a>, NativeRegenerateTurn), String> {
+        let project = storage.project_for_conversation(conversation).unwrap();
+        begin_native_regenerate(
+            chat,
+            storage,
+            &ExtensionManager::default(),
+            preferences,
+            project.as_ref(),
+            conversation,
+        )
+    }
+
+    fn begin_send<'a>(
+        chat: &'a ChatManager,
+        storage: &Storage,
+        preferences: &PreferencesManager,
+        conversation: &str,
+    ) -> Result<(RegisteredRequest<'a>, NativeSendTurn), String> {
+        let project = storage.project_for_conversation(conversation).unwrap();
+        begin_native_send(
+            chat,
+            storage,
+            &ExtensionManager::default(),
+            preferences,
+            project.as_ref(),
+            None,
+            NewMessage {
+                conversation_id: conversation,
+                role: "user",
+                content: "Use $probe here",
+                model: Some(DEFAULT_MODEL),
+                input_tokens: None,
+                output_tokens: None,
+                error: false,
+                mentions: None,
+            },
+            &[],
+            None,
+        )
+    }
+
+    fn assert_not_busy(chat: &ChatManager, conversation: &str, root: &Path) {
+        assert!(!chat.is_in_flight(conversation));
+        let other = chat
+            .try_register_request_for_workspace("other-conversation", None, root.to_str(), None)
+            .expect("the workspace should be free");
+        chat.clear_request("other-conversation", &other);
+    }
+
+    fn trusted_skill_fixture(prefix: &str) -> (PathBuf, PathBuf, Storage, String, PathBuf) {
+        let (fixture, root, _db_path, storage, conversation) = retry_fixture(prefix);
+        let project = storage
+            .project_for_conversation(&conversation)
+            .unwrap()
+            .unwrap();
+        storage.set_project_trust(project.id, "trusted").unwrap();
+        let skill = root.join(".agents/skills/probe/SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill,
+            "---\nname: probe\ndescription: Probe\n---\nPROBE_BODY\n",
+        )
+        .unwrap();
+        (fixture, root, storage, conversation, skill)
+    }
+
+    #[test]
+    fn a_native_send_that_cannot_read_its_inputs_leaves_nothing_busy() {
+        let (fixture, root, storage, conversation, skill) =
+            trusted_skill_fixture("halv-send-input-error");
+        let chat = ChatManager::new();
+        let preferences = TestPreferences::new("send-input-error");
+        let poisoned = TestPreferences::new("send-input-error-poisoned");
+        poisoned.poison();
+        let valid_skill = std::fs::read(&skill).unwrap();
+
+        std::fs::write(&skill, [0xff, 0xfe]).unwrap();
+        let error = begin_send(&chat, &storage, &preferences, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.contains("failed to read skill"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+
+        std::fs::write(&skill, valid_skill).unwrap();
+        let error = begin_send(&chat, &storage, &poisoned, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.contains("poisoned"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+        assert!(storage.get_messages(&conversation).unwrap().is_empty());
+
+        let (request, send) = begin_send(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(chat.is_in_flight(&conversation));
+        assert_eq!(send.messages.len(), 1);
+        assert_eq!(send.turn_id, send.messages[0].id);
+        assert!(send
+            .inputs
+            .selected_skill_context
+            .unwrap()
+            .contains("PROBE_BODY"));
+        // A later error in the command drops the request in the same way.
+        drop(request);
+        assert_not_busy(&chat, &conversation, &root);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn a_native_retry_that_cannot_read_its_inputs_leaves_nothing_busy_and_keeps_the_reply() {
+        let (fixture, root, storage, conversation, skill) =
+            trusted_skill_fixture("halv-retry-input-error");
+        let chat = ChatManager::new();
+        let preferences = TestPreferences::new("retry-input-error");
+        let poisoned = TestPreferences::new("retry-input-error-poisoned");
+        poisoned.poison();
+        let valid_skill = std::fs::read(&skill).unwrap();
+        drop(begin_send(&chat, &storage, &preferences, &conversation).unwrap());
+        finish_turn_with_error(
+            &RecordingEmitter::default(),
+            &storage,
+            &conversation,
+            None,
+            "first failure",
+        );
+        let roles = || {
+            storage
+                .get_messages(&conversation)
+                .unwrap()
+                .into_iter()
+                .map(|message| message.role)
+                .collect::<Vec<_>>()
+        };
+
+        std::fs::write(&skill, [0xff, 0xfe]).unwrap();
+        let error = begin_retry(&chat, &storage, &preferences, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.contains("failed to read skill"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+        assert_eq!(roles(), ["user", "assistant"]);
+
+        std::fs::write(&skill, valid_skill).unwrap();
+        let error = begin_retry(&chat, &storage, &poisoned, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.contains("poisoned"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+        assert_eq!(roles(), ["user", "assistant"]);
+
+        let (request, retry) = begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(chat.is_in_flight(&conversation));
+        assert_eq!(roles(), ["user"]);
+        assert!(retry
+            .inputs
+            .selected_skill_context
+            .unwrap()
+            .contains("PROBE_BODY"));
+        drop(request);
+        assert_not_busy(&chat, &conversation, &root);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn the_native_route_accepts_a_dispatch_id_and_refuses_a_chosen_account() {
+        let (fixture, _root, _db_path, storage, conversation) = retry_fixture("halv-native-route");
+        storage
+            .set_conversation_agent_backend(&conversation, Some("claude_session"), Some("sonnet"))
+            .unwrap();
+        let stored_backend = || storage.conversation_agent_backend(&conversation).unwrap().0;
+
+        let chosen_account = agent_sessions::ConversationLaunch {
+            account_id: Some("account-1".to_string()),
+            dispatch_id: Some(Uuid::new_v4()),
+            ..Default::default()
+        };
+        let error = enter_native_route(
+            &storage,
+            &conversation,
+            stored_backend().as_deref(),
+            &chosen_account,
+        )
+        .unwrap_err();
+        assert!(error.contains("needs an agent session model"), "{error}");
+        assert_eq!(stored_backend().as_deref(), Some("claude_session"));
+
+        let ordinary_send = agent_sessions::ConversationLaunch {
+            dispatch_id: Some(Uuid::new_v4()),
+            ..Default::default()
+        };
+        enter_native_route(
+            &storage,
+            &conversation,
+            stored_backend().as_deref(),
+            &ordinary_send,
+        )
+        .unwrap();
+        assert_eq!(stored_backend(), None);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
     #[test]
     fn the_tool_calls_of_a_turn_stay_after_the_next_turn_starts() {
         let (fixture, root, _db_path, storage, conversation) = retry_fixture("halv-tool-history");
@@ -19511,6 +19774,7 @@ mod tests {
         let workspace = root.to_str().map(ToString::to_string);
         let chat = ChatManager::new();
         let emitter = RecordingEmitter::default();
+        let preferences = TestPreferences::new("retry-diff");
 
         // A send uses its user message as the turn ID, as chat_send does.
         let (control_turn, request) = register_direct_shell_request_in_workspace(
@@ -19567,10 +19831,12 @@ mod tests {
         );
         chat.clear_request(&conversation, &request);
 
-        let (request, retry) =
-            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+        let (request, retry) = begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
         assert_ne!(retry.turn_id, send_turn);
-        assert_eq!(retry.user_content, "QA_RETRY change retry.txt");
+        assert_eq!(
+            last_native_user_message(&retry.messages).unwrap().content,
+            "QA_RETRY change retry.txt"
+        );
         assert_eq!(
             request.turn_anchor_message_id().as_deref(),
             Some(send_turn.as_str())
@@ -19593,7 +19859,7 @@ mod tests {
             Some(&retry.turn_id),
             "QA finished retry successfully.",
         );
-        chat.clear_request(&conversation, &request);
+        drop(request);
 
         // Restart: every row comes back from the database file.
         drop(storage);
@@ -19680,6 +19946,7 @@ mod tests {
         let workspace = root.to_str().map(ToString::to_string);
         let chat = ChatManager::new();
         let emitter = RecordingEmitter::default();
+        let preferences = TestPreferences::new("second-retry-diff");
 
         let (send_turn, request) = register_direct_shell_request_in_workspace(
             &chat,
@@ -19695,7 +19962,7 @@ mod tests {
         chat.clear_request(&conversation, &request);
 
         let (request, first_retry) =
-            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+            begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
         run_in_flight_edit(
             &emitter,
             &chat,
@@ -19714,13 +19981,13 @@ mod tests {
             Some(&first_retry.turn_id),
             "QA provider failed after the patch",
         );
-        chat.clear_request(&conversation, &request);
+        drop(request);
         let failed_reply = storage.get_messages(&conversation).unwrap();
         assert_eq!(failed_reply[1].id, first_retry.turn_id);
         assert!(failed_reply[1].error);
 
         let (request, second_retry) =
-            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+            begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
         assert_ne!(second_retry.turn_id, first_retry.turn_id);
         run_in_flight_edit(
             &emitter,
@@ -19740,7 +20007,7 @@ mod tests {
             Some(&second_retry.turn_id),
             "QA finished retry successfully.",
         );
-        chat.clear_request(&conversation, &request);
+        drop(request);
 
         drop(storage);
         let storage = Storage::open(&db_path).unwrap();

@@ -317,6 +317,20 @@ impl PreferencesManager {
         self.get().map(|preferences| preferences.ponytail)
     }
 
+    /// Makes each later read fail.
+    #[cfg(test)]
+    pub(crate) fn poison(&self) {
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = self.preferences.write().unwrap();
+                    panic!("poison the preferences lock");
+                })
+                .join()
+        });
+        assert!(panicked.is_err());
+    }
+
     pub fn headroom_enabled(&self) -> Result<bool, String> {
         self.get().map(|preferences| preferences.headroom_enabled)
     }
