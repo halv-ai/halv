@@ -14540,6 +14540,132 @@ mod tests {
         }
     }
 
+    // A failed case returns early, and proptest then runs it again up to
+    // 128 times to shrink it. Each run must remove its own database.
+    struct TestDb(PathBuf);
+
+    impl Drop for TestDb {
+        fn drop(&mut self) {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut file = self.0.clone().into_os_string();
+                file.push(suffix);
+                let _ = fs::remove_file(file);
+            }
+        }
+    }
+
+    fn held_queue_receipts(storage: &Storage) -> i64 {
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM held_queue_receipts", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn held_queue_item_of_another_conversation_is_refused() {
+        let db = TestDb(test_db_path("held-queue-wrong-conversation"));
+        let storage = Storage::open(&db.0).unwrap();
+        let [holder, other] = ["holder", "other"].map(|text| {
+            storage
+                .ensure_conversation(None, text, "model", None)
+                .unwrap()
+        });
+        let queue = serde_json::json!([{"conversationId": other, "id": "next", "text": "NEXT"}])
+            .to_string();
+        storage.set_held_queue(&holder, Some(&queue)).unwrap();
+        for target in [&holder, &other] {
+            assert!(storage
+                .insert_queued_message(
+                    NewMessage {
+                        conversation_id: target,
+                        role: "user",
+                        content: "NEXT",
+                        model: None,
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    },
+                    &[],
+                    Some(held_head(&holder, "next")),
+                )
+                .is_err());
+            assert!(storage.get_messages(target).unwrap().is_empty());
+        }
+        assert_eq!(storage.list_held_queues().unwrap(), [(holder, queue)]);
+        assert_eq!(held_queue_receipts(&storage), 0);
+    }
+
+    #[test]
+    fn held_queue_accept_rolls_back_if_a_later_write_fails() {
+        // One item deletes the row of the queue. Two items update it.
+        for items in [&["next"][..], &["next", "tail"]] {
+            let db = TestDb(test_db_path("held-queue-accept-rollback"));
+            let storage = Storage::open(&db.0).unwrap();
+            let id = storage
+                .ensure_conversation(None, "FIRST", "model", None)
+                .unwrap();
+            let queue = items
+                .iter()
+                .map(|item| serde_json::json!({"conversationId": id, "id": item, "text": item}))
+                .collect::<serde_json::Value>()
+                .to_string();
+            storage.set_held_queue(&id, Some(&queue)).unwrap();
+            // The conversation row is written after the item leaves the queue.
+            storage
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER fail_accept BEFORE UPDATE OF updated_at ON conversations
+                     WHEN NOT EXISTS (SELECT 1 FROM held_queues WHERE json_extract(queue, '$[0].id') = 'next')
+                     AND EXISTS (SELECT 1 FROM held_queue_receipts)
+                     BEGIN SELECT RAISE(ABORT, 'accept failed'); END;",
+                )
+                .unwrap();
+            let accept = |storage: &Storage| {
+                storage.insert_queued_message(
+                    NewMessage {
+                        conversation_id: &id,
+                        role: "user",
+                        content: "next",
+                        model: None,
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    },
+                    &[],
+                    Some(held_head(&id, "next")),
+                )
+            };
+            let error = accept(&storage).unwrap_err().to_string();
+            assert!(error.contains("accept failed"), "{error}");
+            drop(storage);
+
+            let storage = Storage::open(&db.0).unwrap();
+            assert_eq!(
+                storage.list_held_queues().unwrap(),
+                [(id.clone(), queue.clone())]
+            );
+            assert!(storage.get_messages(&id).unwrap().is_empty());
+            assert_eq!(held_queue_receipts(&storage), 0);
+            // The item has no receipt, so a late write keeps it and it can still be sent.
+            storage.set_held_queue(&id, Some(&queue)).unwrap();
+            assert_eq!(
+                storage.list_held_queues().unwrap(),
+                [(id.clone(), queue.clone())]
+            );
+            accept(&storage).unwrap();
+            assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
+            assert_eq!(held_queue_receipts(&storage), 1);
+        }
+    }
+
     #[test]
     fn held_queue_item_goes_to_another_conversation_in_one_transaction() {
         let path = test_db_path("held-queue-other-conversation");
@@ -15074,8 +15200,9 @@ mod tests {
         }
 
         fn run(ops: &[Op]) -> Result<(), TestCaseError> {
-            let path = test_db_path("held-queue-props");
-            let mut storage = Some(Storage::open(&path).expect("storage should open"));
+            // Declared before the storage, so it drops after the connection closes.
+            let db = TestDb(test_db_path("held-queue-props"));
+            let mut storage = Some(Storage::open(&db.0).expect("storage should open"));
             // A deleted or never created slot keeps an id that has no row.
             let mut ids: Vec<String> = (0..SLOTS).map(|slot| format!("missing-{slot}")).collect();
             let mut rows: Vec<Option<Row>> = vec![None; SLOTS];
@@ -15204,7 +15331,7 @@ mod tests {
                     }
                     Op::Reopen { prune } => {
                         drop(storage.take());
-                        let reopened = Storage::open(&path).expect("storage should reopen");
+                        let reopened = Storage::open(&db.0).expect("storage should reopen");
                         if prune {
                             let pruned = reopened
                                 .prune_orphan_draft_conversations()
@@ -15281,8 +15408,6 @@ mod tests {
                     );
                 }
             }
-            drop(storage);
-            let _ = fs::remove_file(path);
             Ok(())
         }
 
