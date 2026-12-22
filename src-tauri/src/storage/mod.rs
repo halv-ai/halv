@@ -963,6 +963,13 @@ pub struct NewMessage<'a> {
     pub mentions: Option<&'a [String]>,
 }
 
+/// The first item of a held queue. The message that consumes it can go to another conversation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldQueueHead<'a> {
+    pub(crate) conversation_id: &'a str,
+    pub(crate) queue_id: &'a str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMessageAttachment {
     pub name: String,
@@ -3693,12 +3700,12 @@ impl Storage {
         &self,
         message: NewMessage<'_>,
         attachments: &[NewMessageAttachment],
-        queue_id: Option<&str>,
+        queue_head: Option<HeldQueueHead<'_>>,
     ) -> StorageResult<StoredMessage> {
-        if queue_id.is_none() {
+        if queue_head.is_none() {
             return self.insert_message_with_attachments(message, attachments);
         }
-        self.insert_message_row(None, message, attachments, None, queue_id)
+        self.insert_message_row(None, message, attachments, None, queue_head)
     }
 
     fn insert_message_row(
@@ -3707,7 +3714,7 @@ impl Storage {
         message: NewMessage<'_>,
         attachments: &[NewMessageAttachment],
         ponytail_mode: Option<PonytailMode>,
-        queue_id: Option<&str>,
+        queue_head: Option<HeldQueueHead<'_>>,
     ) -> StorageResult<StoredMessage> {
         let id = id.map_or_else(new_uuid_v4, ToString::to_string);
         let created_at = now_string();
@@ -3745,8 +3752,8 @@ impl Storage {
             ],
         )?;
         let sequence = transaction.last_insert_rowid();
-        if let Some(queue_id) = queue_id {
-            consume_held_head(&transaction, message.conversation_id, queue_id)?;
+        if let Some(head) = queue_head {
+            consume_held_head(&transaction, head)?;
         }
         for (position, (stored, attachment)) in
             stored_attachments.iter().zip(attachments).enumerate()
@@ -3777,7 +3784,7 @@ impl Storage {
                 created_at,
                 message.model,
                 message.conversation_id,
-                message.role == "user" && queue_id.is_none()
+                message.role == "user" && queue_head.is_none()
             ],
         )?;
         transaction.commit()?;
@@ -7298,8 +7305,10 @@ fn filter_accepted_items(
 
 fn consume_held_head(
     tx: &rusqlite::Transaction<'_>,
-    conversation_id: &str,
-    queue_id: &str,
+    HeldQueueHead {
+        conversation_id,
+        queue_id,
+    }: HeldQueueHead<'_>,
 ) -> StorageResult<()> {
     let updated = tx.execute(
         "UPDATE held_queues SET queue = json_remove(queue, '$[0]')
@@ -14517,6 +14526,67 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    fn held_head<'a>(conversation_id: &'a str, queue_id: &'a str) -> HeldQueueHead<'a> {
+        HeldQueueHead {
+            conversation_id,
+            queue_id,
+        }
+    }
+
+    #[test]
+    fn held_queue_item_goes_to_another_conversation_in_one_transaction() {
+        let path = test_db_path("held-queue-other-conversation");
+        let storage = Storage::open(&path).unwrap();
+        let [first, worktree] = ["first", "worktree"].map(|text| {
+            storage
+                .ensure_conversation(None, text, "model", None)
+                .unwrap()
+        });
+        let original = serde_json::json!([
+            {"conversationId": first, "id": "next", "text": "NEXT"},
+            {"conversationId": first, "id": "tail", "text": "TAIL"}
+        ])
+        .to_string();
+        let tail = serde_json::json!([{"conversationId": first, "id": "tail", "text": "TAIL"}]);
+        storage.set_held_queue(&first, Some(&original)).unwrap();
+        let send = |head| {
+            storage.insert_queued_message(
+                NewMessage {
+                    conversation_id: &worktree,
+                    role: "user",
+                    content: "NEXT",
+                    model: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                },
+                &[],
+                Some(held_head(&first, head)),
+            )
+        };
+        let queue = || {
+            let rows = storage.list_held_queues().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].0, first);
+            serde_json::from_str::<serde_json::Value>(&rows[0].1).unwrap()
+        };
+        assert!(send("tail").is_err());
+        assert!(storage.get_messages(&worktree).unwrap().is_empty());
+        assert_eq!(queue().as_array().unwrap().len(), 2);
+
+        send("next").unwrap();
+        assert_eq!(queue(), tail);
+        // A late write from the app does not bring the item back.
+        storage.set_held_queue(&first, Some(&original)).unwrap();
+        assert_eq!(queue(), tail);
+        assert!(send("next").is_err());
+        assert_eq!(storage.get_messages(&worktree).unwrap().len(), 1);
+        assert!(storage.get_messages(&first).unwrap().is_empty());
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn held_queue_app_restarts_with_sqlite() {
         let status = std::process::Command::new("node")
@@ -14560,12 +14630,21 @@ mod tests {
                 .unwrap();
         }
         if let Some(head) = input.get("commit") {
+            let text = head["text"].as_str().unwrap();
+            let target = storage
+                .ensure_conversation(
+                    head["conversationId"].as_str().map(Into::into),
+                    text,
+                    "model",
+                    None,
+                )
+                .unwrap();
             storage
                 .insert_queued_message(
                     NewMessage {
-                        conversation_id: id,
+                        conversation_id: &target,
                         role: "user",
-                        content: head["text"].as_str().unwrap(),
+                        content: text,
                         model: None,
                         input_tokens: None,
                         output_tokens: None,
@@ -14573,7 +14652,10 @@ mod tests {
                         mentions: None,
                     },
                     &[],
-                    Some(head["heldQueueId"].as_str().unwrap()),
+                    Some(held_head(
+                        head["heldQueueConversationId"].as_str().unwrap_or(&target),
+                        head["heldQueueId"].as_str().unwrap(),
+                    )),
                 )
                 .unwrap();
         }
@@ -14655,7 +14737,7 @@ mod tests {
             mentions: None,
         };
         storage
-            .insert_queued_message(message("user", "FIRST"), &[], Some("first"))
+            .insert_queued_message(message("user", "FIRST"), &[], Some(held_head(&id, "first")))
             .unwrap();
         storage
             .insert_message_with_ponytail(message("assistant", "Reply"), None)
@@ -14711,12 +14793,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(storage
-            .insert_queued_message(message(), &[], Some("retry"))
+            .insert_queued_message(message(), &[], Some(held_head(&id, "retry")))
             .is_err());
         assert!(storage.get_messages(&id).unwrap().is_empty());
         assert_eq!(read(&storage, &id), ["first", "retry", "tail"]);
         storage
-            .insert_queued_message(message(), &[], Some("first"))
+            .insert_queued_message(message(), &[], Some(held_head(&id, "first")))
             .unwrap();
         drop(storage);
         let storage = Storage::open(&path).unwrap();
@@ -14725,7 +14807,7 @@ mod tests {
         assert_eq!(read(&storage, &id), ["retry", "tail"]);
         assert_eq!(read(&storage, &other), ["first", "retry", "tail"]);
         assert!(storage
-            .insert_queued_message(message(), &[], Some("first"))
+            .insert_queued_message(message(), &[], Some(held_head(&id, "first")))
             .is_err());
         assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
         for (key, text) in [("retry", "RETRY"), ("tail", "TAIL")] {
@@ -14736,7 +14818,7 @@ mod tests {
                         ..message()
                     },
                     &[],
-                    Some(key),
+                    Some(held_head(&id, key)),
                 )
                 .unwrap();
         }

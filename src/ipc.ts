@@ -283,6 +283,8 @@ export type ChatRunShellArgs = {
 };
 export type ChatSendArgs = {
   heldQueueId?: string;
+  /** The conversation that holds the queued message, if it is not the one that sends it. */
+  heldQueueConversationId?: string;
   conversationId: string | null;
   text: string;
   model: string;

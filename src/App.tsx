@@ -666,6 +666,8 @@ type WorkspaceBusyRetryRequest = {
   projectId: number;
   text: string;
   options: SendMessageOptions;
+  /** The queued message that this request sends. Its queue keeps it until storage accepts it. */
+  queuedMessageId?: string;
 };
 
 type ProjectSelectionPreference = number | null | undefined;
@@ -1974,6 +1976,8 @@ function App() {
   const queuedReviewResults = useRef(new Map<string, (sent: boolean) => void>());
   const pendingTurnReviews = useRef(new Map<string, Promise<boolean>>());
   const queuedAdmissionsRef = useRef(new Map<QueuedMessage, string | null>());
+  // By queue owner: the queued message that another conversation sends now.
+  const lentAdmissionsRef = useRef(new Map<string, QueuedAdmission>());
   const deletedConversationIdsRef = useRef(new Set<string>());
   const lastTodayDateRef = useRef(localDateKey());
   // One window for each conversation and kind of chat banner.
@@ -8840,14 +8844,29 @@ function App() {
       queuedRef.current.find(eligible);
   }
 
+  /** Takes a message out of its queue when storage has it, before its turn ends or after it fails. */
+  async function acceptStoredMessage(admission: QueuedAdmission) {
+    const { heldQueueId, queueConversationId } = admission;
+    if (!heldQueueId || !queueConversationId) return;
+    const rows = await ipc.storage.listHeldQueues().catch(() => null);
+    const row = rows?.find((entry) => entry.conversationId === queueConversationId);
+    const items = row && parseHeldQueue(queueConversationId, row.queue);
+    if (rows && (!row || (items?.length && !items.some((item) => item.id === heldQueueId)))) {
+      admission.accept();
+    }
+  }
+
   async function dispatchQueuedMessage(
     queuedMessage: QueuedMessage,
     fallbackConversationId: string | null,
     refusedTargets: Set<string | null>,
+    // Another conversation sends the message. It stays in its own queue until then.
+    elsewhere?: { conversationId: string | null; options: SendMessageOptions },
   ) {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
     queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
-    const released = queuedMessage.conversationId !== null && queueIsReleasing(targetConversationId);
+    const released = elsewhere !== undefined ||
+      (queuedMessage.conversationId !== null && queueIsReleasing(targetConversationId));
     const durable = targetConversationId !== null && queuedMessageIsSaved(queuedMessage, heldQueueStateRef.current);
     let admitted = false;
     let consumed = false;
@@ -8856,18 +8875,26 @@ function App() {
       queuedReviewResults.current.delete(queuedMessage.id);
       queuedAdmissionsRef.current.delete(queuedMessage);
       sendingHeldRef.current.delete(queuedMessage);
-      replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
+      replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== queuedMessage.id));
     };
-    const admission = createQueuedAdmission({ durable, released }, () => queuedRef.current.includes(queuedMessage), () => {
+    const isCurrent = () => queuedRef.current.some((item) => item.id === queuedMessage.id);
+    const admission = createQueuedAdmission({ durable, released }, isCurrent, () => {
       admitted = true;
       // Hide the active item but keep its position in the saved queue.
       sendingHeldRef.current.add(queuedMessage);
       setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item)));
-    }, consume, queuedMessage.id);
+    }, consume, queuedMessage.id, targetConversationId);
     const settleReview = queuedReviewResults.current.get(queuedMessage.id);
     let sent = false;
     try {
-      sent = (await sendMessageRef.current(queuedMessage.text, targetConversationId, {
+      if (elsewhere && targetConversationId) {
+        lentAdmissionsRef.current.set(targetConversationId, admission);
+        // Storage refuses the send if this save failed, because the head is not the same.
+        await heldQueueWriter.flush(targetConversationId);
+      }
+      sent = (await (elsewhere ? sendMessage(
+        queuedMessage.text, elsewhere.conversationId, elsewhere.options, admission,
+      ) : sendMessageRef.current(queuedMessage.text, targetConversationId, {
         origin: queuedMessage.origin ?? "user",
         mentions: queuedMessage.mentions,
         ...(queuedMessage.referenceIds?.length ? { referenceIds: queuedMessage.referenceIds } : {}),
@@ -8882,8 +8909,9 @@ function App() {
           : {}),
         ...(queuedMessage.editableText !== undefined ? { editableText: queuedMessage.editableText } : {}),
         ...(settleReview ? { waitForDelivery: true } : {}),
-      }, admission)) === true;
+      }, admission))) === true;
     } finally {
+      if (elsewhere && targetConversationId) lentAdmissionsRef.current.delete(targetConversationId);
       sendingHeldRef.current.delete(queuedMessage);
       // An ordinary message that no send admitted keeps its place in the queue.
       if (durable && (released || admitted) && !consumed && admission.isCurrent()) {
@@ -8895,6 +8923,11 @@ function App() {
         settleReview?.(sent);
       }
       queuedAdmissionsRef.current.delete(queuedMessage);
+    }
+    if (elsewhere) {
+      // The user can send to the first conversation while the other one works.
+      if (consumed && queueIsReleasing(targetConversationId)) dispatchNextQueuedMessage(targetConversationId);
+      return;
     }
     if (consumed || (admitted && !released)) return;
 
@@ -9036,6 +9069,10 @@ function App() {
         ? targetConversationId
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
+    const queueConversationId = queuedAdmission?.queueConversationId ?? startingConversationId;
+    const lent = startingConversationId && !queuedAdmission
+      ? lentAdmissionsRef.current.get(startingConversationId) : undefined;
+    if (lent) await acceptStoredMessage(lent);
     const retryItem: QueuedMessage | null =
       startingConversationId && !queuedAdmission && !options.handoff && !options.waitForDelivery &&
       options.origin !== "goal" && heldQueueStateRef.current.held.has(startingConversationId) &&
@@ -9127,19 +9164,19 @@ function App() {
       if (chatSendIsPending(startingConversationId) || (queuedAdmission && !queuedAdmission.isCurrent())) return;
     }
     let savedDraftSummary: ConversationSummary | null = null;
-    if (startingConversationId) {
+    if (startingConversationId && queueConversationId) {
       let saved = false;
       try {
-        saved = !queuedAdmission?.durable || await heldQueueWriter.flush(startingConversationId);
+        saved = !queuedAdmission?.durable || await heldQueueWriter.flush(queueConversationId);
         if (saved) savedDraftSummary = await flushConversationDraft(startingConversationId);
       } catch {
         saved = false;
       }
       if (!saved) {
         // No later turn sends an ordinary queue that storage refused.
-        if (queuedAdmission?.durable && !queueIsReleasing(startingConversationId)) {
-          setQueueHeld(startingConversationId, true);
-          heldQueuesToAppendRef.current.add(startingConversationId);
+        if (queuedAdmission?.durable && !queueIsReleasing(queueConversationId)) {
+          setQueueHeld(queueConversationId, true);
+          heldQueuesToAppendRef.current.add(queueConversationId);
         }
         return;
       }
@@ -9584,6 +9621,8 @@ function App() {
       const queueArgs = queuedAdmission?.heldQueueId ? { heldQueueId: queuedAdmission.heldQueueId } : {};
       const sendChat = () => ipc.chat.send({
         ...queueArgs,
+        ...(queueConversationId && queueConversationId !== startingConversationId
+          ? { heldQueueConversationId: queueConversationId } : {}),
         conversationId: firstSubscriptionId ?? startingConversationId,
         ...(chatDispatch ? { dispatchId: chatDispatch.id } : {}),
         text: trimmedText,
@@ -9691,14 +9730,7 @@ function App() {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
       // A provider can fail after SQLite commits the user message and removes its queue ID.
-      if (queuedAdmission?.heldQueueId && startingConversationId && !responseConversationId) {
-        const rows = await ipc.storage.listHeldQueues().catch(() => null);
-        const row = rows?.find((entry) => entry.conversationId === startingConversationId);
-        const items = row && parseHeldQueue(startingConversationId, row.queue);
-        if (rows && (!row || (items?.length && !items.some((item) => item.id === queuedAdmission.heldQueueId)))) {
-          queuedAdmission.accept();
-        }
-      }
+      if (queuedAdmission && !responseConversationId) await acceptStoredMessage(queuedAdmission);
       const firstSendFailed = Boolean(!queuedAdmission?.durable && startingConversationId && startingConversation?.draftOnly);
       if (startingConversationId && firstSendFailed) {
         setQueueHeld(startingConversationId, true);
@@ -9772,6 +9804,7 @@ function App() {
         }).catch(() => undefined);
       }
       const failedTurnState = conversationTurnState(requestConversationId);
+      let busyRetry: WorkspaceBusyRetryRequest | null = null;
       if (
         chatErrorVisit === currentChatVisit() &&
         !failedTurnState?.cancelAndRevertTurn &&
@@ -9785,12 +9818,14 @@ function App() {
           requestConversationId &&
           requestProjectId !== null
         ) {
-          workspaceBusyRetryRef.current = {
+          busyRetry = {
             conversationId: requestConversationId,
             projectId: requestProjectId,
             text: trimmedText,
             options: { ...options, attachments },
+            queuedMessageId: queuedAdmission?.isCurrent() ? queuedAdmission.heldQueueId : undefined,
           };
+          workspaceBusyRetryRef.current = busyRetry;
         } else {
           workspaceBusyRetryRef.current = null;
         }
@@ -9837,8 +9872,10 @@ function App() {
       ) {
         // The composer holds newer input, or the user left: the failed first
         // message waits at the head of the held queue instead of being lost.
+        const id = queuedMessageId();
+        if (busyRetry) busyRetry.queuedMessageId = id;
         replaceQueuedMessages(withFailedFirst(queuedRef.current, {
-          id: queuedMessageId(),
+          id,
           text: trimmedText,
           conversationId: startingConversationId,
           origin: "user",
@@ -9918,10 +9955,10 @@ function App() {
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
       }
-      if (queuedAdmission?.durable && !responseConversationId && startingConversationId &&
-          queueIsReleasing(startingConversationId) &&
-          queuedRef.current.some((item) => item.conversationId === startingConversationId)) {
-        setQueueHeld(startingConversationId, true);
+      if (queuedAdmission?.durable && !responseConversationId && queueConversationId &&
+          queueIsReleasing(queueConversationId) &&
+          queuedRef.current.some((item) => item.conversationId === queueConversationId)) {
+        setQueueHeld(queueConversationId, true);
       }
       const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped));
@@ -12084,10 +12121,18 @@ function App() {
       setChatError(t("A workspace operation is already in progress."));
       return;
     }
+    const queuedRetry = () => {
+      if (!retry.queuedMessageId) return null;
+      const item = queuedRef.current.find((entry) => entry.id === retry.queuedMessageId);
+      if (item && !queuedAdmissionsRef.current.has(item)) return item;
+      workspaceBusyRetryRef.current = null;
+      throw new Error(t("The failed message is no longer available to retry."));
+    };
     setWorkspaceBusy(true);
     setWorkspaceError(null);
     setWorkspaceNotice(null);
     try {
+      queuedRetry();
       const workspace = await createWorktreeWithSetup(retry.projectId, {
         baseRef: selectedWorktreeBaseRef,
         branch: null,
@@ -12101,6 +12146,7 @@ function App() {
         throw new Error(t("The failed conversation is no longer available."));
       }
 
+      const queued = queuedRetry();
       if (failedConversation.messageCount === 0) {
         await ipc.workspace.bindConversation({
           conversationId: retry.conversationId,
@@ -12114,7 +12160,16 @@ function App() {
         await openConversation(retry.conversationId);
         workspaceBusyRetryRef.current = null;
         setChatError(null);
-        await sendMessage(retry.text, retry.conversationId, retry.options);
+        if (queued?.conversationId === retry.conversationId) {
+          setQueueHeld(retry.conversationId, false);
+          dispatchNextQueuedMessage(retry.conversationId);
+        } else if (queued) {
+          await dispatchQueuedMessage(queued, null, new Set(), {
+            conversationId: retry.conversationId, options: retry.options,
+          });
+        } else {
+          await sendMessage(retry.text, retry.conversationId, retry.options);
+        }
         return;
       }
 
@@ -12125,10 +12180,12 @@ function App() {
       selectedWorkspaceIdRef.current = workspace.id;
       setSelectedWorkspaceId(workspace.id);
       workspaceBusyRetryRef.current = null;
-      await sendMessage(retry.text, null, {
-        ...retry.options,
-        pinnedWorkspaceId: workspace.id,
-      });
+      const options = { ...retry.options, pinnedWorkspaceId: workspace.id };
+      if (queued) {
+        await dispatchQueuedMessage(queued, null, new Set(), { conversationId: null, options });
+      } else {
+        await sendMessage(retry.text, null, options);
+      }
     } catch (error) {
       setChatError(errorMessage(error));
     } finally {
