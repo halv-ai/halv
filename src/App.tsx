@@ -9768,6 +9768,11 @@ function App() {
       if (startingConversationId && firstSendFailed) {
         setQueueHeld(startingConversationId, true);
       }
+      // The transcript has the message, so the composer and the queue must not
+      // offer it again. After a failed read the text stays available.
+      const firstMessageStored = firstSendFailed && startingConversationId !== null &&
+        (await ipc.storage.getMessages({ conversationId: startingConversationId }).catch(() => []))
+          .some((stored) => stored.role === "user");
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9820,6 +9825,34 @@ function App() {
         }
         conversationsReloaded = true;
       }
+      // The new conversation can hold the message although its reply failed.
+      // Open it, so the message and the error do not stay in an empty view.
+      if (
+        pendingNewTurn && !handoff && !firstSubscriptionId && !workspaceBusyFailure &&
+        inputRoute.kind === "chat" && !opensTerminalForSend && turnIsVisible(requestConversationId) &&
+        !conversationTurnState(requestConversationId)?.cancelAndRevertTurn
+      ) {
+        const rows = await loadConversations().catch(() => null);
+        conversationsReloaded = rows !== null;
+        const candidates = (rows ?? []).filter((row) =>
+          row.messageCount > 0 && !deletedConversationIdsRef.current.has(row.id) &&
+          (requestConversationId
+            ? row.id === requestConversationId
+            : !pendingNewTurn.knownConversationIds.has(row.id) &&
+              row.projectId === requestProjectId &&
+              (newConversationWorkspaceId === null || row.workspaceId === newConversationWorkspaceId)));
+        const summary = candidates.length === 1 ? candidates[0] : null;
+        if (summary && turnIsVisible(requestConversationId)) {
+          resolvePendingNewTurnConversation(pendingNewTurn, summary.id);
+          requestConversationId = summary.id;
+          switchComposerDraft(summary.id, true);
+          void openConversation(summary.id, { summary, load: false, preserveChatVisit: true });
+          await loadMessages(summary.id, {
+            preserveToolCalls: true,
+            navigationGeneration: turnNavigationGeneration,
+          }).catch(() => undefined);
+        }
+      }
       // Load the stored reply of the failed turn, with the user message ID
       // and the turn diffs. A turn that wrote files before it failed keeps
       // its Turn Diff card, and its reply offers Retry. Load before the
@@ -9869,6 +9902,7 @@ function App() {
       }
       let restoredToComposer = false;
       if (
+        !firstMessageStored &&
         (options.clearComposerDraft || (firstSendFailed && options.editableText !== undefined)) &&
         startingConversationId &&
         turnIsVisible(startingConversationId) &&
@@ -9899,7 +9933,7 @@ function App() {
         }
       }
       if (
-        firstSendFailed && !restoredToComposer && startingConversationId &&
+        firstSendFailed && !firstMessageStored && !restoredToComposer && startingConversationId &&
         options.origin !== "goal" && !options.handoff &&
         !deletedConversationIdsRef.current.has(startingConversationId)
       ) {
@@ -12161,6 +12195,12 @@ function App() {
       workspaceBusyRetryRef.current = null;
       throw new Error(t("The failed message is no longer available to retry."));
     };
+    // The tab strip must know the new worktree before a tab opens in it. The
+    // message can go out without the strip.
+    const learnNewWorkspace = async () => {
+      if (!featureFlagStore.getSnapshot().workspaceTabs) return;
+      await refreshWorkspaceOverview().catch(() => undefined);
+    };
     setWorkspaceBusy(true);
     setWorkspaceError(null);
     setWorkspaceNotice(null);
@@ -12190,7 +12230,14 @@ function App() {
         await loadWorkspaces(retry.projectId, retry.conversationId);
         selectedWorkspaceIdRef.current = workspace.id;
         setSelectedWorkspaceId(workspace.id);
-        await openConversation(retry.conversationId);
+        const summary = {
+          ...failedConversation,
+          workspaceId: workspace.id,
+          projectRootPath: workspace.rootPath,
+        };
+        upsertConversationSummary(summary);
+        await learnNewWorkspace();
+        await openConversation(retry.conversationId, { summary });
         workspaceBusyRetryRef.current = null;
         setChatError(null);
         if (queued?.conversationId === retry.conversationId) {
@@ -12206,12 +12253,17 @@ function App() {
         return;
       }
 
-      startNewConversation();
+      // The message goes out at once, so the composer shows, not the launcher.
+      startNewConversationForProject(selectedProjectIdRef.current, { text: true });
       selectedWorkspaceIdRef.current = workspace.id;
       setSelectedWorkspaceId(workspace.id);
       await loadWorkspaces(retry.projectId, null);
       selectedWorkspaceIdRef.current = workspace.id;
       setSelectedWorkspaceId(workspace.id);
+      await learnNewWorkspace();
+      if (featureFlagStore.getSnapshot().workspaceTabs) {
+        navigate(workspaceNavigation(workspace.id, true));
+      }
       workspaceBusyRetryRef.current = null;
       const options = { ...retry.options, pinnedWorkspaceId: workspace.id };
       if (queued) {
