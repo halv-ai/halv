@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - build: after
-            sha: cc2586af64e3b75807ab025e020767890390ce1a
+            sha: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,8 +93,8 @@ jobs:
 
       - name: Install the WebKit driver
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core
           dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
 
       - name: Drive the app
@@ -127,7 +127,7 @@ jobs:
     env:
       HALV_VISUAL_PORT: 1495
       SPEC: tests/visual/pane-keyboard-nav.visual.spec.ts
-      TITLE: F6 after a click in the terminal|a mouse press after F6 removes|the chat loses its F6 ring
+      TITLE: F6 after a click in the terminal|a mouse press after F6 removes|the chat loses its F6 ring when
     defaults:
       run:
         shell: bash
@@ -135,7 +135,7 @@ jobs:
       - name: Checkout the fix
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: cc2586af64e3b75807ab025e020767890390ce1a
+          ref: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -153,11 +153,13 @@ jobs:
       - name: Full spec
         if: always()
         run: pnpm exec playwright test "$SPEC" --browser=${{ matrix.browser }}
-      - name: The chat test must fail with the old focus.css
+      - name: The two chat tests must fail with the old focus.css
         if: always()
         run: |
           git checkout -q ef083f522daa6159f28b27d403ace4b6ff7e0346 -- src/focus.css
           if pnpm exec playwright test "$SPEC" -g "the chat loses its F6 ring" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/old.log"; then
             echo "The test passed without the fix"; exit 1
           fi
-          grep -E "1 failed" "$RUNNER_TEMP/old.log"; grep -A8 toHaveCSS "$RUNNER_TEMP/old.log"
+          grep -E "2 failed" "$RUNNER_TEMP/old.log"
+          test "$(grep -c 'expect(locator).toHaveCSS(expected) failed' "$RUNNER_TEMP/old.log")" = 2
+          grep -E 'Expected: +"none"|Received: +"solid"' "$RUNNER_TEMP/old.log"
