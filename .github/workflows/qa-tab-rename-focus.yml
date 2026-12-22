@@ -1,0 +1,53 @@
+name: QA tab rename focus
+on:
+  push:
+    branches: [qa/tab-rename-focus]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      HALV_VISUAL_PORT: 1495
+      SPEC: tests/visual/shell-tabs.visual.spec.ts
+      TITLE: a double click on a conversation tab that is not active
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+      - name: With the fix, three times
+        run: pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
+      - name: Without the fix, the new test must fail
+        if: always()
+        run: |
+          git show HEAD~2:src/components/ChatComposer.tsx > src/components/ChatComposer.tsx
+          git diff --stat
+          if pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3 2>&1 | tee before.log; then
+            echo "The test passed without the fix"; exit 1
+          fi
+          grep -q "toBeFocused" before.log
+          git checkout src/components/ChatComposer.tsx
+      - name: Behavior tests of shell tabs, rename and launcher with the fix
+        if: always()
+        run: |
+          git checkout src/components/ChatComposer.tsx
+          pnpm exec playwright test "$SPEC" tests/visual/workspace-strip-polish.visual.spec.ts tests/visual/workspace-launcher.visual.spec.ts --browser=${{ matrix.browser }} --ignore-snapshots
