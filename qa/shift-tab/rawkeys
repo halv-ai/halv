@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+# QA fixture: a terminal program in raw mode. It writes each byte that it gets to a file and shows it.
+import os, sys, tty
+f = open(sys.argv[1], "ab", 0); tty.setraw(0); os.write(1, b"RAW READY\r\n")
+while True:
+    b = os.read(0, 64)
+    if not b: break
+    f.write(b); os.write(1, b"program got " + repr(b).encode() + b"\r\n")
