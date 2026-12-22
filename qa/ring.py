@@ -104,7 +104,11 @@ def new_tab(a, item):
 def chat_part(a, t):
     go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"); rest(a); f = look(a, t + "-chat-start"); say("NOTE a click in the message box", f["rings"])
     cycle(a, t + "-chat-F6", "F6", {"main", "composer", "sidebar", "tabs"})
-    fr = "iframe[title='HTML preview']"
+
+
+def frame_part(a, t):
+    """Last, and in one theme: F6 gives the focus back to the element that had it, so later F6 presses go to the frame."""
+    go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"); rest(a); fr = "iframe[title='HTML preview']"
     to(a, "main"); f = look(a, t + "-chat-before-frame"); check(t + ": the chat has a whole ring after F6", whole(f["px"]), f["px"])
     go(a, *middle(a, fr), "click", "1"); rest(a); clean(a, t + "-chat-frame-click")
     go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"); rest(a); to(a, "main"); a.js("document.querySelector(\"iframe[title='HTML preview']\").focus()"); time.sleep(.5); clean(a, t + "-chat-frame-script-focus")
@@ -124,6 +128,7 @@ def rings():
     new_tab(a, "text"); a.click(BOX); a.keys(BOX, "QA443-HTML show a preview"); a.press([ENTER]); a.until(lambda: a.find("//iframe[@title='HTML preview']"), 60, "HTML preview"); time.sleep(4)
     for b in a.find("//*[contains(@class,'header-hint')]//button") or []: a.click("//*[contains(@class,'header-hint')]//button"); break
     for t in ("dark", "light"): go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"); theme(a, t); chat_part(a, t); through(a, t + "-chat", "main", lambda: (go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"), rest(a)))
+    frame_part(a, "light")
     text = open(a.out + "/app.log", errors="replace").read(); check("no panic in the app log", "panicked" not in text); a.kill()
 
 
