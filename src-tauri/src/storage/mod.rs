@@ -3730,6 +3730,12 @@ impl Storage {
                 data: STANDARD.encode(&attachment.data),
             })
             .collect::<Vec<_>>();
+        // The app reserves a new conversation with the text of the message as its
+        // draft. The queue of that message is then in another conversation.
+        let reserved_draft = queue_head
+            .as_ref()
+            .filter(|head| head.conversation_id != message.conversation_id)
+            .map(|_| message.content);
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
 
@@ -3777,14 +3783,15 @@ impl Storage {
             "UPDATE conversations
              SET updated_at = ?1,
                  model = COALESCE(?2, model),
-                 draft = CASE WHEN ?4 THEN '' ELSE draft END,
+                 draft = CASE WHEN ?4 OR draft = ?5 THEN '' ELSE draft END,
                  draft_only = 0
              WHERE id = ?3",
             params![
                 created_at,
                 message.model,
                 message.conversation_id,
-                message.role == "user" && queue_head.is_none()
+                message.role == "user" && queue_head.is_none(),
+                reserved_draft,
             ],
         )?;
         transaction.commit()?;

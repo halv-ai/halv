@@ -1975,7 +1975,8 @@ function App() {
   const queuedRef = useRef<QueuedMessage[]>([]);
   const queuedReviewResults = useRef(new Map<string, (sent: boolean) => void>());
   const pendingTurnReviews = useRef(new Map<string, Promise<boolean>>());
-  const queuedAdmissionsRef = useRef(new Map<QueuedMessage, string | null>());
+  // By item ID, because a queue change can replace the item object.
+  const queuedAdmissionsRef = useRef(new Map<string, string | null>());
   // By queue owner: the queued message that another conversation sends now.
   const lentAdmissionsRef = useRef(new Map<string, QueuedAdmission>());
   const deletedConversationIdsRef = useRef(new Set<string>());
@@ -2001,7 +2002,8 @@ function App() {
     (change) => ipc.storage.setHeldQueue(change),
     () => ipc.storage.listHeldQueues(),
   ));
-  const sendingHeldRef = useRef(new Set<QueuedMessage>());
+  // The IDs of the messages in transfer. The queue on screen hides them.
+  const sendingHeldRef = useRef(new Set<string>());
   // Held queues that are older than the next message: an added message was not
   // saved, or the app started again. The next message goes to the end and
   // releases the queue.
@@ -8550,7 +8552,7 @@ function App() {
       settle(false);
     }
     queuedRef.current = next;
-    setQueuedMessages(next.filter((item) => !sendingHeldRef.current.has(item)));
+    setQueuedMessages(next.filter((item) => !sendingHeldRef.current.has(item.id)));
     saveHeldQueues();
   }
 
@@ -8761,11 +8763,12 @@ function App() {
 
   /**
    * Moves a queued message back to the composer. A send that is already in its
-   * checks stops, because it must find its item in the queue to continue.
+   * checks stops, because it must find its item in the queue to continue. A
+   * message in transfer stays, because storage can accept it at any time.
    */
   function handleEditQueued(id: string) {
     const item = queuedRef.current.find((queued) => queued.id === id);
-    if (item?.editableText === undefined) return;
+    if (item?.editableText === undefined || sendingHeldRef.current.has(id)) return;
     handleRemoveQueued(id);
     loadTurnIntoComposer({ ...item, content: item.editableText });
   }
@@ -8831,7 +8834,7 @@ function App() {
     const reservedTargets = new Set(queuedAdmissionsRef.current.values());
     const eligible = (item: QueuedMessage) => {
       const target = queuedMessageTarget(item, turnConversationId);
-      return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
+      return !queuedAdmissionsRef.current.has(item.id) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
         !(target !== null && (heldQueueStateRef.current.held.has(target) || heldQueueWriter.savingDraft.has(target))) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
@@ -8864,7 +8867,7 @@ function App() {
     elsewhere?: { conversationId: string | null; options: SendMessageOptions },
   ) {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
-    queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
+    queuedAdmissionsRef.current.set(queuedMessage.id, targetConversationId);
     const released = elsewhere !== undefined ||
       (queuedMessage.conversationId !== null && queueIsReleasing(targetConversationId));
     const durable = targetConversationId !== null && queuedMessageIsSaved(queuedMessage, heldQueueStateRef.current);
@@ -8873,16 +8876,16 @@ function App() {
     const consume = () => {
       consumed = true;
       queuedReviewResults.current.delete(queuedMessage.id);
-      queuedAdmissionsRef.current.delete(queuedMessage);
-      sendingHeldRef.current.delete(queuedMessage);
+      queuedAdmissionsRef.current.delete(queuedMessage.id);
+      sendingHeldRef.current.delete(queuedMessage.id);
       replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== queuedMessage.id));
     };
     const isCurrent = () => queuedRef.current.some((item) => item.id === queuedMessage.id);
     const admission = createQueuedAdmission({ durable, released }, isCurrent, () => {
       admitted = true;
       // Hide the active item but keep its position in the saved queue.
-      sendingHeldRef.current.add(queuedMessage);
-      setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item)));
+      sendingHeldRef.current.add(queuedMessage.id);
+      setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item.id)));
     }, consume, queuedMessage.id, targetConversationId);
     const settleReview = queuedReviewResults.current.get(queuedMessage.id);
     let sent = false;
@@ -8912,7 +8915,7 @@ function App() {
       }, admission))) === true;
     } finally {
       if (elsewhere && targetConversationId) lentAdmissionsRef.current.delete(targetConversationId);
-      sendingHeldRef.current.delete(queuedMessage);
+      sendingHeldRef.current.delete(queuedMessage.id);
       // An ordinary message that no send admitted keeps its place in the queue.
       if (durable && (released || admitted) && !consumed && admission.isCurrent()) {
         setQueueHeld(targetConversationId, true);
@@ -8922,7 +8925,7 @@ function App() {
         queuedReviewResults.current.delete(queuedMessage.id);
         settleReview?.(sent);
       }
-      queuedAdmissionsRef.current.delete(queuedMessage);
+      queuedAdmissionsRef.current.delete(queuedMessage.id);
     }
     if (elsewhere) {
       // The user can send to the first conversation while the other one works.
@@ -12124,7 +12127,7 @@ function App() {
     const queuedRetry = () => {
       if (!retry.queuedMessageId) return null;
       const item = queuedRef.current.find((entry) => entry.id === retry.queuedMessageId);
-      if (item && !queuedAdmissionsRef.current.has(item)) return item;
+      if (item && !queuedAdmissionsRef.current.has(item.id)) return item;
       workspaceBusyRetryRef.current = null;
       throw new Error(t("The failed message is no longer available to retry."));
     };
