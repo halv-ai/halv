@@ -1,0 +1,68 @@
+name: QA tab close after drag
+on:
+  push:
+    branches: [qa/tab-close-after-drag-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  drag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      HALV_VISUAL_PORT: 1495
+      SPEC: tests/visual/workspace-strip-polish.visual.spec.ts
+      TITLE: the close button (of the tab under the pointer works|shows on the tab)
+      BASE: f423dda0b861166f06ef34281db422333f1cd545
+      ENGINE: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps "$ENGINE"
+      - name: Without the fix
+        run: |
+          mkdir -p shots
+          git checkout "$BASE" -- src
+          QA_SHOT=shots/before-$ENGINE pnpm exec playwright test tests/visual/qa-after-drag.visual.spec.ts --browser="$ENGINE"
+          pnpm exec playwright test "$SPEC" -g "$TITLE" --browser="$ENGINE" --repeat-each=3 2>&1 | tee before.log || true
+          echo "Pictures of the strip on the base, for the comparison"
+          pnpm exec playwright test "$SPEC" tests/visual/workspace-tabs.visual.spec.ts tests/visual/shell-tabs.visual.spec.ts --browser="$ENGINE" -g "theme|hover|card" --update-snapshots=all || true
+          git checkout HEAD -- src
+          git diff --quiet HEAD -- src
+      - name: With the fix, three times
+        if: always()
+        run: |
+          git checkout HEAD -- src
+          QA_SHOT=shots/after-$ENGINE pnpm exec playwright test tests/visual/qa-after-drag.visual.spec.ts --browser="$ENGINE"
+          pnpm exec playwright test "$SPEC" -g "$TITLE" --browser="$ENGINE" --repeat-each=3
+      - name: The strip looks as before
+        if: always()
+        run: pnpm exec playwright test "$SPEC" tests/visual/workspace-tabs.visual.spec.ts tests/visual/shell-tabs.visual.spec.ts --browser="$ENGINE" -g "theme|hover|card"
+      - name: Behavior tests of the strip
+        if: always()
+        run: pnpm exec playwright test "$SPEC" tests/visual/workspace-tabs.visual.spec.ts tests/visual/shell-tabs.visual.spec.ts --browser="$ENGINE" --ignore-snapshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: shots-${{ matrix.browser }}
+          path: |
+            shots
+            before.log
+            test-results
