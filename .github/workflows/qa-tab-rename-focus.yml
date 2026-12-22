@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -39,7 +39,7 @@ jobs:
       - name: Without the fix, the new test must fail
         if: always()
         run: |
-          git show HEAD~2:src/components/ChatComposer.tsx > src/components/ChatComposer.tsx
+          git show HEAD~3:src/components/ChatComposer.tsx > src/components/ChatComposer.tsx
           git diff --stat
           if pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3 2>&1 | tee before.log; then
             echo "The test passed without the fix"; exit 1
