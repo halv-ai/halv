@@ -545,6 +545,45 @@ test("Shift+Tab during a reply keeps the focused control in view", async ({ page
   expect(await fromEnd(target)).toBeGreaterThan(96);
 });
 
+// The browser can move the view before the app receives the scroll event.
+async function holdScrollEvents(target: Scroller) {
+  const release = await target.evaluateHandle((node) => {
+    const hold = (event: Event) => {
+      if (event.target === node) event.stopImmediatePropagation();
+    };
+    window.addEventListener("scroll", hold, true);
+    return () => {
+      window.removeEventListener("scroll", hold, true);
+      node.dispatchEvent(new Event("scroll"));
+    };
+  });
+  return () => release.evaluate((resume) => resume());
+}
+
+test("Shift+Tab keeps Copy in view when the reply updates before the scroll event", async ({ page }) => {
+  const { card, emit, jump, target } = await runCommands(page);
+  await card("pnpm test").locator("summary").focus();
+  await emit({ kind: "delta", text: "First words. " });
+  await expect(page.getByText("First words.")).toBeAttached();
+  await twoFrames(page);
+
+  const release = await holdScrollEvents(target);
+  for (let press = 0; press < 12 && (await fromEnd(target)) < 96; press += 1) {
+    await page.keyboard.press("Shift+Tab");
+  }
+  const copy = page.getByRole("button", { name: "Copy", exact: true }).and(page.locator(":focus"));
+  await expect(copy).toBeInViewport();
+  await emit({ kind: "delta", text: "More words." });
+  await expect(page.getByText("More words.")).toBeAttached();
+  await twoFrames(page);
+  expect(await jump.isVisible()).toBe(true);
+  await expect(copy).toBeInViewport({ timeout: 1 });
+  await release();
+  await twoFrames(page);
+  await expect(copy).toBeInViewport({ timeout: 1 });
+  await expect(jump).toBeVisible();
+});
+
 test("Find in task goes to its match during a reply", async ({ page }) => {
   const { conversationId, jump } = await runCommands(page);
   await streamSmallDeltas(page, conversationId);
@@ -582,23 +621,13 @@ test("Find in task keeps its match when the follow runs before the scroll event"
   const find = page.getByRole("textbox", { name: "Find in task" });
   await expect(find).toBeFocused();
   await twoFrames(page);
-  // Hold the scroll events back until two more updates are on the page.
-  await target.evaluate((node) => {
-    const hold = (event: Event) => event.stopImmediatePropagation();
-    window.addEventListener("scroll", hold, true);
-    (window as typeof window & { __releaseScroll?: () => void }).__releaseScroll = () => {
-      window.removeEventListener("scroll", hold, true);
-      node.dispatchEvent(new Event("scroll"));
-    };
-  });
+  const release = await holdScrollEvents(target);
   await find.fill("root HTML entry");
   for (const text of ["first ", "second "]) {
     await emit({ kind: "delta", text });
     await twoFrames(page);
   }
-  await page.evaluate(() =>
-    (window as typeof window & { __releaseScroll?: () => void }).__releaseScroll?.(),
-  );
+  await release();
   await twoFrames(page);
   await expect(page.locator("[data-task-find-current]")).toBeInViewport({ timeout: 1 });
   await expect(jump).toBeVisible();

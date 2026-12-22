@@ -22,6 +22,7 @@ import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import {
   distanceFromTranscriptEnd,
+  movedUpInTranscript,
   nextTranscriptFollow,
   shrankToTranscriptEnd,
   showTranscriptJump,
@@ -226,6 +227,7 @@ export function MessageList({
   // drag on the transcript, and whether they hold the scrollbar.
   const readerScrollInputAt = useRef(Number.NEGATIVE_INFINITY);
   const readerHoldsScrollbar = useRef(false);
+  const beforeTab = useRef<TranscriptGeometry | null>(null);
   // When the page last changed: an update, new content, or a viewport of
   // another height. The browser can then move the place on its own.
   const pageChangedAt = useRef(Number.NEGATIVE_INFINITY);
@@ -233,8 +235,8 @@ export function MessageList({
   const turnLiveAt = useRef(Number.NEGATIVE_INFINITY);
   const wasStreaming = useRef(false);
   const pinnedToBottom = useRef(true);
-  // Where Find in task put the transcript, until the place changes.
-  const foundPlaceTop = useRef<number | null>(null);
+  // Keep the place that Find or Tab chose until the reader moves again.
+  const heldPlaceTop = useRef<number | null>(null);
   const persistFrameRef = useRef<number | null>(null);
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
   const geometryRef = useRef<TranscriptGeometry>({
@@ -344,11 +346,30 @@ export function MessageList({
     return null;
   }, [streamItems]);
 
-  function scrollToBottom(behavior: ScrollBehavior = "smooth") {
+  // Tab can move the view before the browser sends the scroll event.
+  // An update or another key can arrive first.
+  function holdTabMove() {
+    const previous = beforeTab.current;
+    beforeTab.current = null;
+    const scroller = scrollerRef.current;
+    if (!previous || !scroller || !contentRef.current?.contains(document.activeElement)) {
+      return false;
+    }
+    const current = readGeometry(scroller);
+    if (!movedUpInTranscript(previous, current) || distanceFromTranscriptEnd(current) <= 1) {
+      return false;
+    }
+    holdReaderPlace();
+    return true;
+  }
+
+  const scrollToBottom = useStableCallback((behavior: ScrollBehavior = "smooth") => {
     const scroller = scrollerRef.current;
     if (!scroller) {
       return;
     }
+    if (behavior === "auto" && holdTabMove()) return;
+    beforeTab.current = null;
     scroller.scrollTo({
       top: scroller.scrollHeight,
       behavior,
@@ -356,7 +377,7 @@ export function MessageList({
     // A wheel move can share its scroll event with this one. The event must
     // compare the reader's place with the end, not with the place before it.
     geometryRef.current = readGeometry(scroller);
-  }
+  });
 
   function noteReaderAction(event: { target: EventTarget }) {
     if (
@@ -462,15 +483,14 @@ export function MessageList({
     );
   }
 
-  // Find in task put a match in view. End the follow now: a follow step that
-  // waits for its frame can run before the scroll event, and it would take the
-  // reader back to the end.
-  function holdFoundPlace() {
+  // A pending frame must not take the reader away from a search match or keyboard focus.
+  function holdReaderPlace() {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const current = readGeometry(scroller);
     geometryRef.current = current;
-    foundPlaceTop.current = current.top;
+    beforeTab.current = null;
+    heldPlaceTop.current = current.top;
     pinnedToBottom.current = false;
     scrollStateRef.current = { top: current.top, pinnedToBottom: false };
     setShowJump(showTranscriptJump({ following: false, current }));
@@ -481,15 +501,15 @@ export function MessageList({
     if (!scroller) {
       return;
     }
+    holdTabMove();
     const current = readGeometry(scroller);
-    // The scroll event of Find itself. A match near the end must not start the
-    // follow again, because the next update would move it out of view.
-    const atFoundPlace = current.top === foundPlaceTop.current;
-    if (!atFoundPlace) foundPlaceTop.current = null;
+    // A late scroll event must not restart the follow near the end.
+    const atHeldPlace = current.top === heldPlaceTop.current;
+    if (!atHeldPlace) heldPlaceTop.current = null;
     const previous = geometryRef.current;
     const byReader = scrollIsByReader();
     const nextPinned =
-      !atFoundPlace &&
+      !atHeldPlace &&
       nextTranscriptFollow({
         following: pinnedToBottom.current,
         previous,
@@ -550,7 +570,8 @@ export function MessageList({
       });
       // A scroll event of the previous conversation can come first.
       pinnedToBottom.current = following;
-      foundPlaceTop.current = null;
+      beforeTab.current = null;
+      heldPlaceTop.current = null;
       readerActed.current = false;
       geometryRef.current = readGeometry(scroller);
       updatePinnedState();
@@ -590,6 +611,7 @@ export function MessageList({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
+    scrollToBottom,
     streamItems,
     stableToolCalls,
     stableSubagents,
@@ -639,19 +661,23 @@ export function MessageList({
     };
     // PageUp moves the transcript also when the focus is on the page.
     const noteScrollPress = (event: KeyboardEvent) => {
+      holdTabMove();
       if (!READER_SCROLL_INPUTS.has(event.key)) return;
       const on = event.target instanceof Element ? event.target : null;
       if (on?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
       if (event.code === "Space" && on?.closest("button, summary, a")) return;
+      if (event.key === "Tab" && scroller && pinnedToBottom.current) {
+        beforeTab.current = readGeometry(scroller);
+      }
       noteReaderScrollInput();
     };
-    content.addEventListener(TASK_FIND_MOVED_EVENT, holdFoundPlace);
+    content.addEventListener(TASK_FIND_MOVED_EVENT, holdReaderPlace);
     window.addEventListener("keydown", noteScrollPress);
     window.addEventListener("pointerup", letGo);
     window.addEventListener("pointercancel", letGo);
     return () => {
       observer.disconnect();
-      content.removeEventListener(TASK_FIND_MOVED_EVENT, holdFoundPlace);
+      content.removeEventListener(TASK_FIND_MOVED_EVENT, holdReaderPlace);
       window.removeEventListener("keydown", noteScrollPress);
       window.removeEventListener("pointerup", letGo);
       window.removeEventListener("pointercancel", letGo);
@@ -663,10 +689,11 @@ export function MessageList({
       return;
     }
     pinnedToBottom.current = true;
-    foundPlaceTop.current = null;
+    beforeTab.current = null;
+    heldPlaceTop.current = null;
     setShowJump(false);
     window.requestAnimationFrame(() => scrollToBottom("smooth"));
-  }, [scrollToBottomSignal]);
+  }, [scrollToBottom, scrollToBottomSignal]);
 
   function renderStreamItem(item: (typeof streamItems)[number]) {
     return (
@@ -733,6 +760,7 @@ export function MessageList({
         window.setTimeout(settleReaderAction);
       }}
       onPointerDown={(event) => {
+        beforeTab.current = null;
         // The scrollbar, or the middle button that pans on Windows and Linux.
         if (event.target === event.currentTarget || event.button === 1) {
           readerHoldsScrollbar.current = true;
@@ -814,7 +842,7 @@ export function MessageList({
             className="pointer-events-auto shrink-0 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
             onClick={() => {
               pinnedToBottom.current = true;
-              foundPlaceTop.current = null;
+              heldPlaceTop.current = null;
               readerActed.current = false;
               setShowJump(false);
               scrollToBottom();
