@@ -138,6 +138,13 @@ type TabDrag = {
   indicator: { key: string; side: DropSide } | null;
 };
 
+/** The key of the tab whose box holds the element, also its close button. */
+function tabKeyAt(target: EventTarget | null) {
+  if (!(target instanceof Element)) return null;
+  const tab = target.closest(".workspace-tab-item")?.querySelector("[data-workspace-tab-key]");
+  return tab?.getAttribute("data-workspace-tab-key") ?? null;
+}
+
 function stopMiddleButton(event: { button: number; preventDefault: () => void }) {
   if (event.button === 1) event.preventDefault();
 }
@@ -193,6 +200,10 @@ export function WorkspaceTabStrip({
   // A press on a tab hides its card until the pointer leaves the tab
   // (Orca's tooltip rule), so a click never leaves a card behind.
   const hoverPressedKeyRef = useRef<string | null>(null);
+  // The tab under the pointer. In WebKit, :hover does not follow a drag: it
+  // stays on the first tab, and the tab where the drag ends does not get it
+  // until the pointer leaves that tab and comes back.
+  const [pointedKey, setPointedKey] = useState<string | null>(null);
 
   const closeHover = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -327,9 +338,7 @@ export function WorkspaceTabStrip({
 
     // Capture focus before the commit hides the tab or removes the menu item.
     const source = document.activeElement;
-    // The close button is beside the tab, so the search starts at their item.
-    const tabKey = source?.closest(".workspace-tab-item")
-      ?.querySelector<HTMLElement>("[data-workspace-tab-key]")?.dataset.workspaceTabKey;
+    const tabKey = tabKeyAt(source);
     const entryKey = source?.closest<HTMLElement>("[data-more-tab-key]")?.dataset.moreTabKey;
     overflowFocusRef.current = null;
     if (source && more?.contains(source)) {
@@ -561,6 +570,8 @@ export function WorkspaceTabStrip({
       <div
         aria-label={t("Tabs in {workspace}", { workspace: workspaceLabel })}
         className="workspace-tab-scroll"
+        onPointerLeave={() => setPointedKey(null)}
+        onPointerOver={(event) => setPointedKey(tabKeyAt(event.target))}
         ref={scrollRef}
         role="tablist"
       >
@@ -582,6 +593,7 @@ export function WorkspaceTabStrip({
               icon={icon}
               kind={tab.identity ?? "terminal"}
               overflow={hiddenKeys.has(tab.key)}
+              pointed={pointedKey === tab.key}
               shell={tab.identity === null}
               style={tabStyle(tab.key)}
               unread={tab.unread ?? false}
@@ -657,6 +669,7 @@ export function WorkspaceTabStrip({
               )
             }
             overflow={hiddenKeys.has(draftKey)}
+            pointed={pointedKey === draftKey}
             selected={selectedKey === draftKey}
             style={tabStyle(draftKey)}
             tabKey={draftKey}
@@ -954,6 +967,7 @@ function TabItem({
   draft = false,
   shell = false,
   overflow = false,
+  pointed,
   style,
   closeLabel,
   closeTitle,
@@ -986,6 +1000,8 @@ function TabItem({
   /** The tab is in the "› N more" menu. It keeps its box for the
    *  measure, but it does not show. */
   overflow?: boolean;
+  /** The pointer is on the tab, so the close button shows. */
+  pointed: boolean;
   style?: CSSProperties;
   closeLabel: string;
   closeTitle: string;
@@ -1015,6 +1031,7 @@ function TabItem({
       className="workspace-tab-item"
       data-active={selected}
       data-overflow={overflow || undefined}
+      data-pointed={pointed || undefined}
       onAuxClick={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
