@@ -241,6 +241,9 @@ def watch(t=2.5):
         if not seen or seen[-1] != o: seen.append(o)
     return seen
 def shoot(code=COMMA, mods="cmd", t=2.5): front(); before = settings_open(); qax("key", code, mods); return [before] + [x for i, x in enumerate(watch(t)) if i or x != before]
+def second_press():
+    """Settings is open and Tab moves the focus off Close. A panel that closes and opens again puts the focus back on Close."""
+    key(48); a = focused(); s = shoot(); return {"Settings": s, "focus before": a, "focus after": focused()}
 def close_settings():
     for _ in range(3):
         if not settings_open(): return True
@@ -266,7 +269,8 @@ def in_terminal():
     s = shoot(); snap("terminal-command-comma"); closed = close_settings(); time.sleep(1); f2 = focused(); qax("text", "x"); key(RETURN); key(2, "ctrl"); time.sleep(1.5)
     return t, {"focus": f, "Settings": s, "closed with Escape": closed, "focus after Escape": f2, "the program got": open(H + "/keys").read()}
 def panel():
-    front(); key(44, "cmd,shift"); time.sleep(1.5); find("AXButton", "^Close keyboard shortcuts$") or snap("no-shortcuts-panel")
+    """The palette opens the panel: macOS gives Cmd+Shift+/ to its Help menu."""
+    front(); must("AXButton", "^Commands$"); time.sleep(1); qax("text", "shortcuts"); time.sleep(1.2); key(RETURN); time.sleep(1.5); find("AXButton", "^Close keyboard shortcuts$") or snap("no-shortcuts-panel")
     r = find("AXTextField", "") or next((x for x in tree() if x["role"] == "AXTextField"), None)
     if r: pointer("click", r)
     qax("text", "Open application settings"); time.sleep(1.2)
@@ -276,7 +280,7 @@ def leave_panel(): press("AXButton", "^Close keyboard shortcuts$", 4); time.slee
 
 def before():
     put(DMG); world(); check("control: the app menu has no Settings item", appmenu() and not item(), len(appmenu()))
-    pointer("click", box()); info("control: Cmd+Comma in the composer", shoot()); close_settings()
+    pointer("click", box()); info("control: Cmd+Comma in the composer", shoot()); info("control: Cmd+Comma while Settings is open", second_press()); close_settings()
     t, r = in_terminal(); check("control: Cmd+Comma in a terminal does nothing", r["Settings"] == [False], r)
     quit_(); r = early("early"); check("control: Cmd+Comma right after the start is lost", not r["Settings open"], r); close_settings(); quit_()
     start("restored terminal"); info("focus after the start", focused()); info("control: Cmd+Comma with no click after the start", shoot()); snap("start-command-comma"); close_settings(); alive("control"); quit_()
@@ -286,7 +290,7 @@ def after():
     put(DMG); world(); m = appmenu(); n = [i["title"] for i in m]
     check("the app menu has Settings… with Cmd+Comma", chord(item()) == (",", 0), chord(item())); check("Settings… comes after Check for Updates… in its own group", n[1:5] == ["Check for Updates…", "", "Settings…", ""], n)
     pointer("click", box()); f = focused(); s = shoot(); snap("composer-command-comma"); check("Cmd+Comma in the composer opens Settings one time", s == [False, True], {"focus": f, "Settings": s})
-    s = shoot(); info("Cmd+Comma while Settings is open", s); close_settings()
+    info("Cmd+Comma while Settings is open", second_press()); close_settings()
     qax("text", ""); choose(); snap("menu-item"); check("the menu item opens Settings", settings_open()); choose(); check("the menu item keeps an open Settings open", settings_open()); check("Escape closes Settings", close_settings())
     t, r = in_terminal(); check("Cmd+Comma in a terminal opens Settings one time", r["Settings"] == [False, True], r); check("the program in the terminal does not get the key", r["the program got"] == "x\n", r["the program got"])
     quit_(); r = early("early"); check("Cmd+Comma right after the start opens Settings", r["Settings open"], r); check("Escape closes it and it stays closed", close_settings() and watch(4) == [False]); quit_()
@@ -294,6 +298,7 @@ def after():
     # The recorder gets the chord that the menu has.
     panel(); snap("shortcuts-panel"); must("AXButton", "^⌘,$"); time.sleep(.6); check("the recorder waits for keys", bool(find("AXButton", "^Press keys"))); s = shoot(); snap("recorded-default")
     check("the recorder gets Cmd+Comma and Settings stays closed", s == [False] and bool(find("AXButton", "^⌘,$")), s)
+    if not find("AXButton", "^Close keyboard shortcuts$"): close_settings(); panel()
     must("AXButton", "^⌘,$"); time.sleep(.6); key(S_OPT, "cmd,alt"); time.sleep(.6); check("the recorder shows the new shortcut", bool(find("AXButton", "^⌘⌥S$"))); check("the menu keeps the saved shortcut until Save", chord(item()) == (",", 0), chord(item())); save("saved-custom")
     check("the menu follows the new shortcut", chord(item()) == ("S", 2), chord(item())); n = [i["title"] for i in appmenu()]; check("the item keeps its place", n[3] == "Settings…" and n.count("Settings…") == 1, n); leave_panel(); menu_photo("app-menu-custom")
     t = terminal(); f = focused(); s = shoot(S_OPT, "cmd,alt"); check("the new shortcut opens Settings one time in a terminal", s == [False, True], {"focus": f, "Settings": s}); close_settings(); s = shoot(); check("the old Cmd+Comma does nothing", s == [False], s)
