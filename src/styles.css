@@ -5113,7 +5113,7 @@ a.diff-rail-pull-request-title:hover {
 }
 
 .project-tree-row:hover .project-tree-row-button,
-.project-tree-item:focus-visible > .project-tree-row .project-tree-row-button,
+.project-tree-item:is(:focus-visible, [data-pane-keyboard-focus]:focus) > .project-tree-row .project-tree-row-button,
 .project-tree-row-button[aria-expanded="true"],
 .project-tree-row-button[data-visible] { opacity: 1; }
 
@@ -5131,7 +5131,7 @@ a.diff-rail-pull-request-title:hover {
 }
 
 .project-tree-row:hover > .project-tree-row-actions,
-.project-tree-item:focus-visible > .project-tree-row > .project-tree-row-actions,
+.project-tree-item:is(:focus-visible, [data-pane-keyboard-focus]:focus) > .project-tree-row > .project-tree-row-actions,
 .project-tree-row-actions:has(> :focus-visible),
 .project-tree-row-actions[data-open] {
   position: static;

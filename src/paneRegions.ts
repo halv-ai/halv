@@ -163,6 +163,9 @@ export function paneRegionLabel(region: HTMLElement) {
   return "";
 }
 
+/** Marks the element that shows the focus ring after F6 (focus.css). */
+export const PANE_KEYBOARD_FOCUS_ATTRIBUTE = "data-pane-keyboard-focus";
+
 /** Marks a region whose tabindex came from focusPaneRegion. */
 const PANE_TABINDEX_ATTRIBUTE = "data-pane-region-tabindex";
 
