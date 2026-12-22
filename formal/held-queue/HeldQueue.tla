@@ -1,8 +1,9 @@
 ------------------------------ MODULE HeldQueue ------------------------------
 (* The held queue of a draft conversation whose first send failed.          *)
 (* Each conversation starts held with items 1..N and the composer draft D.  *)
-(* Variant "head" follows src/App.tsx at the head this model was written    *)
-(* for. Variant "fixed" keeps the durable copy until each item is accepted. *)
+(* Variant "head" follows src/App.tsx before #409 (merge 317168fb). It      *)
+(* stays as a regression check of the loss that #409 fixed.                 *)
+(* Variant "fixed" keeps the durable copy until each item is accepted.      *)
 (* The other variants are mutants of "fixed" that the checker must reject.  *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -80,9 +81,10 @@ Init ==
   /\ crashes = 0 /\ faults = 0 /\ edits = 0
 
 \* The user sends again from the composer, or edits the head into it first.
-\* App.tsx sendMessage: failedFirstIndex puts the item after the failed first
-\* one and calls setQueueHeld(id, false) before dispatchNextQueuedMessage;
-\* without a failed first item, setQueueHeld(id, false) runs before chat_send.
+\* App.tsx sendMessage before #409: failedFirstIndex puts the item after the
+\* failed first one and calls setQueueHeld(id, false) before
+\* dispatchNextQueuedMessage; without a failed first item,
+\* setQueueHeld(id, false) runs before chat_send.
 \* Both release the held copy before the transport accepts anything.
 Retry(c) ==
   /\ alive /\ held[c] /\ phase[c] = "idle" /\ inflight[c] = None

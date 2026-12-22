@@ -14904,19 +14904,43 @@ mod tests {
     }
 
     /// Random held queue sequences against an in-memory model of the rules:
-    /// a missing row keeps no queue, a deleted row drops its queue, and the
-    /// startup prune keeps an empty draft row that holds a queue.
+    /// a missing row keeps no queue, a deleted row drops its queue and its
+    /// receipts, and the startup prune keeps an empty draft row that holds a
+    /// queue. An accepted item leaves the head of the queue with its message
+    /// and its receipt, and a late write of an older copy does not restore it.
     mod held_queue_props {
         use super::*;
         use proptest::prelude::*;
 
         const SLOTS: usize = 3;
+        const MAX_ITEMS: usize = 4;
 
         #[derive(Clone, Debug)]
         enum Op {
             Create(usize),
-            Hold(usize, u8),
+            /// Saves the first `keep` waiting items, then new items up to `len`.
+            Hold {
+                slot: usize,
+                keep: usize,
+                len: usize,
+            },
             Release(usize),
+            /// Sends the head of `slot` to the conversation of `into`.
+            Accept {
+                slot: usize,
+                into: usize,
+            },
+            /// Tries an item of `slot` that is not the head.
+            AcceptOther {
+                slot: usize,
+                into: usize,
+                pick: usize,
+            },
+            /// Saves again the copy that is `back` saves old.
+            StaleWrite {
+                slot: usize,
+                back: usize,
+            },
             SaveDraft {
                 slot: usize,
                 empty: bool,
@@ -14929,32 +14953,111 @@ mod tests {
             },
         }
 
+        /// The first `accepted` items of `expected` are sent. The others wait.
         #[derive(Clone, Debug)]
         struct Row {
             draft_only: bool,
             draft_empty: bool,
-            queue: Option<String>,
+            expected: Vec<String>,
+            accepted: usize,
+        }
+
+        impl Row {
+            fn waiting(&self) -> &[String] {
+                &self.expected[self.accepted..]
+            }
+
+            fn replace_waiting(&mut self, items: &[String]) {
+                self.expected.truncate(self.accepted);
+                let sent = self.expected.clone();
+                self.expected
+                    .extend(items.iter().filter(|item| !sent.contains(item)).cloned());
+            }
         }
 
         fn op() -> impl Strategy<Value = Op> {
             let slot = 0..SLOTS;
+            let pair = (0..SLOTS, 0..SLOTS);
             prop_oneof![
-                3 => slot.clone().prop_map(Op::Create),
-                4 => (slot.clone(), any::<u8>()).prop_map(|(slot, n)| Op::Hold(slot, n)),
-                3 => slot.clone().prop_map(Op::Release),
+                4 => slot.clone().prop_map(Op::Create),
+                4 => (slot.clone(), 0..MAX_ITEMS, 1..=MAX_ITEMS)
+                    .prop_map(|(slot, keep, len)| Op::Hold { slot, keep, len }),
+                1 => slot.clone().prop_map(Op::Release),
+                6 => pair.clone().prop_map(|(slot, into)| Op::Accept { slot, into }),
+                2 => (pair, any::<usize>())
+                    .prop_map(|((slot, into), pick)| Op::AcceptOther { slot, into, pick }),
+                3 => (slot.clone(), 0..3usize)
+                    .prop_map(|(slot, back)| Op::StaleWrite { slot, back }),
                 3 => (slot.clone(), any::<bool>(), any::<bool>())
                     .prop_map(|(slot, empty, keep)| Op::SaveDraft { slot, empty, keep }),
                 1 => slot.clone().prop_map(Op::Send),
                 1 => slot.prop_map(Op::Delete),
-                1 => any::<bool>().prop_map(|prune| Op::Reopen { prune }),
+                2 => any::<bool>().prop_map(|prune| Op::Reopen { prune }),
             ]
+        }
+
+        fn text(conversation_id: &str, item: &str) -> String {
+            format!("{conversation_id} {item}")
+        }
+
+        fn queue_json(conversation_id: &str, items: &[String]) -> serde_json::Value {
+            items
+                .iter()
+                .map(|item| {
+                    serde_json::json!({
+                        "conversationId": conversation_id,
+                        "id": item,
+                        "text": text(conversation_id, item),
+                    })
+                })
+                .collect()
+        }
+
+        fn save(store: &Storage, conversation_id: &str, items: &[String]) {
+            let queue = queue_json(conversation_id, items).to_string();
+            store
+                .set_held_queue(conversation_id, Some(&queue))
+                .expect("queue should save");
+        }
+
+        fn accept(store: &Storage, from: &str, item: &str, into: &str) -> bool {
+            store
+                .insert_queued_message(
+                    NewMessage {
+                        conversation_id: into,
+                        role: "user",
+                        content: &text(from, item),
+                        model: None,
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    },
+                    &[],
+                    Some(held_head(from, item)),
+                )
+                .is_ok()
+        }
+
+        fn pairs(store: &Storage, sql: &str) -> Vec<(String, String)> {
+            let connection = store.connection.lock().expect("storage lock poisoned");
+            let mut statement = connection.prepare(sql).expect("query should prepare");
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("query should run");
+            rows.collect::<Result<_, _>>().expect("rows should load")
         }
 
         fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             let path = test_db_path("held-queue-props");
             let mut storage = Some(Storage::open(&path).expect("storage should open"));
-            let mut ids: Vec<Option<String>> = vec![None; SLOTS];
+            // A deleted or never created slot keeps an id that has no row.
+            let mut ids: Vec<String> = (0..SLOTS).map(|slot| format!("missing-{slot}")).collect();
             let mut rows: Vec<Option<Row>> = vec![None; SLOTS];
+            let mut copies: Vec<Vec<Vec<String>>> = vec![Vec::new(); SLOTS];
+            // Two conversations can use the same item id. One conversation cannot.
+            let mut created = [0usize; SLOTS];
+            let mut messages: Vec<(String, String)> = Vec::new();
             for op in ops {
                 let store = storage.as_ref().expect("storage is open");
                 match op.clone() {
@@ -14969,43 +15072,83 @@ mod tests {
                             .set_conversation_draft(&id, "task", true)
                             .expect("draft should save")
                             .expect("draft row should remain");
-                        ids[slot] = Some(id);
+                        ids[slot] = id;
+                        copies[slot].clear();
+                        created[slot] = 0;
                         rows[slot] = Some(Row {
                             draft_only: true,
                             draft_empty: false,
-                            queue: None,
+                            expected: Vec::new(),
+                            accepted: 0,
                         });
                     }
-                    Op::Hold(slot, n) => {
-                        let queue = format!("[{{\"id\":\"{n}\"}}]");
-                        // A deleted or never created slot writes to a missing row.
-                        let id = ids[slot]
-                            .clone()
-                            .unwrap_or_else(|| format!("missing-{slot}"));
-                        store
-                            .set_held_queue(&id, Some(&queue))
-                            .expect("queue should save");
-                        if let Some(row) = rows[slot].as_mut() {
-                            row.queue = Some(queue);
+                    Op::Hold { slot, keep, len } => {
+                        let waiting = rows[slot].as_ref().map_or(&[][..], Row::waiting);
+                        let mut items: Vec<String> =
+                            waiting.iter().take(keep.min(len)).cloned().collect();
+                        while items.len() < len {
+                            items.push(format!("item-{}", created[slot]));
+                            created[slot] += 1;
                         }
+                        save(store, &ids[slot], &items);
+                        if let Some(row) = rows[slot].as_mut() {
+                            row.replace_waiting(&items);
+                        }
+                        copies[slot].push(items);
                     }
                     Op::Release(slot) => {
-                        let id = ids[slot]
-                            .clone()
-                            .unwrap_or_else(|| format!("missing-{slot}"));
-                        store.set_held_queue(&id, None).expect("queue should clear");
+                        store
+                            .set_held_queue(&ids[slot], None)
+                            .expect("queue should clear");
                         if let Some(row) = rows[slot].as_mut() {
-                            row.queue = None;
+                            row.replace_waiting(&[]);
+                        }
+                    }
+                    Op::Accept { slot, into } => {
+                        let Some(item) = rows[slot]
+                            .as_ref()
+                            .and_then(|row| row.waiting().first().cloned())
+                        else {
+                            continue;
+                        };
+                        let accepted = accept(store, &ids[slot], &item, &ids[into]);
+                        prop_assert_eq!(accepted, rows[into].is_some(), "result of {:?}", op);
+                        if accepted {
+                            messages.push((ids[into].clone(), text(&ids[slot], &item)));
+                            rows[slot].as_mut().expect("the row is live").accepted += 1;
+                            rows[into].as_mut().expect("the row is live").draft_only = false;
+                        }
+                    }
+                    Op::AcceptOther { slot, into, pick } => {
+                        let mut others = vec!["unknown".to_string()];
+                        if let Some(row) = &rows[slot] {
+                            others.extend_from_slice(&row.expected[..row.accepted]);
+                            others.extend(row.waiting().iter().skip(1).cloned());
+                        }
+                        let item = &others[pick % others.len()];
+                        prop_assert!(
+                            !accept(store, &ids[slot], item, &ids[into]),
+                            "{} is not the head in {:?}",
+                            item,
+                            op
+                        );
+                    }
+                    Op::StaleWrite { slot, back } => {
+                        let Some(items) = copies[slot].iter().rev().nth(back) else {
+                            continue;
+                        };
+                        save(store, &ids[slot], items);
+                        if let Some(row) = rows[slot].as_mut() {
+                            row.replace_waiting(items);
                         }
                     }
                     Op::SaveDraft { slot, empty, keep } => {
                         let Some(row) = rows[slot].as_mut() else {
                             continue;
                         };
-                        let id = ids[slot].clone().expect("a live row has an id");
                         let draft = if empty { "" } else { "edited" };
                         let saved = store
-                            .save_conversation_draft(&id, draft, false, keep)
+                            .save_conversation_draft(&ids[slot], draft, false, keep)
                             .expect("draft should save");
                         let deleted = empty && !keep && row.draft_only;
                         prop_assert_eq!(saved.is_none(), deleted, "draft save of {:?}", op);
@@ -15019,9 +15162,8 @@ mod tests {
                         let Some(row) = rows[slot].as_mut() else {
                             continue;
                         };
-                        let id = ids[slot].clone().expect("a live row has an id");
                         store
-                            .consume_conversation_draft(&id)
+                            .consume_conversation_draft(&ids[slot])
                             .expect("draft should consume");
                         row.draft_only = false;
                         row.draft_empty = true;
@@ -15030,9 +15172,8 @@ mod tests {
                         if rows[slot].is_none() {
                             continue;
                         }
-                        let id = ids[slot].clone().expect("a live row has an id");
                         store
-                            .delete_conversation(&id)
+                            .delete_conversation(&ids[slot])
                             .expect("conversation should delete");
                         rows[slot] = None;
                     }
@@ -15046,7 +15187,7 @@ mod tests {
                             let mut expected = 0;
                             for row in rows.iter_mut() {
                                 let orphan = row.as_ref().is_some_and(|row| {
-                                    row.draft_only && row.draft_empty && row.queue.is_none()
+                                    row.draft_only && row.draft_empty && row.waiting().is_empty()
                                 });
                                 if orphan {
                                     *row = None;
@@ -15060,28 +15201,59 @@ mod tests {
                 }
 
                 let store = storage.as_ref().expect("storage is open");
-                let mut stored = store.list_held_queues().expect("queues should list");
+                let live = || {
+                    ids.iter()
+                        .zip(&rows)
+                        .filter_map(|(id, row)| Some((id, row.as_ref()?)))
+                };
+                let mut stored: Vec<(String, serde_json::Value)> = store
+                    .list_held_queues()
+                    .expect("queues should list")
+                    .into_iter()
+                    .map(|(id, queue)| {
+                        (
+                            id,
+                            serde_json::from_str(&queue).expect("queue should be JSON"),
+                        )
+                    })
+                    .collect();
+                stored.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut expected: Vec<(String, serde_json::Value)> = live()
+                    .filter(|(_, row)| !row.waiting().is_empty())
+                    .map(|(id, row)| (id.clone(), queue_json(id, row.waiting())))
+                    .collect();
+                expected.sort_by(|a, b| a.0.cmp(&b.0));
+                prop_assert_eq!(&stored, &expected, "queues after {:?}", op);
+
+                messages.retain(|(into, _)| live().any(|(id, _)| id == into));
+                let stored = pairs(
+                    store,
+                    "SELECT conversation_id, content FROM messages ORDER BY rowid",
+                );
+                prop_assert_eq!(&stored, &messages, "messages after {:?}", op);
+
+                let mut stored = pairs(
+                    store,
+                    "SELECT conversation_id, queue_id FROM held_queue_receipts",
+                );
                 stored.sort();
-                let mut expected: Vec<(String, String)> = ids
-                    .iter()
-                    .zip(&rows)
-                    .filter_map(|(id, row)| {
-                        let queue = row.as_ref()?.queue.clone()?;
-                        Some((id.clone()?, queue))
+                let mut expected: Vec<(String, String)> = live()
+                    .flat_map(|(id, row)| {
+                        let sent = &row.expected[..row.accepted];
+                        sent.iter().map(|item| (id.clone(), item.clone()))
                     })
                     .collect();
                 expected.sort();
-                prop_assert_eq!(&stored, &expected, "after {:?}", op);
+                prop_assert_eq!(&stored, &expected, "receipts after {:?}", op);
+
                 for (id, row) in ids.iter().zip(&rows) {
-                    if let Some(id) = id {
-                        prop_assert_eq!(
-                            store.conversation_summary(id).is_ok(),
-                            row.is_some(),
-                            "row of {} after {:?}",
-                            id,
-                            op
-                        );
-                    }
+                    prop_assert_eq!(
+                        store.conversation_summary(id).is_ok(),
+                        row.is_some(),
+                        "row of {} after {:?}",
+                        id,
+                        op
+                    );
                 }
             }
             drop(storage);
