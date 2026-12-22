@@ -29,11 +29,11 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 612
+- Rust crates: 604
 - npm packages: 118
 - Entries with a standard SPDX text: 38
 - Entries without license text (exceptions): 0
-- License texts: 375
+- License texts: 372
 
 ## Rust crates
 
@@ -1641,7 +1641,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/nix-rust/nix
 - License texts: [t-b9b039b5058c](#t-b9b039b5058c) (`LICENSE`)
 
-### notify-rust 4.19.0
+### notify-rust 4.18.2
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/hoodie/notify-rust
@@ -3288,12 +3288,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/microsoft/windows-rs
 - License texts: [t-72de958052e4](#t-72de958052e4) (`license-apache-2.0`), [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`license-mit`)
 
-### windows-link 0.101.0
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/microsoft/windows-rs
-- License texts: [t-72de958052e4](#t-72de958052e4) (`license-apache-2.0`), [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`license-mit`)
-
 ### windows-numerics 0.3.1
 
 - License: MIT OR Apache-2.0
@@ -3343,12 +3337,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License texts: [t-72de958052e4](#t-72de958052e4) (`license-apache-2.0`), [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`license-mit`)
 
 ### windows-sys 0.61.2
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/microsoft/windows-rs
-- License texts: [t-72de958052e4](#t-72de958052e4) (`license-apache-2.0`), [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`license-mit`)
-
-### windows-sys 0.101.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/microsoft/windows-rs
@@ -3600,19 +3588,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zbus 6.8.0
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zbus/
-- License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
-
 ### zbus_macros 5.16.0
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zbus/
-- License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
-
-### zbus_macros 6.8.0
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
@@ -3623,18 +3599,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
-
-### zbus_utils 6.2.0
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zbus/
-- License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
-
-### zcheapstr 1.4.0
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zcheapstr/
-- License texts: [t-36c68b249eb6](#t-36c68b249eb6) (`LICENSE`)
 
 ### zerocopy 0.8.52
 
@@ -3707,18 +3671,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: MIT
 - Source: https://github.com/dtolnay/zmij
 - License texts: [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
-### zocket 0.2.1
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zocket
-- License texts: [t-8e502282f5cc](#t-8e502282f5cc) (`LICENSE`)
-
-### zruntime 0.2.5
-
-- License: MIT
-- Source: https://github.com/z-galaxy/zruntime
-- License texts: [t-23671245a853](#t-23671245a853) (`LICENSE`)
 
 ### zvariant 5.12.0
 
@@ -5813,42 +5765,6 @@ OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### t-23671245a853
-
-```text
-Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
-benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
-
-Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
-```
-
 ### t-24e26e8fb783
 
 ```text
@@ -7378,36 +7294,6 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
-```
-
-### t-36c68b249eb6
-
-```text
-Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### t-37412fff76e3
@@ -15993,36 +15879,6 @@ FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
 SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
 FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### t-8e502282f5cc
-
-```text
-Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
