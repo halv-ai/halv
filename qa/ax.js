@@ -1,12 +1,10 @@
-// Reads the accessibility tree and posts real mouse events.
+// Reads the accessibility tree. It never presses anything, except for "allow".
 //   nc                      banners and controls of Notification Center (JSON lines, with frames)
 //   app <pid>               the same for one process
-//   click <x> <y>           left click at a screen point (CGEvent)
-//   move <x> <y>            move the pointer
+//   exact <text>            the same as target, for an element whose text is exactly <text>
+//   allow                   the "Allow" action of the permission prompt, as VoiceOver runs it
 //   front                   the frontmost process
 //   target <text>           centre of the Notification Center banner that holds <text>: "x y {element}"
-ObjC.import("CoreGraphics");
-ObjC.import("stdlib");
 const se = Application("System Events");
 const safe = (f, d) => { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } };
 function dump(el, depth, path, out) {
@@ -24,23 +22,19 @@ function dump(el, depth, path, out) {
     dump(k, depth + 1, p, out);
   });
 }
-function mouse(type, x, y) {
-  const e = $.CGEventCreateMouseEvent(null, type, { x, y }, 0);
-  $.CGEventPost(0, e);
-}
 function run(argv) {
   const [cmd, a, b] = argv;
   if (cmd === "front") return safe(() => se.processes.whose({ frontmost: true })[0].name(), "?");
-  if (cmd === "nc" || cmd === "app" || cmd === "target") {
+  if (cmd === "nc" || cmd === "app" || cmd === "target" || cmd === "exact") {
     const m = cmd !== "app"
       ? se.processes.whose({ bundleIdentifier: "com.apple.notificationcenterui" })
       : se.processes.whose({ unixId: Number(a) });
-    if (m.length === 0) return cmd === "target" ? "" : "no process";
+    if (m.length === 0) return cmd === "target" || cmd === "exact" ? "" : "no process";
     const out = [];
     dump(m[0], 0, "p", out);
-    if (cmd === "target") {
+    if (cmd === "target" || cmd === "exact") {
       const hits = out.map((l) => JSON.parse(l)).filter((e) => e.pos && e.size && e.size[0] > 0 && e.size[1] > 0
-        && [e.title, e.desc, e.value].some((t) => String(t ?? "").includes(a)));
+        && [e.title, e.desc, e.value].some((t) => cmd === "exact" ? String(t ?? "") === a : String(t ?? "").includes(a)));
       const banner = hits.filter((e) => /NotificationCenter(Banner|Alert)/.test(e.subrole));
       const area = (e) => e.size[0] * e.size[1];
       const hit = (banner.length ? banner : hits).sort((p, q) => area(p) - area(q))[0];
@@ -49,8 +43,18 @@ function run(argv) {
     }
     return out.join("\n");
   }
-  const x = Number(a), y = Number(b);
-  mouse(5, x, y); delay(0.5);
-  if (cmd === "click") { mouse(1, x, y); delay(0.08); mouse(2, x, y); }
-  return `${cmd} ${x},${y}`;
+  if (cmd === "allow") {
+    const walk = (el, d) => {
+      for (const act of safe(() => el.actions(), [])) {
+        const n = safe(() => act.description(), "") + " " + safe(() => act.name(), "");
+        if (/(^|[^a-z'’] ?|Name:)Allow/.test(n) && !/Don.t/.test(n)) { act.perform(); return n; }
+      }
+      if (d > 12) return "";
+      for (const k of safe(() => el.uiElements(), [])) { const r = walk(k, d + 1); if (r) return r; }
+      return "";
+    };
+    const nc = se.processes.whose({ bundleIdentifier: "com.apple.notificationcenterui" });
+    return nc.length ? walk(nc[0], 0) : "";
+  }
+  return "unknown command";
 }

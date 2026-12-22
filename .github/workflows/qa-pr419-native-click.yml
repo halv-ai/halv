@@ -39,19 +39,28 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pkg
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-pr419-pkg-${{ env.HEAD_UNDER_TEST }}
       - name: Checkout the PR head
+        if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.HEAD_UNDER_TEST }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.pkg.outputs.cache-hit != 'true'
         with:
           version: 11.0.9
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.pkg.outputs.cache-hit != 'true'
         with:
           node-version: 22
       - name: Build the app bundle
+        if: steps.pkg.outputs.cache-hit != 'true'
         env:
           CARGO_INCREMENTAL: 0
         run: |
