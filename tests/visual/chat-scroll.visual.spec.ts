@@ -431,6 +431,22 @@ for (const [name, timing] of Object.entries(LATE_OUTPUT)) {
   });
 }
 
+// The label stays for 1.2 s only, so a slow machine can read it too late.
+async function recordCopied(target: Scroller) {
+  const record = await target.evaluateHandle((node) => {
+    const state = { copied: false };
+    new MutationObserver((changes) => {
+      for (const { oldValue, target: text } of changes) {
+        if (oldValue === "Copy" && text.nodeValue === "Copied" && text.parentElement?.closest("button")) {
+          state.copied = true;
+        }
+      }
+    }).observe(node, { characterData: true, characterDataOldValue: true, subtree: true });
+    return state;
+  });
+  return () => record.evaluate((state) => state.copied);
+}
+
 // The packaged app has no clipboard API, so a press there also moves the focus
 // to a hidden field.
 for (const ending of ["done", "error"] as const) {
@@ -457,6 +473,7 @@ for (const ending of ["done", "error"] as const) {
     await page.getByRole("button", { name: "Send message" }).first().click();
     const code = page.getByText(ending === "done" ? "await invoke" : "echo 4").last();
     await code.waitFor({ state: "attached" });
+    const copied = await recordCopied(target);
     // A locator click scrolls the button into view first, and that is a move up.
     const point = await target.evaluate((node) => {
       const view = node.getBoundingClientRect();
@@ -469,7 +486,7 @@ for (const ending of ["done", "error"] as const) {
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     });
     await page.mouse.click(point.x, point.y);
-    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+    await expect.poll(copied).toBe(true);
 
     const lastWords = page
       .getByText(ending === "done" ? "use the production rendering path." : "The fixture ends this reply.")
