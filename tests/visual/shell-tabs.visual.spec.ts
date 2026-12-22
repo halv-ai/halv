@@ -422,6 +422,59 @@ test("a shell tab shows the live title of its pane, and a rename wins", async ({
   await expect(stripTab(page, "Terminal 1")).toHaveCount(1);
 });
 
+test("a double click on a conversation tab that is not active keeps the focus in the rename field", async ({ page }) => {
+  // The page can hold its frames, so the second click comes before the
+  // focus that the first click asks for.
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    let holding = false;
+    window.requestAnimationFrame = (callback) => (holding ? held.push(callback) : request(callback));
+    Object.assign(window, {
+      __holdFrames: (hold: boolean) => {
+        holding = hold;
+        if (!hold) held.splice(0).forEach((callback) => request(callback));
+      },
+    });
+  });
+  const holdFrames = (hold: boolean) =>
+    page.evaluate(
+      (value) => (window as typeof window & { __holdFrames: (hold: boolean) => void }).__holdFrames(value),
+      hold,
+    );
+  await openShellTabs(page);
+  await newShellTab(page);
+  const conversation = stripTab(page, "Audit agent refactor");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+
+  // One click puts the focus in the composer.
+  await conversation.click();
+  await expect(composer).toBeFocused();
+
+  await stripTab(page, "Terminal 1").click();
+  await expect(composer).toHaveCount(0);
+  const box = (await conversation.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await holdFrames(true);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(composer).toBeVisible();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  const input = strip(page).locator('[data-tab-rename-input="true"]');
+  await expect(input).toBeFocused();
+  await holdFrames(false);
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("Agent store");
+  await expect(input).toHaveValue("Agent store");
+  await expect(composer).toHaveValue("");
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`shell tabs in the strip, ${theme} theme`, async ({ page }) => {
     await openShellTabs(page, { theme, query: "environments=1" });
