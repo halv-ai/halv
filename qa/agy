@@ -1,0 +1,9 @@
+#!/bin/bash
+# Fake Antigravity CLI. A terminal run takes the next number and plays the OSC 7501 reports written to its queue file.
+B="$HALV_QA_AGY"; [ -n "$B" ] || B="$HOME/.qa"
+echo "$(date +%T) $$ tty=$([ -t 0 ] && echo yes || echo no) $*" >> "$B/agy.log"
+case " $* " in *" --help "*) exit 1;; *" --version "*) echo "agy 1.6.1"; exit;; *" models "*) echo "gemini-3-pro  Gemini 3 Pro"; exit;; esac
+[ -t 0 ] || exec tail -f /dev/null
+n=1; until mkdir "$B/n-$n" 2> /dev/null; do n=$((n + 1)); done
+touch "$B/q-$n"; echo "QA pane $n"; printf '\033]7501;state=idle:app=antigravity\007'
+tail -n +1 -f "$B/q-$n" | while IFS= read -r l; do printf '\033]7501;%s:app=antigravity\007' "$l"; echo "${l%%:*}"; done

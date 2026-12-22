@@ -1,5 +1,5 @@
 // Real pointer events at the HID level, and the permissions that they need.
-//   mouse perms | where | move <x> <y> | click <x> <y>
+//   mouse perms | where | move <x> <y> | click <x> <y> | cmd <key code>
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +14,13 @@ static void post(CGEventType t, CGPoint p) {
 int main(int n, char **a) {
   if (n > 1 && !strcmp(a[1], "perms")) {
     printf("AXTrusted=%d post=%d screen=%d\n", AXIsProcessTrusted(), CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess());
+    return 0;
+  }
+  if (n == 3 && !strcmp(a[1], "cmd")) {
+    for (int down = 1; down >= 0; down--) {
+      CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)atoi(a[2]), down);
+      CGEventSetFlags(e, kCGEventFlagMaskCommand); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(80000);
+    }
     return 0;
   }
   if (n == 4) {

@@ -25,7 +25,7 @@ find_text() {
   local mode=$1 text=$2 hit x y rest
   hit=$(ax "$([ "$mode" = exact ] && echo exact || echo target)" "$text")
   if [ -n "$hit" ]; then read -r x y rest <<< "$hit"; echo "$x $y tree $rest"; return 0; fi
-  screencapture -x "$O/.find.png"; hit=$(lim 15 "$R" "$O/.find.png" "$text" "$mode"); rm -f "$O/.find.png"
+  screencapture -x "$O/find-tmp.png"; hit=$(lim 15 "$R" "$O/find-tmp.png" "$text" "$mode"); rm -f "$O/find-tmp.png"
   [ -n "$hit" ] || return 1
   read -r x y rest <<< "$hit"; echo "$x $y screen $rest"
 }
@@ -57,7 +57,7 @@ finish() {
   local why=$1 code=$2; trap - EXIT TERM
   shot final; ax nc > "$O/final.nc.jsonl" 2> "$O/final.nc.err"; echo "final tree: $(wc -l < "$O/final.nc.jsonl") rows $(head -c 300 "$O/final.nc.err")"
   [ -f "$O/app.log" ] && { echo "=== app log"; cat "$O/app.log"; }
-  lim 30 log show --last 5m --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter") AND eventMessage CONTAINS "qaprobe"' > "$O/usernoted.log"; tail -30 "$O/usernoted.log" | cut -c1-400
+  lim 60 log show --last 18m --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter") AND (eventMessage CONTAINS "qaprobe" OR eventMessage CONTAINS "qa38nil2879")' > "$O/usernoted.log"; tail -30 "$O/usernoted.log" | cut -c1-400
   echo "RESULT: $why"; kill "$DOG" 2> /dev/null; [ -n "$V" ] && kill -INT "$V" 2> /dev/null; sleep 1; ls -la "$O"; exit "$code"
 }
 watchdog() { local me=$$; ( trap 'kill $S 2> /dev/null; exit' TERM; sleep "$1" & S=$!; wait $S; kill -TERM $me ) & DOG=$!; trap 'finish "stopped by the watchdog at step: $STEP" 1' TERM; trap 'finish "the script ended early at step: $STEP" 1' EXIT; }
