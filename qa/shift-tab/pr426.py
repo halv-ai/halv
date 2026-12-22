@@ -1,4 +1,5 @@
 """QA of PR #426: what the author's scripts leave open. Real X11 keys (xdotool) in the real app. The old build is the control."""
+import ctypes
 from common import *
 from focus_window import window
 import cases
@@ -6,7 +7,8 @@ import cases
 OLD = lib.DEFAULT == "old"
 x = lambda *k, wait=.4: (subprocess.run(["xdotool", *k], check=True), time.sleep(wait))
 VIS = "const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility==='visible'};"
-MODE = VIS + "return [...document.querySelectorAll('button[aria-label^=\"Workflow and access\"]')].filter(vis).map(e=>e.getAttribute('aria-label'))[0]??null"
+# The workflow button shows only in Plan mode. Without a composer on the screen the answer is null.
+MODE = VIS + "if(![...document.querySelectorAll('textarea[aria-label=Message]')].some(vis))return null;return [...document.querySelectorAll('button[aria-label^=\"Workflow and access\"]')].filter(vis).map(e=>e.getAttribute('aria-label'))[0]??'default'"
 SWITCH = """const i=[...document.querySelectorAll('.recent-tab-switcher-item')];return {open:i.length,selected:i.findIndex(e=>e.getAttribute('aria-selected')==='true'),keys:i.map(e=>e.dataset.recentTabKey)}"""
 ACTIVE = VIS + "return [...document.querySelectorAll('.workspace-tab[data-active=\"true\"]')].filter(vis).map(e=>e.getAttribute('data-workspace-tab-key')||e.closest('[data-workspace-tab-key]')?.getAttribute('data-workspace-tab-key')||e.innerText.trim())"
 FOCUS = "const e=document.activeElement;return [e.tagName,e.getAttribute('role'),(e.getAttribute('aria-label')||e.innerText||'').slice(0,50)]"
@@ -51,7 +53,7 @@ def switcher():
     x("keyup", "ctrl", wait=1.2); after = a.js(SWITCH); act = a.js(ACTIVE); a.shot("switcher-3-released"); say("KEYS", json.dumps(a.js(LOG)))
     check("switcher: Ctrl+Tab opens the list on the previous tab", one["open"] == 3 and one["selected"] == 1, one)
     check("switcher: Shift+Tab goes back one tab", two["selected"] == 0, two)
-    check("switcher: the composer does not change its mode", before and mode == before and a.js(MODE) in (before, None), [before, mode, a.js(MODE)])
+    check("switcher: the composer does not change its mode", before and mode == before and a.js(MODE) == before, [before, mode, a.js(MODE)])
     check("switcher: the release of Ctrl opens the selected tab", after["open"] == 0 and act == [two["keys"][0]] == home, [act, home])
     # Three tabs: 1, 2, back to 1. The tab that opens is not the one that was open.
     a.click("(//*[contains(@class,'workspace-tab')][@role='tab'])[1]"); time.sleep(1); box(a); before = a.js(MODE)
@@ -66,28 +68,43 @@ def switcher():
     a.kill()
 
 
+def xkeys():
+    """XTEST events by key code. xdotool also presses Control_L itself for a key that has the Control modifier."""
+    X, T = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6"); X.XOpenDisplay.restype = ctypes.c_void_p; d = ctypes.c_void_p(X.XOpenDisplay(None))
+    def send(code, down, wait=.3):
+        T.XTestFakeKeyEvent(d, code, int(down), 0); X.XSync(d, 0); time.sleep(wait)
+    return send
+
+
+CTRL_L, SPARE, TAB_K, SHIFT_L = 37, 191, 23, 50
+
+
 def release():
-    """Item 6: the switcher commits when Tab goes up after Ctrl.
-    X11 names the release of Control "Control", and the switcher then commits at once. So a spare key (F13) gets the Control
-    modifier: the page sees ctrlKey, and no key named Control. The events are real X11 events."""
+    """Item 6: the keys go up in the order Ctrl, Tab.
+    X11 names the release of Control "Control", and the switcher then commits at once: that is the case with the real Ctrl key.
+    For the commit on the Tab keyup, a spare key (F13) gets the Control modifier: the page sees ctrlKey, and no key named Control.
+    All the events are real X11 events."""
     subprocess.run(["xset", "r", "off"], check=True)
-    subprocess.run(["xmodmap", "-e", "keycode 191 = F13", "-e", "add control = F13"], check=True)
-    say("modifiers", subprocess.run(["xmodmap", "-pm"], capture_output=True, text=True).stdout)
+    subprocess.run(["xmodmap", "-e", "keycode 191 = F13", "-e", "add control = F13"], check=True); k = xkeys()
     try:
-        a = cases.make("release", [], "a note"); a.start(); cases.ready(a); tabs3(a); a.js(LOG)
-        for shift in (False, True):
-            n = "Tab released after the control key, Shift %s" % ("held" if shift else "up")
-            a.click("(//*[contains(@class,'workspace-tab')][@role='tab'])[1]"); time.sleep(1); box(a); a.js(LOG); before = a.js(MODE)
-            x("keydown", "F13"); x("key", "Tab"); x("key", "Tab")
-            if shift: x("keydown", "shift")
-            x("keydown", "Tab"); down = a.js(SWITCH); x("keyup", "F13"); mid = a.js(SWITCH); x("keyup", "Tab", wait=1); up = a.js(SWITCH); act = a.js(ACTIVE); mode = a.js(MODE); a.shot("release-shift-%s" % shift)
-            if shift: x("keyup", "shift")
-            keys = a.js(LOG); say("KEYS", json.dumps(keys))
-            last = [k for k in keys if k[0] == "keyup" and k[2] == "Tab"][-1]
-            check(n + ": the scenario is the intended one (list open after the control key went up, then a Tab keyup without ctrl)", mid["open"] == 3 and "ctrl" not in last[4] and ("shift" in last[4]) == shift, [mid, last])
-            check(n + ": the list closes and its selected tab opens", up["open"] == 0 and act == [down["keys"][down["selected"]]], [down, up, act])
-            if shift: check(n + ": Shift+Tab moved the selection back", down["selected"] == 1, down)
-            x("key", "Escape"); a.js("window.dispatchEvent(new Event('blur'))"); time.sleep(.5)
+        a = cases.make("release", [], "a note"); a.start(); cases.ready(a); tabs3(a)
+        for mod, name in ((CTRL_L, "Ctrl"), (SPARE, "spare control key")):
+            for shift in (False, True):
+                n = "%s up, then Tab up, Shift %s" % (name, "held" if shift else "up")
+                a.click("(//*[contains(@class,'workspace-tab')][@role='tab'])[1]"); time.sleep(1); box(a); a.js(LOG)
+                k(mod, 1)
+                for _ in range(1 if not shift else 2): k(TAB_K, 1); k(TAB_K, 0)
+                if shift: k(SHIFT_L, 1)
+                k(TAB_K, 1); down = a.js(SWITCH); a.shot("release-%d-%s-1-held" % (mod, shift)); k(mod, 0); mid = a.js(SWITCH); k(TAB_K, 0, 1); up = a.js(SWITCH); act = a.js(ACTIVE)
+                a.shot("release-%d-%s-2-up" % (mod, shift))
+                if shift: k(SHIFT_L, 0)
+                keys = a.js(LOG); say("KEYS", json.dumps(keys))
+                want = 1 if shift else 2
+                check(n + ": the selected tab before the release", down["open"] == 3 and down["selected"] == want, down)
+                check(n + (": the list closes on the Ctrl keyup" if mod == CTRL_L else ": the list is still open after the control key went up"), (mid["open"] == 0) == (mod == CTRL_L), mid)
+                if mod == SPARE: check(n + ": no key named Control reached the page", keys and not [e for e in keys if e[1] == "Control"], len(keys))
+                check(n + ": the list is closed and its selected tab is open", up["open"] == 0 and act == [down["keys"][down["selected"]]], [up, act])
+                if up["open"]: x("key", "Escape", wait=.5)
         a.kill()
     finally:
         subprocess.run(["xmodmap", "-e", "remove control = F13"]); subprocess.run(["xset", "r", "on"])
