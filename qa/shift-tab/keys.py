@@ -17,7 +17,8 @@ def report(a):
         x("key", xk); got = a.js(LOG); say("KEYS x11", name, json.dumps(got))
         if "Shift" in name:
             tab = [e for e in got if e[0] == "keydown" and e[1] != "Shift" and e[1] != "Control"]
-            check("x11 %s: the physical key says Tab" % name, tab and all(e[2] == "Tab" and e[3] == 9 for e in tab), tab)
+            # The fixed switcher takes Ctrl+Shift+Tab before this listener.
+            check("x11 %s: the physical key says Tab" % name, (tab or lib.DEFAULT == "head" and "Ctrl" in name) and all(e[2] == "Tab" and e[3] == 9 for e in tab), tab)
 
 
 def switcher(a):

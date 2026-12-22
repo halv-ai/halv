@@ -18,6 +18,9 @@ TRACE = "const s=" + SCROLLER + """;if(window.__qa)window.__qa.off();const t=[],
 LAST = "const s=" + SCROLLER + """;const m=[...s.querySelectorAll('button,a[href],summary,[tabindex="0"]')].filter(e=>!e.disabled&&e.offsetParent);const e=m.at(-1);s.scrollTop=s.scrollHeight;e?.focus({preventScroll:true});return [m.length,document.activeElement===e]"""
 
 
+OUTSIDE = "const e=document.activeElement;return [e.tagName,e.getAttribute('role'),e.className.slice(0,60),(e.getAttribute('aria-label')||e.innerText||'').slice(0,30)]"
+
+
 def tab(a, how, back=True):
     if how == "webdriver": a.press([SHIFT, TAB] if back else [TAB])
     else: subprocess.run(["xdotool", "key", "shift+Tab" if back else "Tab"])
@@ -29,7 +32,7 @@ def walk(a, label, how):
     if how == "x11": window(); time.sleep(.5)
     say("--", label, how, a.js(LAST)); time.sleep(1); a.js(TRACE); seen = []
     for i in range(1, PRESSES + 1):
-        tab(a, how); time.sleep(.35); w = a.js(WHERE); seen.append(dict(w or {"visible": None}, press=i))
+        tab(a, how); time.sleep(.35); w = a.js(WHERE); seen.append(dict(w or {"visible": None, "outside": a.js(OUTSIDE)}, press=i))
         if i in (3, PRESSES): a.shot("%s-%d" % (label, i))
     say("ACTIVE", json.dumps(a.js("const e=document.activeElement;return [document.hasFocus(),e.tagName,e.getAttribute('aria-label')||(e.innerText||'').slice(0,40)]")))
     for x in seen: say("  ", json.dumps(x))

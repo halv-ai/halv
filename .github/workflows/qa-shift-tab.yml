@@ -31,7 +31,7 @@ jobs:
             sha: ccecd4c4631b71e725df02bd1195344f740b8c2d
             version: 1.12.0
           - build: head
-            sha: fe3d8770a34076bf0e5949c42b220faceaba76a2
+            sha: fa63b69a762b08a021ebc4619f3e8afcfedec7f7
             version: 1.12.0
     steps:
       - name: Checkout the tested commit
