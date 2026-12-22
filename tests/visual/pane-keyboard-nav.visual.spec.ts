@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 
 type HarnessWindow = Window & {
@@ -32,6 +32,51 @@ function announcement(page: Page) {
 async function focusSidebar(page: Page) {
   await page.locator('[data-pane-region="sidebar"] [role="treeitem"][tabindex="0"]').first().focus();
   await expect.poll(() => focusedRegion(page)).toBe("sidebar:Conversation navigation");
+}
+
+type RingSides = { top: number; right: number; bottom: number; left: number };
+
+const FULL_RING: RingSides = { top: 100, right: 100, bottom: 100, left: 100 };
+const NO_RING: RingSides = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * The percentage of accent pixels on each side of the region, 1 px inside its
+ * edge. It reads the painted pixels, because content can cover a ring that the
+ * computed style still shows.
+ */
+async function ringSides(page: Page, region: Locator): Promise<RingSides> {
+  const box = (await region.boundingBox())!;
+  const png = (await page.screenshot()).toString("base64");
+  return page.evaluate(async ({ box, png }) => {
+    const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const accent = getComputedStyle(document.documentElement)
+      .getPropertyValue("--accent").trim().split(/\s+/).map(Number);
+    const scale = image.width / window.innerWidth;
+    const side = (x: number, y: number, width: number, height: number) => {
+      const { data } = context.getImageData(
+        Math.round(x * scale), Math.round(y * scale),
+        Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)),
+      );
+      let hits = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        if (accent.every((value, channel) => Math.abs(data[index + channel] - value) <= 6)) hits++;
+      }
+      return Math.round((hits / (data.length / 4)) * 100);
+    };
+    const { x, y, width, height } = box;
+    return {
+      top: side(x, y + 1, width, 0),
+      right: side(x + width - 1, y, 0, height),
+      bottom: side(x, y + height - 1, width, 0),
+      left: side(x + 1, y, 0, height),
+    };
+  }, { box, png });
 }
 
 async function terminalWrites(page: Page) {
@@ -105,12 +150,12 @@ test("F6 leaves the terminal without writing to it, and other keys still reach i
   await expect(terminal).toBeFocused();
   const region = page.locator('[data-pane-region="main"]');
   await expect(region).toHaveAttribute("data-pane-keyboard-focus", "");
-  await expect(region).toHaveCSS("outline-style", "solid");
-  await page.screenshot({ path: test.info().outputPath("terminal-ring.png") });
+  expect(await ringSides(page, region)).toEqual(FULL_RING);
 
   // A click hides the ring again.
   await region.click({ position: { x: 200, y: 200 } });
   await expect(region).not.toHaveAttribute("data-pane-keyboard-focus", "");
+  expect(await ringSides(page, region)).toEqual(NO_RING);
 });
 
 // WebKitGTK hides :focus-visible on script focus after a click. Chromium does
@@ -156,6 +201,45 @@ test("F6 after a click in the terminal marks the element that takes focus", asyn
   await expect(marked).toHaveCSS("outline-offset", "-2px");
 });
 
+// Reproduces the WebKitGTK condition in every engine: no rule of the app
+// matches :focus-visible, so only the mark can draw the ring. The browser's own
+// ring has the style "auto", not "solid".
+test("F6 shows the ring when :focus-visible does not match", async ({ page }) => {
+  await openWithNav(page);
+  const replaced = await page.evaluate(() => {
+    let count = 0;
+    for (const style of document.querySelectorAll("style")) {
+      const css = style.textContent ?? "";
+      if (!css.includes(":focus-visible")) continue;
+      count++;
+      style.textContent = css.replace(/:focus-visible/g, ".never-focus-visible");
+    }
+    return count;
+  });
+  expect(replaced).toBeGreaterThan(0);
+  const expectOutline = async (region: string, ring: Locator) => {
+    await expect.poll(() => focusedRegion(page)).toBe(region);
+    await expect(ring).toHaveCSS("outline-style", "solid");
+    await expect(ring).toHaveCSS("outline-width", "2px");
+    await expect(ring).toHaveCSS("outline-offset", "-2px");
+  };
+  const focused = page.locator(":focus");
+  const terminal = page.locator('[data-pane-region="main"]');
+
+  await terminal.click({ position: { x: 200, y: 200 } });
+  await page.keyboard.press("F6");
+  await expectOutline("side:Task routing", focused);
+  await page.keyboard.press("F6");
+  await expectOutline("side:Diff rail", focused);
+  await page.keyboard.press("F6");
+  await expectOutline("sidebar:Conversation navigation", focused.locator(":scope > .project-tree-row"));
+  await page.keyboard.press("F6");
+  await expectOutline("tabs:Tab bar", focused);
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).toBe("main:Terminal");
+  expect(await ringSides(page, terminal)).toEqual(FULL_RING);
+});
+
 test("a mouse press after F6 removes the mark", async ({ page }) => {
   await openWithNav(page);
   await focusSidebar(page);
@@ -165,8 +249,8 @@ test("a mouse press after F6 removes the mark", async ({ page }) => {
   await expect(button).toHaveCSS("outline-style", "solid");
 
   await button.hover();
+  // WebKit on macOS does not focus a button on a mouse press.
   await page.mouse.down();
-  await expect(button).toBeFocused();
   await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(0);
   // Release outside the button, so the rail stays collapsed.
   await page.mouse.move(400, 400);
@@ -174,20 +258,115 @@ test("a mouse press after F6 removes the mark", async ({ page }) => {
   await expect(button).toBeVisible();
 });
 
-/** Opens a chat and moves focus to it with F6. The chat takes focus itself. */
-async function focusChatWithF6(page: Page) {
+/**
+ * Opens a chat in a workspace tab and moves focus to it with F6. The chat takes
+ * focus itself, and its header lies on the top edge of the region.
+ */
+async function focusChatWithF6(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
-  await openVisualState(page, "chat-chatgpt-only", "flags=paneKeyboardNav");
-  await page.getByRole("searchbox", { name: "Search conversations" }).focus();
+  await openVisualState(page, "chat-chatgpt-only", `flags=defaults&theme=${theme}`);
+  const projects = page.getByRole("tree", { name: "Projects" });
+  const workspace = projects.locator('[data-tree-key="workspace:primary-2"] > .project-tree-row');
+  await workspace.hover();
+  await workspace.getByTitle(/^Show history/).click();
+  await projects.getByRole("treeitem", { name: /Release checklist/ }).click();
+  await expect(page.locator("[data-chat-workspace-header]")).toBeVisible();
+  await expect(page.getByText("Build the frontend.")).toBeVisible();
+  // The phone hint of the header hangs over the top edge of the chat.
+  await page.locator(".header-hint").getByRole("button").click();
   const chat = page.locator('[data-pane-region="main"]');
   for (let step = 0; step < 6; step++) {
     await page.keyboard.press("F6");
     if (await chat.evaluate((element) => element === document.activeElement)) break;
   }
   await expect(chat).toBeFocused();
-  await expect(chat).toHaveCSS("outline-style", "solid");
+  await expect.poll(() => ringSides(page, chat)).toEqual(FULL_RING);
   return chat;
 }
+
+for (const theme of ["dark", "light"] as const) {
+  test(`F6 after a click shows all four sides of the terminal ring (${theme})`, async ({ page }) => {
+    await openVisualState(
+      page,
+      `workspace-tabs-${theme}`,
+      `flags=projectTree,workspaceTabs,shellTabs,paneKeyboardNav&${TABS_QUERY}`,
+    );
+    await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+    const terminal = page.locator('[data-pane-region="main"]');
+    await terminal.click({ position: { x: 200, y: 200 } });
+    expect(await ringSides(page, terminal)).toEqual(NO_RING);
+
+    await page.keyboard.press("F6");
+    await expect.poll(() => focusedRegion(page)).toBe("side:Task routing");
+    await page.keyboard.press("Shift+F6");
+    await expect.poll(() => focusedRegion(page)).toBe("main:Terminal");
+    await page.screenshot({ path: test.info().outputPath(`terminal-ring-${theme}.png`) });
+    expect(await ringSides(page, terminal)).toEqual(FULL_RING);
+  });
+
+  test(`F6 shows all four sides of the chat ring, and a click removes them (${theme})`, async ({ page }) => {
+    const chat = await focusChatWithF6(page, theme);
+    await page.screenshot({ path: test.info().outputPath(`chat-ring-${theme}.png`) });
+    await chat.click({ position: { x: 5, y: 200 } });
+    expect(await ringSides(page, chat)).toEqual(NO_RING);
+  });
+}
+
+test("F6 shows all four sides of the ring of a shell in the terminal panel", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
+  await openVisualState(page, "chat-chatgpt-only", "flags=paneKeyboardNav&ghostty=off");
+  await page.keyboard.press("Meta+j");
+  const panel = page.locator('[data-pane-region="terminal"]');
+  await panel.locator(".terminal-new-shell-button").click();
+  const shell = panel.locator(".xterm-helper-textarea").first();
+  await shell.focus();
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).not.toBe("terminal:Terminal panel");
+  await page.keyboard.press("Shift+F6");
+  await expect(shell).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath("terminal-panel-ring.png") });
+  expect(await ringSides(page, panel)).toEqual(FULL_RING);
+});
+
+test("the ring layer lets clicks, text selection and scrolling reach the chat", async ({ page }) => {
+  const chat = await focusChatWithF6(page);
+  const box = (await chat.boundingBox())!;
+  // A layer that takes the pointer makes the region itself the hit target.
+  const hits = await chat.evaluate((region) => {
+    const { left, top, right, bottom } = region.getBoundingClientRect();
+    return [
+      [(left + right) / 2, top + 1],
+      [right - 1, (top + bottom) / 2],
+      [(left + right) / 2, bottom - 1],
+      [left + 1, (top + bottom) / 2],
+      [(left + right) / 2, (top + bottom) / 2],
+    ].map(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && hit !== region && region.contains(hit);
+    });
+  });
+  expect(hits).toEqual([true, true, true, true, true]);
+
+  const text = chat.locator("p:visible").first();
+  await text.scrollIntoViewIfNeeded();
+  await text.evaluate((element) => {
+    const spacer = document.createElement("div");
+    spacer.style.height = "3000px";
+    element.after(spacer);
+  });
+  const scrollTop = () =>
+    chat.evaluate((region) =>
+      Math.max(...Array.from(region.querySelectorAll("*"), (element) => element.scrollTop)),
+    );
+  const before = await scrollTop();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, before > 0 ? -300 : 300);
+  await expect.poll(scrollTop).not.toBe(before);
+
+  await text.scrollIntoViewIfNeeded();
+  await text.dblclick({ position: { x: 12, y: 8 } });
+  expect(await page.evaluate(() => window.getSelection()?.toString().trim())).not.toBe("");
+});
 
 test("the chat loses its F6 ring when a click moves focus into an iframe", async ({ page }) => {
   const chat = await focusChatWithF6(page);
@@ -199,14 +378,14 @@ test("the chat loses its F6 ring when a click moves focus into an iframe", async
   });
   await page.frameLocator('[data-pane-region="main"] > iframe').getByRole("button", { name: "Inside" }).click();
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
-  await expect(chat).toHaveCSS("outline-style", "none");
+  expect(await ringSides(page, chat)).toEqual(NO_RING);
 });
 
 test("the chat loses its F6 ring when focus is lost", async ({ page }) => {
   const chat = await focusChatWithF6(page);
   await chat.evaluate((element) => element.blur());
   await expect(chat).not.toBeFocused();
-  await expect(chat).toHaveCSS("outline-style", "none");
+  expect(await ringSides(page, chat)).toEqual(NO_RING);
 });
 
 test("with the flag off, nothing is marked and F6 still goes to the terminal", async ({ page }) => {
