@@ -1986,6 +1986,7 @@
   "The list version you agreed to": "동의한 목록 버전",
   "The local engine needs to be ready before we start.": "시작하려면 로컬 엔진이 준비되어야 합니다.",
   "The local environment is no longer available.": "로컬 환경을 더 이상 사용할 수 없습니다.",
+  "The message did not run in a new worktree. It is still in its first conversation.": "메시지가 새 워크트리에서 실행되지 않았습니다. 메시지는 첫 대화에 그대로 있습니다.",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.": "새 계정에서 이 대화를 열 수 없습니다. 이전 계정으로 다시 전환한 다음 \"Resume\"을 선택하세요.",
   "The new account cannot open this conversation. The session stays on the old account.": "새 계정에서 이 대화를 열 수 없습니다. 세션은 이전 계정을 계속 사용합니다.",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.": "새 계정이 로그아웃되어 있습니다. 로그인한 다음 다시 시도하세요. 세션은 이전 계정을 계속 사용합니다.",

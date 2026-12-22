@@ -46,6 +46,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const composer: unknown[] = [];
   const delivery = { result: undefined as Promise<boolean> | undefined };
   const notices: string[] = [];
+  const workspaceErrors: string[] = [];
   const worktrees: string[] = [];
   const referenceProjects: (number | null)[] = [];
   const held = new Set<string | null>();
@@ -56,7 +57,10 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const cancelled = new Set<string>();
   const remoteStops: string[] = [];
   const explicitRouteWrites = { current: new Map<string, Promise<void>>() };
+  const transcripts = new Map<string, { role: string; content: string; createdAt: string }[]>();
   const storage = {
+    listConversations: (): Promise<object[]> => Promise.resolve(scope.conversationsRef.current),
+    getMessages: ({ conversationId }: { conversationId: string }) => Promise.resolve(transcripts.get(conversationId) ?? []),
     setConversationAgentBackend: (route: { conversationId: string; agentBackend: string | null; agentSessionModel: string | null }) =>
       Promise.resolve({ ...route, id: route.conversationId }),
     setConversationDraft: ({ draft }: { draft: string }) => {
@@ -115,6 +119,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     draftsByConversationRef: { current: composerDrafts },
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
+    restoreComposerDraftLocally: (_id: string, _text: string) => {}, scheduleConversationDraftSave: noOp,
     setReferenceIds: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
     createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
@@ -125,11 +130,13 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       calls.push({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId, result });
       return result.promise;
     } }, workspace: { bindConversation: () => Promise.resolve() } },
-    workspaceBusy: false, setWorkspaceBusy: noOp, setWorkspaceError: noOp, setWorkspaceNotice: noOp,
+    workspaceBusy: false, setWorkspaceBusy: noOp, removeDraftConversation: noOp as (id: string) => void,
+    setWorkspaceError: (message: string | null) => { if (message) workspaceErrors.push(message); }, setWorkspaceNotice: noOp,
     selectedWorktreeBaseRef: "main", setSelectedWorkspaceId: noOp, loadWorkspaces: () => Promise.resolve([]),
     createWorktreeWithSetup: () => { worktrees.push("worktree"); return Promise.resolve({ id: "worktree" }); },
     openConversation: () => Promise.resolve(null), resolvePendingNewTurnConversation: noOp, switchComposerDraft: noOp,
-    startNewConversation: () => { scope.currentConversationIdRef.current = null; },
+    startNewConversationForProject: () => { scope.currentConversationIdRef.current = null; },
+    upsertConversationSummary: noOp,
     setChatError: (message: string | null) => { if (message) notices.push(message); },
     selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
     isSessionBackend: () => false, navigationIsCurrent: () => false,
@@ -193,6 +200,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     requestProjectIdForInput,
     requestSettingsForConversation: () => ({ model: "fixture", agentBackend: "claude_session" }),
     selectedModelRef: { current: "fixture" }, selectedEffortRef: { current: "low" },
+    conversationDefaultsRef: { current: { model: "fixture", effort: "low" } },
     modelsRef: { current: [] }, requestModelForChatModel: () => "fixture",
     modeForConversationSelection: () => "chat", modeForComposerDraft: () => "chat", draftAgentMode: false,
     textDraftRef: { current: "" }, agentBackendForModel: () => null,
@@ -214,7 +222,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice", "handleQueueMessage", "makeQueuedMessage"] : []),
     "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
-    "acceptStoredMessage", "handleRunInNewWorktree",
+    "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
     if (queuedAdmission?.durable && delivered !== false) queuedAdmission.accept();
@@ -246,8 +254,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   };
   const rebuild = () => buildHandlers(...Object.values(scope));
   return {
-    ...rebuild(), rebuild, scope, workspace, calls, storage, remoteStops, heldQueueWriter,
-    worktrees, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects,
+    ...rebuild(), rebuild, scope, transcripts, workspace, calls, storage, remoteStops, heldQueueWriter,
+    worktrees, workspaceErrors, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects,
     held, get heldQueues() { return heldQueueStateRef.current.held; },
     running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags,
   };
@@ -869,6 +877,295 @@ test("a failed first send that joined the queue goes to the new worktree once", 
   await flush();
   assert.deepEqual(queued(), []);
   assert.equal(app.calls.length, 2);
+});
+
+for (const newerText of [undefined, "Newer text"]) {
+  const place = newerText ? "queue" : "composer";
+  test(`a first message whose turn fails goes back to the ${place} only when storage does not have it`, async (t) => {
+    for (const stored of [true, false]) {
+      const { app, flush, queued, rows } = busyWorkspace(t, 0, []);
+      const drafts = app.scope.draftsByConversationRef.current;
+      drafts.set("a", "FIRST");
+      Object.assign(app.scope, {
+        clearComposerDraftLocally: (id: string) => { drafts.delete(id); },
+        restoreComposerDraftLocally: (id: string, text: string) => { drafts.set(id, text); },
+      });
+      const handlers = app.rebuild();
+      void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true });
+      await flush();
+      app.calls[0].result.reject(new Error("workspace is busy"));
+      await flush();
+      assert.equal(drafts.get("a"), "FIRST");
+      void handlers.handleRunInNewWorktree();
+      await flush();
+      assert.deepEqual(app.calls.map((call) => [call.text, call.conversationId]), [["FIRST", "a"], ["FIRST", "a"]]);
+      assert.equal(drafts.get("a"), undefined);
+      if (newerText) drafts.set("a", newerText);
+      if (stored) {
+        app.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date().toISOString() }]);
+        app.scope.conversationsRef.current = rows.map((row) => row.id === "a" ? { ...row, draftOnly: false, messageCount: 1 } : row);
+      }
+      app.calls[1].result.reject(new Error("provider failed"));
+      await flush();
+      assert.deepEqual({ draft: drafts.get("a"), queue: queued() }, {
+        draft: newerText ?? (stored ? undefined : "FIRST"), queue: !stored && newerText ? ["FIRST"] : [],
+      });
+      if (!stored) continue;
+      void handlers.sendMessage("LATER", "a");
+      await flush();
+      assert.deepEqual(app.calls.slice(2).map((call) => call.text), ["LATER"]);
+    }
+  });
+}
+
+for (const text of ["SECOND", "FIRST"]) {
+  test(`an older stored message does not hide the refused text ${text}`, async (t) => {
+    const { app, flush } = busyWorkspace(t, 0, []);
+    const drafts = app.scope.draftsByConversationRef.current;
+    Object.assign(app.scope, {
+      clearComposerDraftLocally: (id: string) => { drafts.delete(id); },
+      restoreComposerDraftLocally: (id: string, draft: string) => { drafts.set(id, draft); },
+      loadConversations: () => Promise.reject(new Error("the list is not available")),
+    });
+    const handlers = app.rebuild();
+    drafts.set("a", "FIRST");
+    void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true });
+    await flush();
+    app.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date().toISOString() }]);
+    app.calls[0].result.reject(new Error("provider failed"));
+    await flush();
+    assert.equal(drafts.get("a"), undefined);
+    await delay(5);
+    drafts.set("a", text);
+    void handlers.sendMessage(text, "a", { clearComposerDraft: true });
+    await flush();
+    app.calls[1].result.reject(new Error("storage refused the message"));
+    await flush();
+    assert.deepEqual(app.calls.map((call) => call.text), ["FIRST", text]);
+    assert.equal(drafts.get("a"), text);
+  });
+}
+
+for (const messageCount of [0, 2]) {
+  const target = messageCount ? null : "a";
+  test(`a worktree retry stays in the background after the user leaves a conversation with ${messageCount} messages`, async (t) => {
+    const { app, flush, rows } = busyWorkspace(t, messageCount, []);
+    const { scope } = app;
+    const screen: unknown[] = [];
+    const references: unknown[] = [];
+    let visit = 0;
+    Object.assign(scope, {
+      currentChatVisit: () => visit,
+      openConversation: (id: string, options: { activate?: boolean }) => {
+        if (options.activate !== false) screen.push(id);
+        return Promise.resolve(null);
+      },
+      startNewConversationForProject: () => { screen.push("new"); },
+      setSelectedWorkspaceId: (id: string) => { screen.push(id); },
+      loadWorkspaces: () => { screen.push("workspaces"); return Promise.resolve([]); },
+      setReferenceIds: (ids: string[]) => { references.push(ids); },
+    });
+    const handlers = app.rebuild();
+    void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true, referenceIds: ["b"] });
+    await flush();
+    app.calls[0].result.reject(new Error("workspace is busy"));
+    await flush();
+    app.clearedComposers.length = 0;
+    references.length = 0;
+    const list = deferred<object[]>();
+    scope.loadConversations = () => list.promise;
+    scope.createWorktreeWithSetup = () => {
+      visit = 1;
+      scope.currentConversationIdRef.current = "b";
+      return Promise.resolve({ id: "worktree" });
+    };
+    void app.rebuild().handleRunInNewWorktree();
+    await flush();
+    const otherRetry = { conversationId: "b" };
+    scope.workspaceBusyRetryRef.current = otherRetry;
+    list.resolve(rows);
+    await flush();
+    assert.deepEqual(app.calls.slice(1).map((call) => [call.text, call.conversationId]), [["FIRST", target]]);
+    if (messageCount) assert.equal(app.calls[1].workspaceId, "worktree");
+    assert.deepEqual(screen, []);
+    assert.deepEqual(references, []);
+    assert.deepEqual(app.clearedComposers, []);
+    assert.strictEqual(scope.workspaceBusyRetryRef.current, otherRetry);
+  });
+}
+
+const RETRY_REFUSED = "The message did not run in a new worktree. It is still in its first conversation.";
+const PICTURE = { id: "picture", name: "picture.png", mediaType: "image/png", sizeBytes: 1, data: "" } as const;
+
+/** FIRST fails in a busy workspace. The user leaves "a" while its new worktree starts. */
+async function leftRetry(t: test.TestContext, { typed, attachments = [], items = [], messageCount = 2 }: {
+  messageCount?: number; typed?: string; attachments?: QueuedMessage["attachments"]; items?: QueuedMessage[];
+}) {
+  const busy = busyWorkspace(t, messageCount, items);
+  const { app, flush } = busy;
+  const { scope } = app;
+  let visit = 0;
+  const drafts = scope.draftsByConversationRef.current;
+  const draftAttachments = scope.draftAttachmentsByConversationRef.current;
+  Object.assign(scope, {
+    currentChatVisit: () => visit,
+    clearComposerDraftLocally: (id: string) => { drafts.set(id, ""); draftAttachments.set(id, []); },
+    restoreComposerDraftLocally: (id: string, text: string, files: unknown[]) => {
+      drafts.set(id, text);
+      draftAttachments.set(id, files);
+    },
+    createWorktreeWithSetup: () => {
+      visit = 1;
+      scope.currentConversationIdRef.current = "b";
+      return Promise.resolve({ id: "worktree" });
+    },
+  });
+  const handlers = app.rebuild();
+  drafts.set("a", "FIRST");
+  void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true, attachments });
+  await flush();
+  if (typed) drafts.set("a", typed);
+  app.calls[0].result.reject(new Error("workspace is busy"));
+  await flush();
+  const retry = async () => {
+    void app.rebuild().handleRunInNewWorktree();
+    await flush();
+  };
+  return { ...busy, handlers, drafts, draftAttachments, retry };
+}
+
+test("a background retry that storage refuses waits before newer text in its first conversation", async (t) => {
+  const { app, handlers, flush, drafts, queued, saved, retry } = await leftRetry(t, {
+    typed: "NEWER", attachments: [PICTURE], items: ordinary("TAIL"),
+  });
+  await retry();
+  assert.equal(app.calls[1].conversationId, null);
+  assert.deepEqual(app.workspaceErrors, []);
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.equal(drafts.get("a"), "NEWER");
+  assert.deepEqual(queued(), ["FIRST", "TAIL"]);
+  assert.deepEqual(await saved(), ["FIRST", "TAIL"]);
+  assert.deepEqual(app.queuedRef.current[0].attachments, [PICTURE]);
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.deepEqual(app.workspaceErrors, [`${RETRY_REFUSED} Error: storage refused the message`]);
+  void handlers.sendMessage("NEWER", "a");
+  await flush();
+  assert.equal(app.calls[2].text, "FIRST");
+});
+
+test("a background retry that storage refuses is not queued when the draft has it", async (t) => {
+  const { app, flush, drafts, queued, retry } = await leftRetry(t, { attachments: [PICTURE] });
+  await retry();
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.equal(drafts.get("a"), "FIRST");
+  assert.deepEqual(queued(), []);
+  assert.deepEqual(app.workspaceErrors, [`${RETRY_REFUSED} Error: storage refused the message`]);
+});
+
+for (const change of ["text", "picture"] as const) {
+  test(`a background retry that storage refuses is queued after the user removes the ${change} from the draft`, async (t) => {
+    const { app, flush, drafts, draftAttachments, queued, retry } = await leftRetry(t, { attachments: [PICTURE] });
+    await retry();
+    if (change === "text") drafts.set("a", "FIRST but different");
+    else draftAttachments.set("a", []);
+    app.calls[1].result.reject(new Error("storage refused the message"));
+    await flush();
+    assert.deepEqual(queued(), ["FIRST"]);
+    assert.deepEqual(app.queuedRef.current[0].attachments, [PICTURE]);
+  });
+}
+
+for (const stayed of [false, true]) {
+  test(`a worktree retry that cannot start because another new conversation starts is not lost after the user ${stayed ? "stays" : "leaves"}`, async (t) => {
+    const { app, queued, retry } = await leftRetry(t, { typed: "NEWER" });
+    const opened: unknown[] = [];
+    app.scope.startNewConversationForProject = () => { opened.push("new"); };
+    if (stayed) app.scope.createWorktreeWithSetup = () => Promise.resolve({ id: "worktree" });
+    // The fixture fails if the message also goes to the queue of new conversations.
+    const { options } = app.scope.workspaceBusyRetryRef.current as { options: { queueIfPending?: boolean } };
+    options.queueIfPending = true;
+    app.scope.conversationSendRoute = (id) => id === null ? "queue" : "send";
+    await retry();
+    assert.equal(app.calls.length, 1);
+    assert.deepEqual(queued(), ["FIRST"]);
+    assert.deepEqual(app.workspaceErrors, [RETRY_REFUSED]);
+    assert.deepEqual(opened, []);
+  });
+}
+
+test("a retry that storage refuses in an empty conversation stays in its queue after the user leaves", async (t) => {
+  const { app, flush, drafts, queued, saved, retry } = await leftRetry(t, { typed: "NEWER", messageCount: 0 });
+  await retry();
+  assert.deepEqual(app.calls.slice(1).map((call) => [call.text, call.conversationId]), [["FIRST", "a"]]);
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.equal(drafts.get("a"), "NEWER");
+  assert.deepEqual(queued(), ["FIRST"]);
+  assert.deepEqual(await saved(), ["FIRST"]);
+  assert.equal(app.heldQueues.has("a"), true);
+});
+
+for (const place of ["w", "a"]) {
+  test(`a background retry is not queued when conversation "${place}" has the message`, async (t) => {
+    const { app, flush, rows, queued, retry } = await leftRetry(t, { typed: "NEWER" });
+    await retry();
+    app.storage.listConversations = () => Promise.resolve([...rows, { id: "w", workspaceId: "worktree", messageCount: 1 }]);
+    app.transcripts.set(place, [{ role: "user", content: "FIRST", createdAt: new Date(Date.now() + 1000).toISOString() }]);
+    app.calls[1].result.reject(new Error("no credential"));
+    await flush();
+    assert.deepEqual(queued(), []);
+    assert.deepEqual(app.workspaceErrors, []);
+  });
+}
+
+test("a background retry that storage refuses leaves no copy in the reserved draft", async (t) => {
+  const { app, flush, rows, queued, retry } = await leftRetry(t, { typed: "NEWER" });
+  const removed: string[] = [];
+  app.scope.removeDraftConversation = (id) => { removed.push(id); };
+  await retry();
+  app.storage.listConversations = () => Promise.resolve([
+    ...rows, { id: "w", workspaceId: "worktree", messageCount: 0, draftOnly: true, draft: "FIRST" },
+  ]);
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.deepEqual(queued(), ["FIRST"]);
+  assert.deepEqual(removed, ["w"]);
+});
+
+test("a background retry that storage refuses stays behind a message in flight", async (t) => {
+  const { app, handlers, flush, queued, saved, retry } = await leftRetry(t, { typed: "NEWER" });
+  await retry();
+  app.queuedRef.current = ordinary("ACTIVE", "TAIL");
+  handlers.setQueueHeld("a", true);
+  handlers.setQueueHeld("a", false);
+  handlers.dispatchNextQueuedMessage("a");
+  await flush();
+  assert.equal(app.calls[2].heldQueueId, "ACTIVE");
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.deepEqual(queued(), ["ACTIVE", "FIRST", "TAIL"]);
+  assert.deepEqual(await saved(), ["ACTIVE", "FIRST", "TAIL"]);
+});
+
+test("a queued message that a background worktree refuses shows the error", async (t) => {
+  const { app, flush, queued } = await refusedNext(t, 2);
+  let visit = 0;
+  Object.assign(app.scope, {
+    currentChatVisit: () => visit,
+    createWorktreeWithSetup: () => {
+      visit = 1;
+      app.scope.currentConversationIdRef.current = "b";
+      return Promise.resolve({ id: "worktree" });
+    },
+  });
+  void app.rebuild().handleRunInNewWorktree();
+  await flush();
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.deepEqual(queued(), ["NEXT", "TAIL"]);
+  assert.deepEqual(app.workspaceErrors, [`${RETRY_REFUSED} Error: storage refused the message`]);
 });
 
 test("a queued message that the user removed does not go to a new worktree", async (t) => {

@@ -2817,8 +2817,16 @@ export class FixtureTransport implements Transport {
         if (workspace) workspace.pinned = booleanArg(args, "pinned");
         return null;
       }
-      case "workspace_bind_conversation":
-        return null;
+      case "workspace_bind_conversation": {
+        const workspace = this.state.worktrees.find(
+          (item) => item.id === stringArg(args, "workspaceId"),
+        );
+        if (!workspace) return null;
+        const conversation = this.requireConversation(stringArg(args, "conversationId"));
+        conversation.workspaceId = workspace.id;
+        conversation.projectRootPath = workspace.rootPath;
+        return clone(workspace);
+      }
 
       case "local_environment_list":
         // ?environments=1 gives the project one environment with actions,

@@ -1986,6 +1986,7 @@
   "The list version you agreed to": "你同意的列表版本",
   "The local engine needs to be ready before we start.": "开始前需要准备好本地引擎。",
   "The local environment is no longer available.": "该本地环境已不可用。",
+  "The message did not run in a new worktree. It is still in its first conversation.": "消息未在新的工作树中运行。它仍在最初的对话中。",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.": "新账户无法打开此对话。请切换回之前的账户，然后选择“Resume”。",
   "The new account cannot open this conversation. The session stays on the old account.": "新账户无法打开此对话。会话仍在使用之前的账户。",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.": "新账户已退出登录。请先登录该账户，然后重试。会话仍在使用之前的账户。",
