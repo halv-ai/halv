@@ -1,0 +1,408 @@
+{
+ "title": "Halv",
+ "ctl": [
+  [
+   "BUTTON",
+   null,
+   "Skip to composer",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "New task\nCtrl+N\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Collapse sidebar",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "New project\n",
+   false
+  ],
+  [
+   "INPUT",
+   null,
+   "Search conversations",
+   false
+  ],
+  [
+   "DIV",
+   "tree",
+   "Projects",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "\n\u203a\nA\nalpha\n+\n\u2026\n\n\u203a\nmain\n\u2026\nQA409-RETRY\n8m\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u203a\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "+",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "DIV",
+   "group",
+   "\n\u203a\nmain\n\u2026\nQA409-RETRY\n8m\n\u2026\n",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "\n\u203a\nmain\n\u2026\nQA409-RETRY\n8m\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u203a\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "DIV",
+   "group",
+   "QA409-RETRY\n8m\n\u2026\n",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "QA409-RETRY\n8m\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "HEADER",
+   "region",
+   "Tab bar",
+   false
+  ],
+  [
+   "DIV",
+   "tablist",
+   "Tabs in main",
+   false
+  ],
+  [
+   "DIV",
+   "tab",
+   "QA409-RETRY",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Close tab QA409-RETRY",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "0 more tabs",
+   true
+  ],
+  [
+   "BUTTON",
+   null,
+   "New tab",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Review changes",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Commands",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "region",
+   "Conversation",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "alpha",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Explain this repo",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Review my changes",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Fix the failing test",
+   false
+  ],
+  [
+   "DIV",
+   "status",
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "region",
+   "Terminal panel",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Remove queued message",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Edit queued message",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Remove queued message",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Remove queued message",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Project: alpha. Choose project",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Attach PNG, JPEG, or WebP images",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Start dictation",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Stash draft",
+   true
+  ],
+  [
+   "TEXTAREA",
+   null,
+   "Message",
+   false
+  ],
+  [
+   "DIV",
+   "radiogroup",
+   "Chat mode",
+   false
+  ],
+  [
+   "BUTTON",
+   "radio",
+   "Chat",
+   false
+  ],
+  [
+   "BUTTON",
+   "radio",
+   "Agent",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Response options: Fable 5.1 \u00b7 medium",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Send message",
+   true
+  ],
+  [
+   "DIV",
+   "region",
+   "Status bar",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Claude usage: \u2014",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Refresh usage",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u25b2\nTracking savings\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Memory 634 MB, 0 terminals",
+   false
+  ],
+  [
+   "DIV",
+   "status",
+   "",
+   false
+  ]
+ ],
+ "ls": {
+  "halv.importSessions.offered.v1": "[1]",
+  "halv.sidebar.project-tree.v1": "{\"version\":1,\"collapsed\":[],\"expanded\":[],\"groups\":[],\"projectGroups\":{},\"projectOrder\":[],\"scannedFolders\":[\"/tmp/h409/sweep-40-ms-after-Enter/repos/alpha\"]}",
+  "halv.cloudInfoSeen": "1",
+  "halv.workspace.transcript-scroll.v1:ea4e7459-97ec-4f79-96df-4fec8ed3d14b": "{\"version\":1,\"top\":0,\"pinnedToBottom\":true}",
+  "halv.navigation.v1": "{\"version\":1,\"workspaceId\":\"primary-1\"}",
+  "halv.feature-flags.remote.v1": "{\"revision\":7,\"off\":[],\"checkedAt\":1797919310817}",
+  "halv.consentBannerShown": "1",
+  "halv.welcomeSeen": "1",
+  "halv.theme": "system",
+  "halv.workspace.last-active-conversation.v1": "ea4e7459-97ec-4f79-96df-4fec8ed3d14b",
+  "halv.connectGateDismissed": "1",
+  "halv.terminal-layout.v1:conversation:ea4e7459-97ec-4f79-96df-4fec8ed3d14b": "{\"version\":1,\"activeTabId\":null,\"activeLeafId\":null,\"tabs\":[]}",
+  "halv.terminal-layout.v1:panel:global": "{\"version\":1,\"activeTabId\":null,\"activeLeafId\":null,\"tabs\":[]}",
+  "halv.language": "system",
+  "halv.guidedFirstTask": "dismissed"
+ },
+ "url": "tauri://localhost/",
+ "text": "Halv\nSkip to composer\n\nNew task\nCtrl+N\n\n\nNew project\nCtrl+G\nProjects\n\n\u203a\nA\nalpha\n+\n\u2026\n\n\u203a\nmain\n\u2026\nQA409-RETRY\n8m\n\u2026\nQA409-RETRY\n\n\n\n\u2318K\n\u2022\u2022\u2022\nalpha\n\u203a\nmain\n\u203a\nQA409-RETRY\n\u00bd\nStart a conversation\nAsk anything, or pin a standing goal with /goal\nExplain this repo\nReview my changes\nFix the failing test\nQUEUED\nQA409-FIRST\n\u00d7\nQUEUED\nQA409-RETRY\nEdit\n\u00d7\nQUEUED\nQA409-TAIL\n\u00d7\nThe first message did not send. The queue waits until you send again.\n\n@alpha\n\n+\nAttach\n\u25c9 Dictate\nStash\n\nChat\nAgent\n\nFable 5.1 \u00b7 medium\n\u25be\nEnter: Send\n\u21e7\u21b5\nNew line\nShift+Enter for a new line\n/\nCommands\nType / for commands\nSend\n\u21b5\nType a message or attach an image first.\n\n\u2014\n\n\n\u25b2\nTracking savings\n\n634 MB\n\u00b7\n0 terminals\n"
+}

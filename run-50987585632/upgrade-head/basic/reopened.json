@@ -1,0 +1,382 @@
+{
+ "title": "Halv",
+ "ctl": [
+  [
+   "BUTTON",
+   null,
+   "New task\nCtrl+N\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Collapse sidebar",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "New project\n",
+   false
+  ],
+  [
+   "INPUT",
+   null,
+   "Search conversations",
+   false
+  ],
+  [
+   "DIV",
+   "tree",
+   "Projects",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "\n\u203a\nA\nalpha\n+\n\u2026\n\n\u203a\nmain\n\u2026\nQA421-HELLO basic flow\nnow\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u203a\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "+",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "DIV",
+   "group",
+   "\n\u203a\nmain\n\u2026\nQA421-HELLO basic flow\nnow\n\u2026\n",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "\n\u203a\nmain\n\u2026\nQA421-HELLO basic flow\nnow\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u203a\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "DIV",
+   "group",
+   "QA421-HELLO basic flow\nnow\n\u2026\n",
+   false
+  ],
+  [
+   "DIV",
+   "treeitem",
+   "QA421-HELLO basic flow\nnow\n\u2026\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u2026",
+   false
+  ],
+  [
+   "HEADER",
+   "region",
+   "Tab bar",
+   false
+  ],
+  [
+   "DIV",
+   "tablist",
+   "Tabs in main",
+   false
+  ],
+  [
+   "DIV",
+   "tab",
+   "QA421-HELLO basic flow",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Close tab QA421-HELLO basic flow",
+   false
+  ],
+  [
+   "DIV",
+   "tab",
+   "Terminal 1",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Close tab Terminal 1",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "0 more tabs",
+   true
+  ],
+  [
+   "BUTTON",
+   null,
+   "New tab",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Review changes",
+   true
+  ],
+  [
+   "BUTTON",
+   null,
+   "Commands",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "region",
+   "Terminal",
+   false
+  ],
+  [
+   "DIV",
+   "menu",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   "menuitem",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   "menuitem",
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "menu",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   "menuitem",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   "menuitem",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Close alpha",
+   false
+  ],
+  [
+   "DIV",
+   "presentation",
+   "\nrunner@runnervmqxpcs:~/repos/alpha$  \n",
+   false
+  ],
+  [
+   "TEXTAREA",
+   null,
+   "Terminal input",
+   false
+  ],
+  [
+   "DIV",
+   "presentation",
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "presentation",
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "status",
+   "",
+   false
+  ],
+  [
+   "DIV",
+   "region",
+   "Status bar",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Claude usage: \u2014",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Refresh usage",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "\u25b2\nTracking savings\n",
+   false
+  ],
+  [
+   "BUTTON",
+   null,
+   "Memory 665 MB, 1 terminal",
+   false
+  ],
+  [
+   "DIV",
+   "status",
+   "",
+   false
+  ]
+ ],
+ "ls": {
+  "halv.importSessions.offered.v1": "[1]",
+  "halv.firstResult": "1",
+  "halv.sidebar.project-tree.v1": "{\"version\":1,\"collapsed\":[],\"expanded\":[],\"groups\":[],\"projectGroups\":{},\"projectOrder\":[],\"scannedFolders\":[\"/tmp/h409/basic/repos/alpha\"]}",
+  "halv.guidedFirstTask": "dismissed",
+  "halv.welcomeSeen": "1",
+  "halv.cloudInfoSeen": "1",
+  "halv.feature-flags.remote.v1": "{\"revision\":7,\"off\":[],\"checkedAt\":1797920383304}",
+  "halv.navigation.v1": "{\"version\":1,\"workspaceId\":\"primary-1\"}",
+  "halv.consentBannerShown": "1",
+  "halv.terminal-layout.v1:conversation:f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec": "{\"version\":1,\"activeTabId\":null,\"activeLeafId\":null,\"tabs\":[]}",
+  "halv.theme": "system",
+  "halv.workspace.last-active-conversation.v1": "f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec",
+  "halv.terminal-layout.v1:workspace:primary-1": "{\"version\":1,\"activeTabId\":null,\"activeLeafId\":null,\"tabs\":[]}",
+  "halv.connectGateDismissed": "1",
+  "halv.terminal-layout.v1:shell:5187ff4a-c23f-4f49-8f17-d869531907ba": "{\"version\":1,\"activeTabId\":\"6b5aa9ec-6085-435e-8dfa-764b2939bc09\",\"activeLeafId\":\"6b5aa9ec-6085-435e-8dfa-764b2939bc09\",\"tabs\":[{\"tabId\":\"6b5aa9ec-6085-435e-8dfa-764b2939bc09\",\"root\":{\"type\":\"leaf\",\"leafId\":\"6b5aa9ec-6085-435e-8dfa-764b2939bc09\"}}]}",
+  "halv.workspace.transcript-scroll.v1:f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec": "{\"version\":1,\"top\":0,\"pinnedToBottom\":true}",
+  "halv.terminal-layout.v1:panel:global": "{\"version\":1,\"activeTabId\":null,\"activeLeafId\":null,\"tabs\":[]}",
+  "halv.language": "system",
+  "halv.cloudPitchShown": "1"
+ },
+ "url": "tauri://localhost/",
+ "text": "Halv\n\nNew task\nCtrl+N\n\n\nNew project\nCtrl+G\nProjects\n\n\u203a\nA\nalpha\n+\n\u2026\n\n\u203a\nmain\n\u2026\nQA421-HELLO basic flow\nnow\n\u2026\nQA421-HELLO basic flow\n>_\nTerminal 1\n\n\n\n\u2318K\n\u2022\u2022\u2022\nalpha\n\u21e5\n\u21e3\n\u00d7\n\nrunner@runnervmqxpcs:~/repos/alpha$  \nFULL ACCESS\n\n\u2014\n\n\n\u25b2\nTracking savings\n\n665 MB\n\u00b7\n1 terminal\n"
+}

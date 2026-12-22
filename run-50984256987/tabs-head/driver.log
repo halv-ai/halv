@@ -1,0 +1,148 @@
+05:53:25 installed build head
+05:53:25 ===== reuse
+05:53:28 tabs-reuse started pid [4080] in 2.7s
+05:53:37 tabs-reuse quit, processes left []
+05:53:39 tabs-reuse started pid [4240] in 0.3s
+05:53:55 shot /home/runner/work/_temp/qa-out/tabs-reuse/01-two.png
+05:53:55 PASS two: tab strip {"got": ["Antigravity 1", "Antigravity 2"], "want": ["Antigravity 1", "Antigravity 2"]}
+05:53:55 PASS two: sidebar ["Antigravity 1", "Antigravity 2"]
+05:53:56 PASS two: Ctrl+Tab list ["Antigravity 2", "Antigravity 1"]
+05:53:56 two sessions [["Antigravity 2", null, null, "running"], ["Antigravity 1", null, null, "running"]]
+05:53:56 PASS two: live sessions 2
+05:53:56 pointer click on //button[@aria-label='Close tab Antigravity 1']
+05:53:56 ERROR reuse Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 80, in req
+    with urllib.request.urlopen(r, timeout=timeout) as x: return json.load(x)["value"]
+  File "/usr/lib/python3.10/urllib/request.py", line 216, in urlopen
+    return opener.open(url, data, timeout)
+  File "/usr/lib/python3.10/urllib/request.py", line 525, in open
+    response = meth(req, response)
+  File "/usr/lib/python3.10/urllib/request.py", line 634, in http_response
+    response = self.parent.error(
+  File "/usr/lib/python3.10/urllib/request.py", line 563, in error
+    return self._call_chain(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 496, in _call_chain
+    result = func(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 643, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 205, in click
+    try: self.req("POST", self.s("/element/%s/click" % el), {})
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 82, in req
+    raise RuntimeError("webdriver %s %s -> %s" % (method, path, e.read().decode()[:400]))
+RuntimeError: webdriver POST /session/3a59f340-0552-4273-9c1c-33325080ba00/element/node-DE6C83C8-6EB6-405D-A8FD-9A3AA62B789C/click -> {"value":{"error":"element not interactable","message":"","stacktrace":""}}
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 80, in req
+    with urllib.request.urlopen(r, timeout=timeout) as x: return json.load(x)["value"]
+  File "/usr/lib/python3.10/urllib/request.py", line 216, in urlopen
+    return opener.open(url, data, timeout)
+  File "/usr/lib/python3.10/urllib/request.py", line 525, in open
+    response = meth(req, response)
+  File "/usr/lib/python3.10/urllib/request.py", line 634, in http_response
+    response = self.parent.error(
+  File "/usr/lib/python3.10/urllib/request.py", line 563, in error
+    return self._call_chain(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 496, in _call_chain
+    result = func(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 643, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 17, in run
+    try: fn(*args)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/tabs.py", line 53, in reuse
+    a.click("//button[@aria-label='Close tab Antigravity 1']"); time.sleep(2.5)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 208, in click
+    say("pointer click on", xpath); self.at(el)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 198, in at
+    self.req("POST", self.s("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": acts}]})
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 82, in req
+    raise RuntimeError("webdriver %s %s -> %s" % (method, path, e.read().decode()[:400]))
+RuntimeError: webdriver POST /session/3a59f340-0552-4273-9c1c-33325080ba00/actions -> {"value":{"error":"element not interactable","message":"","stacktrace":""}}
+
+05:53:57 ===== renamed
+05:53:58 tabs-rename started pid [4539] in 0.9s
+05:54:07 tabs-rename quit, processes left []
+05:54:09 tabs-rename started pid [4663] in 0.3s
+05:54:20 PASS rename field text "Antigravity 2"
+05:54:25 shot /home/runner/work/_temp/qa-out/tabs-rename/01-renamed.png
+05:54:25 PASS renamed: tab strip {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+05:54:25 PASS renamed: sidebar ["Antigravity 2"]
+05:54:27 PASS renamed: Ctrl+Tab list []
+05:54:27 renamed sessions [["Antigravity 1", null, null, "running"]]
+05:54:32 shot /home/runner/work/_temp/qa-out/tabs-rename/02-renamed-new.png
+05:54:32 PASS renamed-new: tab strip {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:54:32 PASS renamed-new: sidebar ["Antigravity 2", "Antigravity 3"]
+05:54:33 PASS renamed-new: Ctrl+Tab list ["Antigravity 3", "Antigravity 2"]
+05:54:33 renamed-new sessions [["Antigravity 3", null, null, "running"], ["Antigravity 1", null, null, "running"]]
+05:54:33 tabs-rename SIGKILL [4663]
+05:54:36 tabs-rename started pid [4956] in 0.3s
+05:54:47 shot /home/runner/work/_temp/qa-out/tabs-rename/03-renamed-restart.png
+05:54:47 PASS renamed-restart: tab strip {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:54:47 PASS renamed-restart: sidebar ["Antigravity 2", "Antigravity 3"]
+05:54:49 PASS renamed-restart: Ctrl+Tab list ["Antigravity 3", "Antigravity 2"]
+05:54:49 renamed-restart sessions []
+05:54:49 PASS renamed-restart: live sessions 0
+05:54:54 shot /home/runner/work/_temp/qa-out/tabs-rename/04-renamed-restart-new.png
+05:54:54 PASS renamed-restart-new: tab strip {"got": ["Antigravity 2", "Antigravity 3", "Antigravity 4"], "want": ["Antigravity 2", "Antigravity 3", "Antigravity 4"]}
+05:54:54 PASS renamed-restart-new: sidebar ["Antigravity 2", "Antigravity 3", "Antigravity 4"]
+05:54:55 PASS renamed-restart-new: Ctrl+Tab list ["Antigravity 4", "Antigravity 3", "Antigravity 2"]
+05:54:55 renamed-restart-new sessions [["Antigravity 4", null, null, "running"]]
+05:54:55 tabs-rename SIGKILL [4956]
+05:54:57 ===== rename_restart
+05:54:58 tabs-alone started pid [5241] in 0.4s
+05:55:07 tabs-alone quit, processes left []
+05:55:08 tabs-alone started pid [5361] in 0.3s
+05:55:19 PASS rename field text "Antigravity 2"
+05:55:21 tabs-alone SIGKILL [5361]
+05:55:23 tabs-alone started pid [5618] in 0.3s
+05:55:35 shot /home/runner/work/_temp/qa-out/tabs-alone/01-alone-restart.png
+05:55:35 PASS alone-restart: tab strip {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+05:55:35 PASS alone-restart: sidebar ["Antigravity 2"]
+05:55:36 PASS alone-restart: Ctrl+Tab list []
+05:55:36 alone-restart sessions []
+05:55:36 PASS alone-restart: live sessions 0
+05:55:41 shot /home/runner/work/_temp/qa-out/tabs-alone/02-alone-restart-new.png
+05:55:41 PASS alone-restart-new: tab strip {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:55:41 PASS alone-restart-new: sidebar ["Antigravity 2", "Antigravity 3"]
+05:55:43 PASS alone-restart-new: Ctrl+Tab list ["Antigravity 3", "Antigravity 2"]
+05:55:43 alone-restart-new sessions [["Antigravity 3", null, null, "running"]]
+05:55:43 tabs-alone SIGKILL [5618]
+05:55:45 ===== burst
+05:55:45 tabs-burst started pid [5914] in 0.4s
+05:55:55 tabs-burst quit, processes left []
+05:55:56 tabs-burst started pid [6039] in 0.3s
+05:56:07 PASS rename field text "Antigravity 2"
+05:56:15 shot /home/runner/work/_temp/qa-out/tabs-burst/01-burst.png
+05:56:15 PASS three rapid opens get distinct names ["Antigravity 2", "Antigravity 3", "Antigravity 4", "Antigravity 5"]
+05:56:15 PASS three launches at the same time get distinct names ["Antigravity 6", "Antigravity 8", "Antigravity 7"]
+05:56:15 tabs-burst SIGKILL [6039]
+05:56:17 ===== notice
+05:56:17 notice-pt started pid [6426] in 0.4s
+05:56:26 notice-pt quit, processes left []
+05:56:28 notice-pt started pid [6543] in 0.3s
+05:56:39 notice-pt SIGKILL [6543]
+05:56:41 notice-pt started pid [6796] in 0.3s
+05:56:52 shot /home/runner/work/_temp/qa-out/notice-pt/01-saved.png
+05:56:52 card ['■\nTerminal salvo\nO histórico salvo é somente leitura até o terminal ser retomado.\nRetomar\nComeçar do zero\nFechar painel\n']
+05:56:52 PASS the card is in pt-BR ["■\nTerminal salvo\nO histórico salvo é somente leitura até o terminal ser retomado.\nRetomar\nComeçar do zero\nFechar painel\n"]
+05:56:58 shot /home/runner/work/_temp/qa-out/notice-pt/02-notice.png
+05:56:58 PASS Retomar shows the notice in pt-BR ["O Halv não consegue identificar a conversa do Antigravity neste terminal e não pode retomá-la. O histórico salvo continua aqui. Selecione “Começar do zero” para iniciar uma nova conversa."]
+05:56:58 PASS no English notice ""
+05:56:58 PASS Retomar starts no terminal ""
+05:57:05 shot /home/runner/work/_temp/qa-out/notice-pt/03-fresh.png
+05:57:05 PASS Começar do zero starts one terminal [1, 2]
+05:57:05 PASS the tab keeps its name ["Antigravity 1"]
+05:57:05 notice-pt SIGKILL [6796]
+05:57:07 SUMMARY 35 of 36 checks passed 
+05:57:07   FAILED: reuse did not finish

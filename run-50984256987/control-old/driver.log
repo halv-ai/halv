@@ -1,0 +1,270 @@
+05:53:07 installed build old
+05:53:07 ===== reuse
+05:53:09 tabs-reuse started pid [3909] in 1.3s
+05:53:18 tabs-reuse quit, processes left []
+05:53:20 tabs-reuse started pid [4060] in 0.3s
+05:53:36 shot /home/runner/work/_temp/qa-out/tabs-reuse/01-two.png
+05:53:36 PASS two: tab strip {"got": ["Antigravity 1", "Antigravity 2"], "want": ["Antigravity 1", "Antigravity 2"]}
+05:53:36 PASS two: sidebar ["Antigravity 1", "Antigravity 2"]
+05:53:37 PASS two: Ctrl+Tab list ["Antigravity 2", "Antigravity 1"]
+05:53:37 two sessions [["Antigravity 2", null, null, "running"], ["Antigravity 1", null, null, "running"]]
+05:53:37 PASS two: live sessions 2
+05:53:37 pointer click on //button[@aria-label='Close tab Antigravity 1']
+05:53:37 ERROR reuse Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 80, in req
+    with urllib.request.urlopen(r, timeout=timeout) as x: return json.load(x)["value"]
+  File "/usr/lib/python3.10/urllib/request.py", line 216, in urlopen
+    return opener.open(url, data, timeout)
+  File "/usr/lib/python3.10/urllib/request.py", line 525, in open
+    response = meth(req, response)
+  File "/usr/lib/python3.10/urllib/request.py", line 634, in http_response
+    response = self.parent.error(
+  File "/usr/lib/python3.10/urllib/request.py", line 563, in error
+    return self._call_chain(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 496, in _call_chain
+    result = func(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 643, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 205, in click
+    try: self.req("POST", self.s("/element/%s/click" % el), {})
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 82, in req
+    raise RuntimeError("webdriver %s %s -> %s" % (method, path, e.read().decode()[:400]))
+RuntimeError: webdriver POST /session/44c8c01d-c7bf-42c9-8ca8-e9d96901a461/element/node-8234892C-3ED8-4821-A54E-BA1D4DFD35E3/click -> {"value":{"error":"element not interactable","message":"","stacktrace":""}}
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 80, in req
+    with urllib.request.urlopen(r, timeout=timeout) as x: return json.load(x)["value"]
+  File "/usr/lib/python3.10/urllib/request.py", line 216, in urlopen
+    return opener.open(url, data, timeout)
+  File "/usr/lib/python3.10/urllib/request.py", line 525, in open
+    response = meth(req, response)
+  File "/usr/lib/python3.10/urllib/request.py", line 634, in http_response
+    response = self.parent.error(
+  File "/usr/lib/python3.10/urllib/request.py", line 563, in error
+    return self._call_chain(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 496, in _call_chain
+    result = func(*args)
+  File "/usr/lib/python3.10/urllib/request.py", line 643, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 17, in run
+    try: fn(*args)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/tabs.py", line 53, in reuse
+    a.click("//button[@aria-label='Close tab Antigravity 1']"); time.sleep(2.5)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 208, in click
+    say("pointer click on", xpath); self.at(el)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 198, in at
+    self.req("POST", self.s("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": acts}]})
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 82, in req
+    raise RuntimeError("webdriver %s %s -> %s" % (method, path, e.read().decode()[:400]))
+RuntimeError: webdriver POST /session/44c8c01d-c7bf-42c9-8ca8-e9d96901a461/actions -> {"value":{"error":"element not interactable","message":"","stacktrace":""}}
+
+05:53:38 ===== renamed
+05:53:39 tabs-rename started pid [4358] in 0.2s
+05:53:48 tabs-rename quit, processes left []
+05:53:49 tabs-rename started pid [4479] in 0.2s
+05:54:00 PASS rename field text "Antigravity 2"
+05:54:05 shot /home/runner/work/_temp/qa-out/tabs-rename/01-renamed.png
+05:54:05 PASS renamed: tab strip {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+05:54:05 PASS renamed: sidebar ["Antigravity 2"]
+05:54:07 PASS renamed: Ctrl+Tab list []
+05:54:07 renamed sessions [["Antigravity 1", null, null, "running"]]
+05:54:11 shot /home/runner/work/_temp/qa-out/tabs-rename/02-renamed-new.png
+05:54:11 FAIL renamed-new: tab strip {"got": ["Antigravity 2", "Antigravity 2"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:54:11 FAIL renamed-new: sidebar ["Antigravity 2", "Antigravity 2"]
+05:54:13 FAIL renamed-new: Ctrl+Tab list ["Antigravity 2", "Antigravity 2"]
+05:54:13 renamed-new sessions [["Antigravity 2", null, null, "running"], ["Antigravity 1", null, null, "running"]]
+05:54:13 tabs-rename SIGKILL [4479]
+05:54:15 tabs-rename started pid [4843] in 0.2s
+05:54:27 shot /home/runner/work/_temp/qa-out/tabs-rename/03-renamed-restart.png
+05:54:27 FAIL renamed-restart: tab strip {"got": ["Antigravity 2", "Antigravity 2"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:54:27 FAIL renamed-restart: sidebar ["Antigravity 2", "Antigravity 2"]
+05:54:28 FAIL renamed-restart: Ctrl+Tab list ["Antigravity 2", "Antigravity 2"]
+05:54:28 renamed-restart sessions []
+05:54:28 PASS renamed-restart: live sessions 0
+05:54:33 shot /home/runner/work/_temp/qa-out/tabs-rename/04-renamed-restart-new.png
+05:54:33 FAIL renamed-restart-new: tab strip {"got": ["Antigravity 2", "Antigravity 2", "Antigravity 1"], "want": ["Antigravity 2", "Antigravity 3", "Antigravity 4"]}
+05:54:33 FAIL renamed-restart-new: sidebar ["Antigravity 2", "Antigravity 2", "Antigravity 1"]
+05:54:34 FAIL renamed-restart-new: Ctrl+Tab list ["Antigravity 1", "Antigravity 2", "Antigravity 2"]
+05:54:34 renamed-restart-new sessions [["Antigravity 1", null, null, "running"]]
+05:54:34 tabs-rename SIGKILL [4843]
+05:54:36 ===== rename_restart
+05:54:37 tabs-alone started pid [5135] in 0.2s
+05:54:46 tabs-alone quit, processes left []
+05:54:47 tabs-alone started pid [5264] in 0.2s
+05:54:58 PASS rename field text "Antigravity 2"
+05:55:00 tabs-alone SIGKILL [5264]
+05:55:02 tabs-alone started pid [5522] in 0.2s
+05:55:14 shot /home/runner/work/_temp/qa-out/tabs-alone/01-alone-restart.png
+05:55:14 PASS alone-restart: tab strip {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+05:55:14 PASS alone-restart: sidebar ["Antigravity 2"]
+05:55:15 PASS alone-restart: Ctrl+Tab list []
+05:55:15 alone-restart sessions []
+05:55:15 PASS alone-restart: live sessions 0
+05:55:20 shot /home/runner/work/_temp/qa-out/tabs-alone/02-alone-restart-new.png
+05:55:20 FAIL alone-restart-new: tab strip {"got": ["Antigravity 2", "Antigravity 1"], "want": ["Antigravity 2", "Antigravity 3"]}
+05:55:20 FAIL alone-restart-new: sidebar ["Antigravity 2", "Antigravity 1"]
+05:55:21 FAIL alone-restart-new: Ctrl+Tab list ["Antigravity 1", "Antigravity 2"]
+05:55:21 alone-restart-new sessions [["Antigravity 1", null, null, "running"]]
+05:55:21 tabs-alone SIGKILL [5522]
+05:55:23 ===== burst
+05:55:24 tabs-burst started pid [5814] in 0.2s
+05:55:33 tabs-burst quit, processes left []
+05:55:34 tabs-burst started pid [5945] in 0.2s
+05:55:45 PASS rename field text "Antigravity 2"
+05:55:52 shot /home/runner/work/_temp/qa-out/tabs-burst/01-burst.png
+05:55:52 FAIL three rapid opens get distinct names ["Antigravity 2", "Antigravity 2", "Antigravity 3", "Antigravity 4"]
+05:55:52 FAIL three launches at the same time get distinct names ["Antigravity 7", "Antigravity 5", "Antigravity 6"]
+05:55:52 tabs-burst SIGKILL [5945]
+05:55:54 ===== notice
+05:55:55 notice-pt started pid [6319] in 0.2s
+05:56:04 notice-pt quit, processes left []
+05:56:05 notice-pt started pid [6446] in 0.2s
+05:56:16 notice-pt SIGKILL [6446]
+05:56:19 notice-pt started pid [6707] in 0.2s
+05:56:29 shot /home/runner/work/_temp/qa-out/notice-pt/01-saved.png
+05:56:29 card ['■\nSaved terminal\nSaved scrollback is read-only until the terminal resumes.\nResume\nStart fresh\nClose pane\n']
+05:56:29 FAIL the card is in pt-BR ["■\nSaved terminal\nSaved scrollback is read-only until the terminal resumes.\nResume\nStart fresh\nClose pane\n"]
+05:56:35 shot /home/runner/work/_temp/qa-out/notice-pt/02-notice.png
+05:56:35 FAIL Retomar shows the notice in pt-BR ["Halv cannot tell which Antigravity conversation this terminal had, so it cannot resume it. The saved scrollback stays here. Select Start fresh to start a new conversation."]
+05:56:35 FAIL no English notice ""
+05:56:35 PASS Retomar starts no terminal ""
+05:56:41 shot /home/runner/work/_temp/qa-out/notice-pt/03-fresh.png
+05:56:41 PASS Começar do zero starts one terminal [1, 2]
+05:56:41 PASS the tab keeps its name ["Antigravity 1"]
+05:56:41 notice-pt SIGKILL [6707]
+05:56:43 SUMMARY 18 of 36 checks passed (control build)
+05:56:43   FAILED: reuse did not finish
+05:56:43   FAILED: renamed-new: tab strip
+05:56:43   FAILED: renamed-new: sidebar
+05:56:43   FAILED: renamed-new: Ctrl+Tab list
+05:56:43   FAILED: renamed-restart: tab strip
+05:56:43   FAILED: renamed-restart: sidebar
+05:56:43   FAILED: renamed-restart: Ctrl+Tab list
+05:56:43   FAILED: renamed-restart-new: tab strip
+05:56:43   FAILED: renamed-restart-new: sidebar
+05:56:43   FAILED: renamed-restart-new: Ctrl+Tab list
+05:56:43   FAILED: alone-restart-new: tab strip
+05:56:43   FAILED: alone-restart-new: sidebar
+05:56:43   FAILED: alone-restart-new: Ctrl+Tab list
+05:56:43   FAILED: three rapid opens get distinct names
+05:56:43   FAILED: three launches at the same time get distinct names
+05:56:43   FAILED: the card is in pt-BR
+05:56:43   FAILED: Retomar shows the notice in pt-BR
+05:56:43   FAILED: no English notice
+05:56:43 installed build old
+05:56:44 template started pid [6982] in 0.2s
+05:56:53 template SIGKILL [6982]
+05:56:54 template started pid [7112] in 0.2s
+05:57:02 shot /home/runner/work/_temp/qa-out/template/01-draft.png
+05:57:02 template SIGKILL [7112]
+05:57:03 ===== focus
+05:57:04 focus started pid [7248] in 0.4s
+05:57:12 shot /home/runner/work/_temp/qa-out/focus/01-long.png
+05:57:12 -- idle-webdriver webdriver [19, True]
+05:57:15 shot /home/runner/work/_temp/qa-out/focus/02-idle-webdriver-3.png
+05:57:19 shot /home/runner/work/_temp/qa-out/focus/03-idle-webdriver-9.png
+05:57:19    {"n": 151, "top": 141, "fromEnd": 200, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 1}
+05:57:19    {"n": 141, "top": 141, "fromEnd": 417, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 2}
+05:57:19    {"n": 131, "top": 141, "fromEnd": 634, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 3}
+05:57:19    {"n": 121, "top": 141, "fromEnd": 851, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 4}
+05:57:19    {"n": 111, "top": 141, "fromEnd": 1068, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 5}
+05:57:19    {"n": 101, "top": 141, "fromEnd": 1285, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 6}
+05:57:19    {"n": 91, "top": 141, "fromEnd": 1502, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 7}
+05:57:19    {"n": 81, "top": 141, "fromEnd": 1719, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 8}
+05:57:19    {"n": 71, "top": 141, "fromEnd": 1936, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 9}
+05:57:19 TRACE [[1, "keydown", 2897, 3203, "Shift", true], [2, "keydown", 2897, 3203, "Unidentified", true], [3, "focusin", 2897, 3203, "Copy"], [4, "scroll", 2697, 3203], [4, "frame", 2697, 3203], [360, "keydown", 2697, 3203, "Shift", true], [361, "keydown", 2697, 3203, "Unidentified", true], [362, "focusin", 2697, 3203, "Copy"], [364, "scroll", 2480, 3203], [364, "frame", 2480, 3203], [721, "keydown", 2480, 3203, "Shift", true], [721, "keydown", 2480, 3203, "Unidentified", true], [722, "focusin", 2480, 3203, "Copy"], [724, "scroll", 2263, 3203], [724, "frame", 2263, 3203], [2814, "keydown", 2263, 3203, "Shift", true], [2815, "keydown", 2263, 3203, "Unidentified", true], [2816, "focusin", 2263, 3203, "Copy"], [2818, "scroll", 2046, 3203], [2818, "frame", 2046, 3203], [3174, "keydown", 2046, 3203, "Shift", true], [3174, "keydown", 2046, 3203, "Unidentified", true], [3175, "focusin", 2046, 3203, "Copy"], [3177, "scroll", 1829, 3203], [3177, "frame", 1829, 3203], [3536, "keydown", 1829, 3203, "Shift", true], [3536, "keydown", 1829, 3203, "Unidentified", true], [3537, "focusin", 1829, 3203, "Copy"], [3539, "scroll", 1612, 3203], [3539, "frame", 1612, 3203], [3895, "keydown", 1612, 3203, "Shift", true], [3896, "keydown", 1612, 3203, "Unidentified", true], [3896, "focusin", 1612, 3203, "Copy"], [3899, "scroll", 1395, 3203], [3899, "frame", 1395, 3203], [4255, "keydown", 1395, 3203, "Shift", true], [4255, "keydown", 1395, 3203, "Unidentified", true], [4256, "focusin", 1395, 3203, "Copy"], [4258, "scroll", 1178, 3203], [4258, "frame", 1178, 3203], [4614, "keydown", 1178, 3203, "Shift", true], [4614, "keydown", 1178, 3203, "Unidentified", true], [4615, "focusin", 1178, 3203, "Copy"], [4617, "scroll", 961, 3203], [4617, "frame", 961, 3203]]
+05:57:19 PASS idle-webdriver: Shift+Tab moves over the controls of the transcript 9
+05:57:19 PASS idle-webdriver: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 9}
+05:57:19 -- idle-x11 x11 [20, True]
+05:57:22 shot /home/runner/work/_temp/qa-out/focus/04-idle-x11-3.png
+05:57:25 shot /home/runner/work/_temp/qa-out/focus/05-idle-x11-9.png
+05:57:25    {"visible": null, "press": 1}
+05:57:25    {"visible": null, "press": 2}
+05:57:25    {"visible": null, "press": 3}
+05:57:25    {"visible": null, "press": 4}
+05:57:25    {"visible": null, "press": 5}
+05:57:25    {"visible": null, "press": 6}
+05:57:25    {"visible": null, "press": 7}
+05:57:25    {"visible": null, "press": 8}
+05:57:25    {"visible": null, "press": 9}
+05:57:25 TRACE [[519, "keydown", 2897, 3203, "Shift", true], [525, "keydown", 2897, 3203, "Unidentified", true], [897, "keydown", 2897, 3203, "Shift", true], [903, "keydown", 2897, 3203, "Unidentified", true], [1276, "keydown", 2897, 3203, "Shift", true], [1282, "keydown", 2897, 3203, "Unidentified", true], [2032, "keydown", 2897, 3203, "Shift", true], [2038, "keydown", 2897, 3203, "Unidentified", true], [2411, "keydown", 2897, 3203, "Shift", true], [2417, "keydown", 2897, 3203, "Unidentified", true], [2791, "keydown", 2897, 3203, "Shift", true], [2797, "keydown", 2897, 3203, "Unidentified", true], [3169, "keydown", 2897, 3203, "Shift", true], [3175, "keydown", 2897, 3203, "Unidentified", true], [3549, "keydown", 2897, 3203, "Shift", true], [3555, "keydown", 2897, 3203, "Unidentified", true], [3928, "keydown", 2897, 3203, "Shift", true], [3934, "keydown", 2897, 3203, "Unidentified", true]]
+05:57:25 FAIL idle-x11: Shift+Tab moves over the controls of the transcript 0
+05:57:25 PASS idle-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 0}
+05:57:27 -- fast-webdriver webdriver [16, True]
+05:57:29 shot /home/runner/work/_temp/qa-out/focus/06-fast-webdriver-3.png
+05:57:31 shot /home/runner/work/_temp/qa-out/focus/07-fast-webdriver-9.png
+05:57:31    {"n": 160, "top": -193, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -170, "press": 1}
+05:57:31    {"n": 150, "top": -445, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -422, "press": 2}
+05:57:31    {"n": 140, "top": -662, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -639, "press": 3}
+05:57:31    {"n": 130, "top": -903, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -880, "press": 4}
+05:57:31    {"n": 120, "top": -1154, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1131, "press": 5}
+05:57:31    {"n": 110, "top": -1371, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1348, "press": 6}
+05:57:31    {"n": 100, "top": -1588, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1565, "press": 7}
+05:57:31    {"n": 90, "top": -1829, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1806, "press": 8}
+05:57:31    {"n": 80, "top": -2081, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2058, "press": 9}
+05:57:31 TRACE [[1, "keydown", 3224, 3530, "Shift", true], [1, "keydown", 3224, 3530, "Unidentified", true], [2, "focusin", 3224, 3530, "Copy"], [3, "scroll", 2914, 3530], [3, "app scrollTo", 2914, 3530], [15, "scroll", 3224, 3530], [23, "app scrollTo", 3224, 3530], [124, "app scrollTo", 3224, 3530], [224, "frame", 3224, 3554], [224, "app scrollTo", 3224, 3554], [224, "app scrollTo", 3248, 3554], [228, "scroll", 3248, 3554], [228, "frame", 3248, 3554], [324, "app scrollTo", 3248, 3554], [358, "keydown", 3248, 3554, "Shift", true], [358, "keydown", 3248, 3554, "Unidentified", true], [359, "focusin", 3248, 3554, "Copy"], [359, "scroll", 2697, 3554], [359, "app scrollTo", 2697, 3554], [368, "scroll", 3248, 3554], [425, "app scrollTo", 3248, 3554], [525, "frame", 3248, 3589], [525, "app scrollTo", 3248, 3589], [525, "app scrollTo", 3283, 3589], [529, "scroll", 3283, 3589], [529, "frame", 3283, 3589], [625, "app scrollTo", 3283, 3589], [714, "keydown", 3283, 3589, "Shift", true], [714, "keydown", 3283, 3589, "Unidentified", true], [715, "focusin", 3283, 3589, "Copy"], [715, "scroll", 2480, 3589], [715, "app scrollTo", 2480, 3589], [728, "scroll", 3283, 3589], [728, "app scrollTo", 3283, 3589], [825, "app scrollTo", 3283, 3589], [927, "app scrollTo", 3283, 3589], [1026, "app scrollTo", 3283, 3589], [1107, "keydown", 3283, 3589, "Shift", true], [1108, "keydown", 3283, 3589, "Unidentified", true], [1109, "focusin", 3283, 3589, "Copy"], [1109, "scroll", 2263, 3589], [1109, "app scrollTo", 2263, 3589], [1125, "scroll", 3283, 3589], [1126, "app scrollTo", 3283, 3589], [1227, "app scrollTo", 3283, 3589], [1327, "app scrollTo", 3283, 3589], [1428, "frame", 3283, 3613], [1428, "app scrollTo", 3283, 3613], [1428, "app scrollTo", 3307, 3613], [1430, "scroll", 3307, 3613], [1430, "frame", 3307, 3613], [1464, "keydown", 3307, 3613, "Shift", true], [1464, "keydown", 3307, 3613, "Unidentified", true], [1465, "focusin", 3307, 3613, "Copy"], [1465, "scroll", 2046, 3613], [1465, "app scrollTo", 2046, 3613], [1477, "scroll", 3307, 3613], [1527, "app scrollTo", 3307, 3613], [1628, "app scrollTo", 3307, 3613], [1729, "frame", 3307, 3647], [1729, "app scrollTo", 3307, 3647], [1729, "app scrollTo", 3341, 3647], [1734, "scroll", 3341, 3647], [1734, "frame", 3341, 3647], [1828, "keydown", 3341, 3647, "Shift", true], [1828, "app scrollTo", 3341, 3647], [1829, "keydown", 3341, 3647, "Unidentified", true], [1830, "focusin", 3341, 3647, "Copy"], [1830, "scroll", 1829, 3647], [1831, "app scrollTo", 1829, 3647]]
+05:57:31 PASS fast-webdriver: Shift+Tab moves over the controls of the transcript 9
+05:57:31 FAIL fast-webdriver: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [1, 2, 3, 4, 5, 6, 7, 8, 9], "of": 9}
+05:57:36 shot /home/runner/work/_temp/qa-out/focus/08-fast-webdriver-later.png
+05:57:36 FAIL fast-webdriver: the focus stays in view when the reply grows for 5 s more [{"n": 80, "top": -2081, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2058}, {"n": 80, "top": -2315, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2292}]
+05:57:37 FAIL fast-webdriver: Tab forward keeps the focus in view {"n": 90, "top": -2122, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2099}
+05:57:37 PASS fast-webdriver: the reply grew during the whole walk [0, 1]
+05:57:41 -- fast-x11 x11 [17, True]
+05:57:44 shot /home/runner/work/_temp/qa-out/focus/09-fast-x11-3.png
+05:57:46 shot /home/runner/work/_temp/qa-out/focus/10-fast-x11-9.png
+05:57:46    {"n": 186, "top": -711, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -692, "press": 1}
+05:57:46    {"n": 160, "top": -952, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -929, "press": 2}
+05:57:46    {"n": 150, "top": -1193, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1170, "press": 3}
+05:57:46    {"n": 140, "top": -1444, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1421, "press": 4}
+05:57:46    {"n": 130, "top": -1661, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1638, "press": 5}
+05:57:46    {"n": 120, "top": -1902, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1879, "press": 6}
+05:57:46    {"n": 110, "top": -2154, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2131, "press": 7}
+05:57:46    {"n": 100, "top": -2371, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2348, "press": 8}
+05:57:46    {"n": 90, "top": -2612, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2589, "press": 9}
+05:57:46 TRACE [[20, "app scrollTo", 3948, 4254], [120, "app scrollTo", 3948, 4254], [220, "frame", 3948, 4278], [220, "app scrollTo", 3948, 4278], [220, "app scrollTo", 3972, 4278], [224, "scroll", 3972, 4278], [224, "frame", 3972, 4278], [321, "app scrollTo", 3972, 4278], [422, "app scrollTo", 3972, 4278], [511, "keydown", 3972, 4278, "Shift", true], [521, "keydown", 3972, 4313, "Unidentified", true], [521, "focusin", 3972, 4313, "Copy"], [522, "frame", 3972, 4313], [522, "app scrollTo", 3972, 4313], [522, "app scrollTo", 4007, 4313], [526, "scroll", 4007, 4313], [526, "frame", 4007, 4313], [621, "app scrollTo", 4007, 4313], [722, "app scrollTo", 4007, 4313], [822, "app scrollTo", 4007, 4313], [890, "keydown", 4007, 4313, "Shift", true], [897, "keydown", 4007, 4313, "Unidentified", true], [898, "focusin", 4007, 4313, "Copy"], [898, "scroll", 2914, 4313], [898, "app scrollTo", 2914, 4313], [911, "scroll", 4007, 4313], [922, "app scrollTo", 4007, 4313], [1023, "app scrollTo", 4007, 4313], [1123, "app scrollTo", 4007, 4313], [1223, "app scrollTo", 4007, 4313], [1269, "keydown", 4007, 4313, "Shift", true], [1275, "keydown", 4007, 4313, "Unidentified", true], [1276, "focusin", 4007, 4313, "Copy"], [1276, "scroll", 2697, 4313], [1276, "app scrollTo", 2697, 4313], [1281, "scroll", 4007, 4313], [1323, "app scrollTo", 4007, 4313], [1431, "frame", 4007, 4337], [1431, "app scrollTo", 4007, 4337], [1431, "app scrollTo", 4031, 4337], [1441, "scroll", 4031, 4337], [1442, "frame", 4031, 4337], [1526, "app scrollTo", 4031, 4337], [1624, "app scrollTo", 4031, 4337], [1686, "keydown", 4031, 4337, "Shift", true], [1692, "keydown", 4031, 4337, "Unidentified", true], [1693, "focusin", 4031, 4337, "Copy"], [1693, "scroll", 2480, 4337], [1693, "app scrollTo", 2480, 4337], [1699, "scroll", 4031, 4337], [1724, "frame", 4031, 4371], [1724, "app scrollTo", 4031, 4371], [1724, "app scrollTo", 4065, 4371], [1731, "scroll", 4065, 4371], [1731, "frame", 4065, 4371], [1824, "app scrollTo", 4065, 4371], [1931, "app scrollTo", 4065, 4371], [2025, "app scrollTo", 4065, 4371], [2065, "keydown", 4065, 4371, "Shift", true], [2071, "keydown", 4065, 4371, "Unidentified", true], [2072, "focusin", 4065, 4371, "Copy"], [2072, "scroll", 2263, 4371], [2072, "app scrollTo", 2263, 4371], [2084, "scroll", 4065, 4371], [2127, "app scrollTo", 4065, 4371], [2226, "app scrollTo", 4065, 4371], [2327, "app scrollTo", 4065, 4371], [2427, "app scrollTo", 4065, 4371], [2444, "keydown", 4065, 4371, "Shift", true], [2450, "keydown", 4065, 4371, "Unidentified", true]]
+05:57:46 PASS fast-x11: Shift+Tab moves over the controls of the transcript 9
+05:57:46 FAIL fast-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [1, 2, 3, 4, 5, 6, 7, 8, 9], "of": 9}
+05:57:51 shot /home/runner/work/_temp/qa-out/focus/11-fast-x11-later.png
+05:57:51 FAIL fast-x11: the focus stays in view when the reply grows for 5 s more [{"n": 90, "top": -2612, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2589}, {"n": 90, "top": -2880, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2857}]
+05:57:52 FAIL fast-x11: Tab forward keeps the focus in view {"n": 100, "top": -2663, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2640}
+05:57:52 PASS fast-x11: the reply grew during the whole walk [1, 2]
+05:57:58 -- slow-x11 x11 [18, True]
+05:58:01 shot /home/runner/work/_temp/qa-out/focus/12-slow-x11-3.png
+05:58:03 shot /home/runner/work/_temp/qa-out/focus/13-slow-x11-9.png
+05:58:03    {"n": 220, "top": 143, "fromEnd": 713, "name": "Copy", "view": 306, "visible": true, "bottom": 162, "press": 1}
+05:58:03    {"n": 186, "top": 143, "fromEnd": 1437, "name": "Copy", "view": 306, "visible": true, "bottom": 162, "press": 2}
+05:58:03    {"n": 160, "top": 141, "fromEnd": 1676, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 3}
+05:58:03    {"n": 150, "top": 141, "fromEnd": 1893, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 4}
+05:58:03    {"n": 140, "top": 141, "fromEnd": 2110, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 5}
+05:58:03    {"n": 130, "top": 141, "fromEnd": 2327, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 6}
+05:58:03    {"n": 120, "top": 141, "fromEnd": 2544, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 7}
+05:58:03    {"n": 110, "top": 141, "fromEnd": 2761, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 8}
+05:58:03    {"n": 100, "top": 141, "fromEnd": 2978, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 9}
+05:58:03 TRACE [[510, "keydown", 4590, 4896, "Shift", true], [516, "keydown", 4590, 4896, "Unidentified", true], [516, "focusin", 4590, 4896, "Copy"], [516, "scroll", 3877, 4896], [517, "frame", 3877, 4896], [888, "keydown", 3877, 4896, "Shift", true], [895, "keydown", 3877, 4896, "Unidentified", true], [895, "focusin", 3877, 4896, "Copy"], [896, "scroll", 3153, 4896], [896, "frame", 3153, 4896], [1267, "keydown", 3153, 4896, "Shift", true], [1274, "keydown", 3153, 4896, "Unidentified", true], [1275, "focusin", 3153, 4896, "Copy"], [1276, "scroll", 2914, 4896], [1276, "frame", 2914, 4896], [1742, "keydown", 2914, 4896, "Shift", true], [1748, "keydown", 2914, 4896, "Unidentified", true], [1749, "focusin", 2914, 4896, "Copy"], [1751, "scroll", 2697, 4896], [1751, "frame", 2697, 4896], [2121, "keydown", 2697, 4896, "Shift", true], [2127, "keydown", 2697, 4896, "Unidentified", true], [2128, "focusin", 2697, 4896, "Copy"], [2133, "scroll", 2480, 4896], [2133, "frame", 2480, 4896], [2501, "keydown", 2480, 4896, "Shift", true], [2508, "keydown", 2480, 4896, "Unidentified", true], [2508, "focusin", 2480, 4896, "Copy"], [2511, "scroll", 2263, 4896], [2511, "frame", 2263, 4896], [2881, "keydown", 2263, 4896, "Shift", true], [2887, "keydown", 2263, 4896, "Unidentified", true], [2888, "focusin", 2263, 4896, "Copy"], [2890, "scroll", 2046, 4896], [2891, "frame", 2046, 4896], [3260, "keydown", 2046, 4896, "Shift", true], [3266, "keydown", 2046, 4896, "Unidentified", true], [3267, "focusin", 2046, 4896, "Copy"], [3269, "scroll", 1829, 4896], [3270, "frame", 1829, 4896], [3638, "keydown", 1829, 4896, "Shift", true], [3645, "keydown", 1829, 4896, "Unidentified", true], [3645, "focusin", 1829, 4896, "Copy"], [3648, "scroll", 1612, 4896], [3648, "frame", 1612, 4896]]
+05:58:03 PASS slow-x11: Shift+Tab moves over the controls of the transcript 9
+05:58:03 PASS slow-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 9}
+05:58:09 shot /home/runner/work/_temp/qa-out/focus/14-slow-x11-later.png
+05:58:09 PASS slow-x11: the focus stays in view when the reply grows for 5 s more [{"n": 100, "top": 141, "fromEnd": 2978, "name": "Copy", "view": 306, "visible": true, "bottom": 164}, {"n": 100, "top": 141, "fromEnd": 3036, "name": "Copy", "view": 306, "visible": true, "bottom": 164}]
+05:58:09 PASS slow-x11: Tab forward keeps the focus in view {"n": 110, "top": 141, "fromEnd": 2819, "name": "Copy", "view": 306, "visible": true, "bottom": 164}
+05:58:09 PASS slow-x11: the reply grew during the whole walk [2, 3]
+05:58:11 focus SIGKILL [7248]
+05:58:13 SUMMARY 12 of 19 checks passed (control build)
+05:58:13   FAILED: idle-x11: Shift+Tab moves over the controls of the transcript
+05:58:13   FAILED: fast-webdriver: the focused control is in view after each Shift+Tab
+05:58:13   FAILED: fast-webdriver: the focus stays in view when the reply grows for 5 s more
+05:58:13   FAILED: fast-webdriver: Tab forward keeps the focus in view
+05:58:13   FAILED: fast-x11: the focused control is in view after each Shift+Tab
+05:58:13   FAILED: fast-x11: the focus stays in view when the reply grows for 5 s more
+05:58:13   FAILED: fast-x11: Tab forward keeps the focus in view

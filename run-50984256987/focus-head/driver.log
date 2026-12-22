@@ -1,0 +1,103 @@
+05:53:29 installed build head
+05:53:32 template started pid [4173] in 2.2s
+05:53:41 template SIGKILL [4173]
+05:53:43 template started pid [4330] in 0.8s
+05:53:50 shot /home/runner/work/_temp/qa-out/template/01-draft.png
+05:53:50 template SIGKILL [4330]
+05:53:52 ===== focus
+05:53:52 focus started pid [4464] in 0.3s
+05:54:00 shot /home/runner/work/_temp/qa-out/focus/01-long.png
+05:54:00 -- idle-webdriver webdriver [19, True]
+05:54:04 shot /home/runner/work/_temp/qa-out/focus/02-idle-webdriver-3.png
+05:54:07 shot /home/runner/work/_temp/qa-out/focus/03-idle-webdriver-9.png
+05:54:07    {"n": 163, "top": 141, "fromEnd": 200, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 1}
+05:54:07    {"n": 152, "top": 141, "fromEnd": 417, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 2}
+05:54:07    {"n": 141, "top": 141, "fromEnd": 634, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 3}
+05:54:07    {"n": 130, "top": 141, "fromEnd": 851, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 4}
+05:54:07    {"n": 119, "top": 141, "fromEnd": 1068, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 5}
+05:54:07    {"n": 108, "top": 141, "fromEnd": 1285, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 6}
+05:54:07    {"n": 97, "top": 141, "fromEnd": 1502, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 7}
+05:54:07    {"n": 86, "top": 141, "fromEnd": 1719, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 8}
+05:54:07    {"n": 75, "top": 141, "fromEnd": 1936, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 9}
+05:54:07 TRACE [[2, "keydown", 2897, 3203, "Shift", true], [3, "keydown", 2897, 3203, "Unidentified", true], [4, "focusin", 2897, 3203, "Copy"], [6, "scroll", 2697, 3203], [6, "frame", 2697, 3203], [365, "keydown", 2697, 3203, "Shift", true], [365, "keydown", 2697, 3203, "Unidentified", true], [366, "focusin", 2697, 3203, "Copy"], [369, "scroll", 2480, 3203], [369, "frame", 2480, 3203], [728, "keydown", 2480, 3203, "Shift", true], [729, "keydown", 2480, 3203, "Unidentified", true], [730, "focusin", 2480, 3203, "Copy"], [732, "scroll", 2263, 3203], [732, "frame", 2263, 3203], [2766, "keydown", 2263, 3203, "Shift", true], [2767, "keydown", 2263, 3203, "Unidentified", true], [2767, "focusin", 2263, 3203, "Copy"], [2770, "scroll", 2046, 3203], [2770, "frame", 2046, 3203], [3128, "keydown", 2046, 3203, "Shift", true], [3129, "keydown", 2046, 3203, "Unidentified", true], [3129, "focusin", 2046, 3203, "Copy"], [3132, "scroll", 1829, 3203], [3133, "frame", 1829, 3203], [3491, "keydown", 1829, 3203, "Shift", true], [3492, "keydown", 1829, 3203, "Unidentified", true], [3492, "focusin", 1829, 3203, "Copy"], [3495, "scroll", 1612, 3203], [3496, "frame", 1612, 3203], [3853, "keydown", 1612, 3203, "Shift", true], [3854, "keydown", 1612, 3203, "Unidentified", true], [3855, "focusin", 1612, 3203, "Copy"], [3858, "scroll", 1395, 3203], [3858, "frame", 1395, 3203], [4216, "keydown", 1395, 3203, "Shift", true], [4216, "keydown", 1395, 3203, "Unidentified", true], [4217, "focusin", 1395, 3203, "Copy"], [4220, "scroll", 1178, 3203], [4220, "frame", 1178, 3203], [4578, "keydown", 1178, 3203, "Shift", true], [4578, "keydown", 1178, 3203, "Unidentified", true], [4579, "focusin", 1178, 3203, "Copy"], [4582, "scroll", 961, 3203], [4582, "frame", 961, 3203]]
+05:54:07 PASS idle-webdriver: Shift+Tab moves over the controls of the transcript 9
+05:54:07 PASS idle-webdriver: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 9}
+05:54:07 -- idle-x11 x11 [20, True]
+05:54:10 shot /home/runner/work/_temp/qa-out/focus/04-idle-x11-3.png
+05:54:13 shot /home/runner/work/_temp/qa-out/focus/05-idle-x11-9.png
+05:54:13    {"visible": null, "press": 1}
+05:54:13    {"visible": null, "press": 2}
+05:54:13    {"visible": null, "press": 3}
+05:54:13    {"visible": null, "press": 4}
+05:54:13    {"visible": null, "press": 5}
+05:54:13    {"visible": null, "press": 6}
+05:54:13    {"visible": null, "press": 7}
+05:54:13    {"visible": null, "press": 8}
+05:54:13    {"visible": null, "press": 9}
+05:54:13 TRACE [[529, "keydown", 2897, 3203, "Shift", true], [534, "keydown", 2897, 3203, "Unidentified", true], [909, "keydown", 2897, 3203, "Shift", true], [915, "keydown", 2897, 3203, "Unidentified", true], [1289, "keydown", 2897, 3203, "Shift", true], [1296, "keydown", 2897, 3203, "Unidentified", true], [2055, "keydown", 2897, 3203, "Shift", true], [2061, "keydown", 2897, 3203, "Unidentified", true], [2436, "keydown", 2897, 3203, "Shift", true], [2442, "keydown", 2897, 3203, "Unidentified", true], [2817, "keydown", 2897, 3203, "Shift", true], [2823, "keydown", 2897, 3203, "Unidentified", true], [3197, "keydown", 2897, 3203, "Shift", true], [3204, "keydown", 2897, 3203, "Unidentified", true], [3578, "keydown", 2897, 3203, "Shift", true], [3584, "keydown", 2897, 3203, "Unidentified", true], [3958, "keydown", 2897, 3203, "Shift", true], [3964, "keydown", 2897, 3203, "Unidentified", true]]
+05:54:13 FAIL idle-x11: Shift+Tab moves over the controls of the transcript 0
+05:54:13 PASS idle-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 0}
+05:54:15 -- fast-webdriver webdriver [16, True]
+05:54:18 shot /home/runner/work/_temp/qa-out/focus/06-fast-webdriver-3.png
+05:54:20 shot /home/runner/work/_temp/qa-out/focus/07-fast-webdriver-9.png
+05:54:20    {"n": 173, "top": -193, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -170, "press": 1}
+05:54:20    {"n": 162, "top": -445, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -422, "press": 2}
+05:54:20    {"n": 151, "top": -662, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -639, "press": 3}
+05:54:20    {"n": 140, "top": -903, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -880, "press": 4}
+05:54:20    {"n": 129, "top": -1154, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1131, "press": 5}
+05:54:20    {"n": 118, "top": -1371, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1348, "press": 6}
+05:54:20    {"n": 107, "top": -1588, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1565, "press": 7}
+05:54:20    {"n": 96, "top": -1829, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1806, "press": 8}
+05:54:20    {"n": 85, "top": -2081, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2058, "press": 9}
+05:54:20 TRACE [[1, "keydown", 3224, 3530, "Shift", true], [1, "keydown", 3224, 3530, "Unidentified", true], [2, "focusin", 3224, 3530, "Copy"], [4, "scroll", 2914, 3530], [4, "app scrollTo", 2914, 3530], [7, "scroll", 3224, 3530], [60, "app scrollTo", 3224, 3530], [161, "app scrollTo", 3224, 3530], [260, "frame", 3224, 3554], [260, "app scrollTo", 3224, 3554], [260, "app scrollTo", 3248, 3554], [263, "scroll", 3248, 3554], [264, "frame", 3248, 3554], [361, "app scrollTo", 3248, 3554], [363, "keydown", 3248, 3554, "Shift", true], [364, "keydown", 3248, 3554, "Unidentified", true], [365, "focusin", 3248, 3554, "Copy"], [365, "scroll", 2697, 3554], [365, "app scrollTo", 2697, 3554], [376, "scroll", 3248, 3554], [463, "app scrollTo", 3248, 3554], [562, "frame", 3248, 3589], [562, "app scrollTo", 3248, 3589], [562, "app scrollTo", 3283, 3589], [569, "scroll", 3283, 3589], [569, "frame", 3283, 3589], [662, "app scrollTo", 3283, 3589], [722, "keydown", 3283, 3589, "Shift", true], [722, "keydown", 3283, 3589, "Unidentified", true], [723, "focusin", 3283, 3589, "Copy"], [723, "scroll", 2480, 3589], [723, "app scrollTo", 2480, 3589], [729, "scroll", 3283, 3589], [766, "app scrollTo", 3283, 3589], [862, "app scrollTo", 3283, 3589], [962, "app scrollTo", 3283, 3589], [1062, "app scrollTo", 3283, 3589], [1139, "keydown", 3283, 3589, "Shift", true], [1139, "keydown", 3283, 3589, "Unidentified", true], [1140, "focusin", 3283, 3589, "Copy"], [1140, "scroll", 2263, 3589], [1140, "app scrollTo", 2263, 3589], [1147, "scroll", 3283, 3589], [1164, "app scrollTo", 3283, 3589], [1263, "app scrollTo", 3283, 3589], [1363, "app scrollTo", 3283, 3589], [1464, "frame", 3283, 3613], [1464, "app scrollTo", 3283, 3613], [1464, "app scrollTo", 3307, 3613], [1469, "scroll", 3307, 3613], [1470, "frame", 3307, 3613], [1497, "keydown", 3307, 3613, "Shift", true], [1497, "keydown", 3307, 3613, "Unidentified", true], [1498, "focusin", 3307, 3613, "Copy"], [1498, "scroll", 2046, 3613], [1498, "app scrollTo", 2046, 3613], [1501, "scroll", 3307, 3613], [1564, "app scrollTo", 3307, 3613], [1664, "app scrollTo", 3307, 3613], [1764, "frame", 3307, 3647], [1764, "app scrollTo", 3307, 3647], [1764, "app scrollTo", 3341, 3647], [1774, "scroll", 3341, 3647], [1775, "frame", 3341, 3647], [1855, "keydown", 3341, 3647, "Shift", true], [1856, "keydown", 3341, 3647, "Unidentified", true], [1856, "focusin", 3341, 3647, "Copy"], [1856, "scroll", 1829, 3647], [1857, "app scrollTo", 1829, 3647], [1874, "scroll", 3341, 3647]]
+05:54:20 PASS fast-webdriver: Shift+Tab moves over the controls of the transcript 9
+05:54:20 FAIL fast-webdriver: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [1, 2, 3, 4, 5, 6, 7, 8, 9], "of": 9}
+05:54:25 shot /home/runner/work/_temp/qa-out/focus/08-fast-webdriver-later.png
+05:54:25 FAIL fast-webdriver: the focus stays in view when the reply grows for 5 s more [{"n": 85, "top": -2081, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2058}, {"n": 85, "top": -2315, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2292}]
+05:54:25 PASS fast-webdriver: Tab forward keeps the focus in view {"n": 96, "top": 141, "fromEnd": 2263, "name": "Copy", "view": 306, "visible": true, "bottom": 164}
+05:54:25 PASS fast-webdriver: the reply grew during the whole walk [0, 1]
+05:54:30 -- fast-x11 x11 [17, True]
+05:54:33 shot /home/runner/work/_temp/qa-out/focus/09-fast-x11-3.png
+05:54:35 shot /home/runner/work/_temp/qa-out/focus/10-fast-x11-9.png
+05:54:35    {"n": 200, "top": -745, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -726, "press": 1}
+05:54:35    {"n": 173, "top": -986, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -963, "press": 2}
+05:54:35    {"n": 162, "top": -1227, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1204, "press": 3}
+05:54:35    {"n": 151, "top": -1479, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1456, "press": 4}
+05:54:35    {"n": 140, "top": -1696, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1673, "press": 5}
+05:54:35    {"n": 129, "top": -1937, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -1914, "press": 6}
+05:54:35    {"n": 118, "top": -2188, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2165, "press": 7}
+05:54:35    {"n": 107, "top": -2405, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2382, "press": 8}
+05:54:35    {"n": 96, "top": -2646, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2623, "press": 9}
+05:54:35 TRACE [[35, "app scrollTo", 3983, 4289], [134, "app scrollTo", 3983, 4289], [241, "frame", 3983, 4313], [241, "app scrollTo", 3983, 4313], [241, "app scrollTo", 4007, 4313], [256, "scroll", 4007, 4313], [256, "frame", 4007, 4313], [337, "app scrollTo", 4007, 4313], [434, "app scrollTo", 4007, 4313], [520, "keydown", 4007, 4313, "Shift", true], [526, "keydown", 4007, 4313, "Unidentified", true], [527, "focusin", 4007, 4313, "Copy"], [527, "scroll", 3153, 4313], [527, "app scrollTo", 3153, 4313], [539, "scroll", 4007, 4347], [540, "frame", 4007, 4347], [540, "app scrollTo", 4007, 4347], [540, "app scrollTo", 4041, 4347], [546, "scroll", 4041, 4347], [546, "frame", 4041, 4347], [634, "app scrollTo", 4041, 4347], [734, "app scrollTo", 4041, 4347], [836, "app scrollTo", 4041, 4347], [901, "keydown", 4041, 4347, "Shift", true], [907, "keydown", 4041, 4347, "Unidentified", true], [908, "focusin", 4041, 4347, "Copy"], [908, "scroll", 2914, 4347], [908, "app scrollTo", 2914, 4347], [916, "scroll", 4041, 4347], [936, "app scrollTo", 4041, 4347], [1038, "app scrollTo", 4041, 4347], [1136, "app scrollTo", 4041, 4347], [1237, "app scrollTo", 4041, 4347], [1281, "keydown", 4041, 4347, "Shift", true], [1287, "keydown", 4041, 4347, "Unidentified", true], [1288, "focusin", 4041, 4347, "Copy"], [1288, "scroll", 2697, 4347], [1288, "app scrollTo", 2697, 4347], [1302, "scroll", 4041, 4347], [1338, "app scrollTo", 4041, 4347], [1437, "frame", 4041, 4371], [1437, "app scrollTo", 4041, 4371], [1437, "app scrollTo", 4065, 4371], [1446, "scroll", 4065, 4371], [1447, "frame", 4065, 4371], [1537, "app scrollTo", 4065, 4371], [1637, "app scrollTo", 4065, 4371], [1709, "keydown", 4065, 4371, "Shift", true], [1715, "keydown", 4065, 4371, "Unidentified", true], [1716, "focusin", 4065, 4371, "Copy"], [1716, "scroll", 2480, 4371], [1717, "app scrollTo", 2480, 4371], [1720, "scroll", 4065, 4371], [1744, "frame", 4065, 4406], [1744, "app scrollTo", 4065, 4406], [1744, "app scrollTo", 4100, 4406], [1752, "scroll", 4100, 4406], [1752, "frame", 4100, 4406], [1838, "app scrollTo", 4100, 4406], [1938, "app scrollTo", 4100, 4406], [2038, "app scrollTo", 4100, 4406], [2092, "keydown", 4100, 4406, "Shift", true], [2099, "keydown", 4100, 4406, "Unidentified", true], [2099, "focusin", 4100, 4406, "Copy"], [2100, "scroll", 2263, 4406], [2100, "app scrollTo", 2263, 4406], [2105, "scroll", 4100, 4406], [2138, "app scrollTo", 4100, 4406], [2238, "app scrollTo", 4100, 4406], [2338, "app scrollTo", 4100, 4406]]
+05:54:35 PASS fast-x11: Shift+Tab moves over the controls of the transcript 9
+05:54:35 FAIL fast-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [1, 2, 3, 4, 5, 6, 7, 8, 9], "of": 9}
+05:54:40 shot /home/runner/work/_temp/qa-out/focus/11-fast-x11-later.png
+05:54:40 FAIL fast-x11: the focus stays in view when the reply grows for 5 s more [{"n": 96, "top": -2646, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2623}, {"n": 96, "top": -2915, "fromEnd": 0, "name": "Copy", "view": 306, "visible": false, "bottom": -2892}]
+05:54:41 PASS fast-x11: Tab forward keeps the focus in view {"n": 107, "top": 141, "fromEnd": 2839, "name": "Copy", "view": 306, "visible": true, "bottom": 164}
+05:54:41 PASS fast-x11: the reply grew during the whole walk [1, 2]
+05:54:47 -- slow-x11 x11 [18, True]
+05:54:50 shot /home/runner/work/_temp/qa-out/focus/12-slow-x11-3.png
+05:54:53 shot /home/runner/work/_temp/qa-out/focus/13-slow-x11-9.png
+05:54:53    {"n": 235, "top": 143, "fromEnd": 713, "name": "Copy", "view": 306, "visible": true, "bottom": 163, "press": 1}
+05:54:53    {"n": 200, "top": 143, "fromEnd": 1471, "name": "Copy", "view": 306, "visible": true, "bottom": 162, "press": 2}
+05:54:53    {"n": 173, "top": 141, "fromEnd": 1710, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 3}
+05:54:53    {"n": 162, "top": 141, "fromEnd": 1927, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 4}
+05:54:53    {"n": 151, "top": 141, "fromEnd": 2144, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 5}
+05:54:53    {"n": 140, "top": 141, "fromEnd": 2361, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 6}
+05:54:53    {"n": 129, "top": 141, "fromEnd": 2578, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 7}
+05:54:53    {"n": 118, "top": 141, "fromEnd": 2795, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 8}
+05:54:53    {"n": 107, "top": 141, "fromEnd": 3012, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "press": 9}
+05:54:53 TRACE [[522, "keydown", 4624, 4930, "Shift", true], [529, "keydown", 4624, 4930, "Unidentified", true], [530, "focusin", 4624, 4930, "Copy"], [530, "scroll", 3911, 4930], [530, "frame", 3911, 4930], [903, "keydown", 3911, 4930, "Shift", true], [909, "keydown", 3911, 4930, "Unidentified", true], [910, "focusin", 3911, 4930, "Copy"], [911, "scroll", 3153, 4930], [912, "frame", 3153, 4930], [1284, "keydown", 3153, 4930, "Shift", true], [1290, "keydown", 3153, 4930, "Unidentified", true], [1291, "focusin", 3153, 4930, "Copy"], [1292, "scroll", 2914, 4930], [1293, "frame", 2914, 4930], [1758, "keydown", 2914, 4930, "Shift", true], [1764, "keydown", 2914, 4930, "Unidentified", true], [1765, "focusin", 2914, 4930, "Copy"], [1768, "scroll", 2697, 4930], [1768, "frame", 2697, 4930], [2139, "keydown", 2697, 4930, "Shift", true], [2145, "keydown", 2697, 4930, "Unidentified", true], [2146, "focusin", 2697, 4930, "Copy"], [2146, "scroll", 2480, 4930], [2147, "frame", 2480, 4930], [2520, "keydown", 2480, 4930, "Shift", true], [2526, "keydown", 2480, 4930, "Unidentified", true], [2527, "focusin", 2480, 4930, "Copy"], [2531, "scroll", 2263, 4930], [2531, "frame", 2263, 4930], [2901, "keydown", 2263, 4930, "Shift", true], [2907, "keydown", 2263, 4930, "Unidentified", true], [2908, "focusin", 2263, 4930, "Copy"], [2912, "scroll", 2046, 4930], [2912, "frame", 2046, 4930], [3282, "keydown", 2046, 4930, "Shift", true], [3288, "keydown", 2046, 4930, "Unidentified", true], [3289, "focusin", 2046, 4930, "Copy"], [3296, "scroll", 1829, 4930], [3297, "frame", 1829, 4930], [3667, "keydown", 1829, 4930, "Shift", true], [3674, "keydown", 1829, 4930, "Unidentified", true], [3675, "focusin", 1829, 4930, "Copy"], [3675, "scroll", 1612, 4930], [3675, "frame", 1612, 4930]]
+05:54:53 PASS slow-x11: Shift+Tab moves over the controls of the transcript 9
+05:54:53 PASS slow-x11: the focused control is in view after each Shift+Tab {"presses with the focus off screen": [], "of": 9}
+05:54:58 shot /home/runner/work/_temp/qa-out/focus/14-slow-x11-later.png
+05:54:58 PASS slow-x11: the focus stays in view when the reply grows for 5 s more [{"n": 107, "top": 141, "fromEnd": 3012, "name": "Copy", "view": 306, "visible": true, "bottom": 164}, {"n": 107, "top": 141, "fromEnd": 3071, "name": "Copy", "view": 306, "visible": true, "bottom": 164}]
+05:54:58 PASS slow-x11: Tab forward keeps the focus in view {"n": 118, "top": 141, "fromEnd": 2854, "name": "Copy", "view": 306, "visible": true, "bottom": 164}
+05:54:58 PASS slow-x11: the reply grew during the whole walk [2, 3]
+05:55:00 focus SIGKILL [4464]
+05:55:02 SUMMARY 14 of 19 checks passed 
+05:55:02   FAILED: idle-x11: Shift+Tab moves over the controls of the transcript
+05:55:02   FAILED: fast-webdriver: the focused control is in view after each Shift+Tab
+05:55:02   FAILED: fast-webdriver: the focus stays in view when the reply grows for 5 s more
+05:55:02   FAILED: fast-x11: the focused control is in view after each Shift+Tab
+05:55:02   FAILED: fast-x11: the focus stays in view when the reply grows for 5 s more

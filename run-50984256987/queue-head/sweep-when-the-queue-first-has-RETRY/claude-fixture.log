@@ -1,0 +1,24 @@
+06:01:13.146 pid=11192 argv=["auth", "status", "--text"]
+06:01:13.197 pid=11206 argv=["auth", "status", "--text"]
+06:01:13.210 pid=11197 argv=["--version"]
+06:01:13.317 pid=11227 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:01:13.338 pid=11227 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:01:19.153 pid=11406 argv=["auth", "status", "--text"]
+06:01:19.173 pid=11410 argv=["--version"]
+06:01:19.241 pid=11424 argv=["auth", "status", "--text"]
+06:01:19.377 pid=11468 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:01:19.378 pid=11468 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:01:35.442 pid=11530 argv=["--version"]
+06:01:35.475 pid=11531 argv=["auth", "status", "--text"]
+06:01:35.515 pid=11532 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/sweep-when-the-queue-first-has-RETRY/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"456bdf02-6950-4d73-8b34-352221fddada\",\"--rtk-database\",\"/tmp/halv-rtk-1001-5195d61d/session-456bdf02-6950-4d73-8b34-352221fddada.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"
+06:01:35.516 pid=11532 prompt #1 [42ad796d-d541-4037-8ea2-9cfb8c88b691] "QA409-FIRST"
+06:01:35.889 pid=11578 argv=["--version"]
+06:01:35.924 pid=11579 argv=["auth", "status", "--text"]
+06:01:35.929 pid=11532 prompt #2 [42ad796d-d541-4037-8ea2-9cfb8c88b691] "QA409-AFTER"
+06:01:36.274 pid=11617 argv=["--version"]
+06:01:36.305 pid=11618 argv=["auth", "status", "--text"]
+06:01:36.310 pid=11532 prompt #3 [42ad796d-d541-4037-8ea2-9cfb8c88b691] "QA409-RETRY"
+06:01:36.677 pid=11656 argv=["--version"]
+06:01:36.708 pid=11657 argv=["auth", "status", "--text"]
+06:01:36.713 pid=11532 prompt #4 [42ad796d-d541-4037-8ea2-9cfb8c88b691] "QA409-TAIL"
+06:01:41.928 pid=11532 stdin closed

@@ -1,0 +1,105 @@
+06:15:12 ===== upgrade
+06:15:13 installed build old
+06:15:13 upgrade started pid [4080] in 0.6s
+06:15:24 upgrade quit, processes left []
+06:15:25 upgrade started pid [4232] in 0.3s
+06:15:32 PASS the profile is made by 1.11.0 "1.11.0"
+06:15:35 upgrade quit, processes left []
+06:15:37 upgrade started pid [4362] in 0.3s
+06:15:48 shot /home/runner/work/_temp/qa-out/upgrade/01-project-launcher.png
+06:15:48 PASS the project is in the app [[1, "alpha", "/tmp/h409/upgrade/repos/alpha", null]]
+06:15:54 shot /home/runner/work/_temp/qa-out/upgrade/02-history.png
+06:16:02 shot /home/runner/work/_temp/qa-out/upgrade/03-tail-queued.png
+06:16:14 shot /home/runner/work/_temp/qa-out/upgrade/04-held-old.png
+06:16:14 OLD ui {"box": "QA421-FIRSTQA421-RETRY", "running": false, "held": true, "queue": ["QA421-TAIL"]}
+06:16:14 OLD rows {"projects": [[1, "alpha", "/tmp/h409/upgrade/repos/alpha"]], "conversations": [["461de838-2eee-40b7-81ed-633953ba3fde", "QA421-HELLO keep this history", 1, ""], ["7c407ec1-ed90-4570-981f-47d759acfee2", "QA421-FIRST", 1, "QA421-FIRSTQA421-RETRY"]], "messages": [["461de838-2eee-40b7-81ed-633953ba3fde", "user", "QA421-HELLO keep this history"], ["461de838-2eee-40b7-81ed-633953ba3fde", "assistant", "QA fixture answer #1 to: QA421-HELLO keep this history"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "user", "QA421-FIRST"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]], "held_queues": [["7c407ec1-ed90-4570-981f-47d759acfee2", ["QA421-TAIL"]]]}
+06:16:14 PASS 1.11.0 leaves a held queue to carry over [["7c407ec1-ed90-4570-981f-47d759acfee2", ["QA421-TAIL"]]]
+06:16:14 upgrade quit, processes left []
+06:16:15 PASS 1.11.0 quits by itself ""
+06:16:16 rows after the quit {"projects": [[1, "alpha", "/tmp/h409/upgrade/repos/alpha"]], "conversations": [["461de838-2eee-40b7-81ed-633953ba3fde", "QA421-HELLO keep this history", 1, ""], ["7c407ec1-ed90-4570-981f-47d759acfee2", "QA421-FIRST", 1, "QA421-FIRSTQA421-RETRY"]], "messages": [["461de838-2eee-40b7-81ed-633953ba3fde", "user", "QA421-HELLO keep this history"], ["461de838-2eee-40b7-81ed-633953ba3fde", "assistant", "QA fixture answer #1 to: QA421-HELLO keep this history"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "user", "QA421-FIRST"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]], "held_queues": [["7c407ec1-ed90-4570-981f-47d759acfee2", ["QA421-TAIL"]]]}
+06:16:17 installed build head
+06:16:17 upgrade started pid [4768] in 0.3s
+06:16:29 shot /home/runner/work/_temp/qa-out/upgrade/05-opened-new.png
+06:16:29 PASS the same profile opens in 1.12.1 "1.12.1"
+06:16:29 SCHEMA new tables ['held_queue_receipts'] new columns {'conversations': ['draft_revision']}
+06:16:29 PASS update keeps projects as they were [[1, "alpha", "/tmp/h409/upgrade/repos/alpha"]]
+06:16:29 PASS update keeps conversations as they were [["461de838-2eee-40b7-81ed-633953ba3fde", "QA421-HELLO keep this history", 1, ""], ["7c407ec1-ed90-4570-981f-47d759acfee2", "QA421-FIRST", 1, "QA421-FIRSTQA421-RETRY"]]
+06:16:29 PASS update keeps messages as they were [["461de838-2eee-40b7-81ed-633953ba3fde", "user", "QA421-HELLO keep this history"], ["461de838-2eee-40b7-81ed-633953ba3fde", "assistant", "QA fixture answer #1 to: QA421-HELLO keep this history"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "user", "QA421-FIRST"], ["7c407ec1-ed90-4570-981f-47d759acfee2", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]]
+06:16:29 PASS update keeps held_queues as they were [["7c407ec1-ed90-4570-981f-47d759acfee2", ["QA421-TAIL"]]]
+06:16:29 PASS the update removes no table []
+06:16:29 PASS integrity_check and foreign keys [["ok"]]
+06:16:29 PASS no automatic send after the update []
+06:16:29 PASS 1.12.1 shows the same queue and draft {"old": {"box": "QA421-FIRSTQA421-RETRY", "running": false, "held": true, "queue": ["QA421-TAIL"]}, "new": {"box": "QA421-FIRSTQA421-RETRY", "running": false, "held": true, "queue": ["QA421-TAIL"]}}
+06:16:29 PASS 1.12.1 shows the project ""
+06:16:32 shot /home/runner/work/_temp/qa-out/upgrade/06-history-new.png
+06:16:32 PASS 1.12.1 shows the old message and its answer ""
+06:16:41 shot /home/runner/work/_temp/qa-out/upgrade/07-drained.png
+06:16:41 FAIL Retry in 1.12.1 sends the old queue once and in order {"got": ["QA421-FIRSTQA421", "QA421-TAIL"], "want": ["QA421-FIRSTQA421-RETRY", "QA421-TAIL"]}
+06:16:41 history ['QA421-FIRST', 'QA421-FIRSTQA421-RETRY', 'QA421-TAIL']
+06:16:41 FAIL the queue is empty and each message is in the history once ["QA421-FIRST", "QA421-FIRSTQA421-RETRY", "QA421-TAIL"]
+06:16:41 upgrade quit, processes left []
+06:16:44 upgrade started pid [5174] in 0.3s
+06:17:00 shot /home/runner/work/_temp/qa-out/upgrade/08-reopened-new.png
+06:17:00 PASS a second start of 1.12.1 changes nothing ""
+06:17:00 upgrade quit, processes left []
+06:17:03 SUMMARY 16 of 18 checks passed 
+06:17:03   FAILED: Retry in 1.12.1 sends the old queue once and in order
+06:17:03   FAILED: the queue is empty and each message is in the history once
+06:17:03 ===== basic
+06:17:03 installed build head
+06:17:04 basic started pid [5439] in 0.4s
+06:18:43 webdriver screenshot failed: timed out
+06:18:43 shot /home/runner/work/_temp/qa-out/basic/01-first-open.png
+06:18:43 FIRST OPEN 1
+Connect
+2
+Your project
+3
+First result
+You're connected. Let's use it.
+Connect one account to start. You can add more later in Settings.
+One account connected. You're ready.
+Choose my first task →
+RECOMMENDED
+ChatGPT
+Codex
+No CLI needed — sign in and Halv uses your ChatGPT plan limits.
+Sign in with ChatGPT
+Or use another account
+Kimi, GLM, or Grok
+Claude
+Claude Code
+Connected
+
+Use Halv Engine to compress context (optional)
+Halv Engine compresses context before it reaches your AI provider, so you use fewer tokens. It is off by default. You can change it later in Settings.
+Prefer an API key? Ad
+06:18:46 basic quit, processes left []
+06:18:48 basic started pid [5713] in 0.3s
+06:18:55 PASS the running app reports version 1.12.1 "1.12.1"
+06:18:57 settings buttons ['System']
+06:18:59 shot /home/runner/work/_temp/qa-out/basic/02-version.png
+06:18:59 PASS Settings shows the current version 1.12.1 "Current version 1.12.1"
+06:19:03 basic quit, processes left []
+06:19:05 basic started pid [5842] in 0.3s
+06:19:16 shot /home/runner/work/_temp/qa-out/basic/03-project-launcher.png
+06:19:16 PASS the project is in the app [[1, "alpha", "/tmp/h409/basic/repos/alpha", null]]
+06:19:21 shot /home/runner/work/_temp/qa-out/basic/04-answer.png
+06:19:21 PASS a message gets its reply [["user", "QA421-HELLO basic flow"], ["assistant", "QA fixture answer #1 to: QA421-HELLO basic flow"]]
+06:19:26 shot /home/runner/work/_temp/qa-out/basic/05-new-tab-menu.png
+06:19:33 shot /home/runner/work/_temp/qa-out/basic/06-terminal.png
+06:19:33 windows ['4194307']
+06:19:39 shot /home/runner/work/_temp/qa-out/basic/07-terminal-command.png
+06:19:39 PASS the terminal runs a typed command in the project folder "QA421-SHELL"
+06:19:39 basic quit, processes left []
+06:19:40 PASS the app quits by itself ""
+06:19:42 basic started pid [6208] in 0.3s
+06:19:55 shot /home/runner/work/_temp/qa-out/basic/08-reopened.png
+06:19:55 PASS reopen keeps the data {"projects": [[1, "alpha", "/tmp/h409/basic/repos/alpha"]], "conversations": [["f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec", "QA421-HELLO basic flow", 1, ""]], "messages": [["f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec", "user", "QA421-HELLO basic flow"], ["f16a5ba1-5ab5-4da0-bc71-cab0c85ea5ec", "assistant", "QA fixture answer #1 to: QA421-HELLO basic flow"]], "held_queues": []}
+06:19:55 PASS reopen shows the project and the conversation ""
+06:19:55 PASS no panic or database error in the app output []
+06:19:55 PASS no error on the screen after the reopen []
+06:20:02 shot /home/runner/work/_temp/qa-out/basic/09-after-reopen-message.png
+06:20:02 PASS a message after the reopen gets its reply ""
+06:20:02 basic quit, processes left []
+06:20:04 SUMMARY 11 of 11 checks passed 

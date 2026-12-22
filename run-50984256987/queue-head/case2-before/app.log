@@ -1,0 +1,37 @@
+
+(halv:5026): dbind-WARNING **: 05:54:16.849: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+rtk state: removed 0 stale directories
+Credential profile backfill could not read keychain account chatgpt-app-tokens.
+Credential profile backfill could not read keychain account openai-api-key.
+Credential profile backfill could not read keychain account anthropic-api-key.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+terminal-restore write scope=…4fec8ed3d14b tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+
+(halv:5281): dbind-WARNING **: 05:54:27.606: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+rtk state: removed 0 stale directories
+Credential profile backfill could not read keychain account chatgpt-app-tokens.
+Credential profile backfill could not read keychain account openai-api-key.
+Credential profile backfill could not read keychain account anthropic-api-key.
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+terminal-restore write scope=…4fec8ed3d14b tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Automatic memory generation failed for ea4e7459-97ec-4f79-96df-4fec8ed3d14b: Halv Engine is off
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Automatic memory generation failed for ea4e7459-97ec-4f79-96df-4fec8ed3d14b: Halv Engine is off
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Automatic memory generation failed for ea4e7459-97ec-4f79-96df-4fec8ed3d14b: Halv Engine is off
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Automatic memory generation failed for ea4e7459-97ec-4f79-96df-4fec8ed3d14b: Halv Engine is off
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files

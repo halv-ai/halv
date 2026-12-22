@@ -1,0 +1,24 @@
+05:56:07.729 pid=7117 argv=["auth", "status", "--text"]
+05:56:07.742 pid=7119 argv=["--version"]
+05:56:07.836 pid=7134 argv=["auth", "status", "--text"]
+05:56:07.919 pid=7157 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:56:07.926 pid=7157 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:56:11.254 pid=7228 argv=["--version"]
+05:56:11.286 pid=7229 argv=["auth", "status", "--text"]
+05:56:11.325 pid=7230 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/case3-order/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"0b5b86a5-8854-4127-9732-8ad899a86974\",\"--rtk-database\",\"/tmp/halv-rtk-1001-a4041c43/session-0b5b86a5-8854-4127-9732-8ad899a86974.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-a
+05:56:11.326 pid=7230 prompt #1 [e2836304-fb0d-4baa-b6c8-3a5da39ada3c] "QA409-FIRST"
+05:56:17.649 pid=7276 argv=["--version"]
+05:56:17.689 pid=7277 argv=["auth", "status", "--text"]
+05:56:17.696 pid=7230 prompt #2 [e2836304-fb0d-4baa-b6c8-3a5da39ada3c] "QA409-RETRY"
+05:56:23.988 pid=7319 argv=["--version"]
+05:56:24.021 pid=7320 argv=["auth", "status", "--text"]
+05:56:24.025 pid=7230 prompt #3 [e2836304-fb0d-4baa-b6c8-3a5da39ada3c] "QA409-TAIL"
+05:56:30.334 pid=7366 argv=["--version"]
+05:56:30.364 pid=7367 argv=["auth", "status", "--text"]
+05:56:30.368 pid=7230 prompt #4 [e2836304-fb0d-4baa-b6c8-3a5da39ada3c] "QA409-NEXT"
+05:56:41.536 pid=7230 stdin closed
+05:56:43.987 pid=7526 argv=["auth", "status", "--text"]
+05:56:44.026 pid=7531 argv=["--version"]
+05:56:44.107 pid=7542 argv=["auth", "status", "--text"]
+05:56:44.168 pid=7555 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:56:44.224 pid=7555 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}

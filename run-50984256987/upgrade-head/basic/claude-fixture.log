@@ -1,0 +1,13 @@
+05:58:04.596 pid=4836 argv=["auth", "status", "--text"]
+05:58:04.649 pid=4843 argv=["--version"]
+05:58:04.675 pid=4845 argv=["auth", "status", "--text"]
+05:58:04.733 pid=4850 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:58:04.733 pid=4850 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:59:48.587 pid=5063 argv=["auth", "status", "--text"]
+05:59:48.602 pid=5069 argv=["--version"]
+05:59:48.645 pid=5077 argv=["auth", "status", "--text"]
+05:59:48.685 pid=5082 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:59:48.685 pid=5082 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:00:10.677 pid=5138 argv=["auth", "status", "--text"]
+06:00:10.714 pid=5140 argv=["auth", "status", "--text"]
+06:00:12.547 pid=5250 argv=["--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/basic/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"ae319d37-b597-4225-b07d-2cf7c8c81f5d\",\"--rtk-database\",\"/tmp/halv-rtk-1001-ad263a09/session-ae319d37-b597-4225-b07d-2cf7c8c81f5d.db\",\"--coordinator-model\",\"fable\",\"--conversation\",\"7f2e05e3-a9e9-4071-ba40-442c774521d8\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/target/debug/halv\",\"env\":{\"DBUS_SESSION_BUS_ADDRESS\":\"

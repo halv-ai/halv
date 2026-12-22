@@ -1,0 +1,256 @@
+05:53:19 installed build head
+05:53:20 template started pid [4103] in 0.7s
+05:53:29 template SIGKILL [4103]
+05:53:31 template started pid [4261] in 0.3s
+05:53:39 shot /home/runner/work/_temp/qa-out/template/01-draft.png
+05:53:39 template SIGKILL [4261]
+05:53:40 ===== case1
+05:53:41 case1 started pid [4390] in 0.3s
+05:53:45 shot /home/runner/work/_temp/qa-out/case1/01-held.png
+05:53:45 PASS 1 kill during the CLI start: held before the send {"box": "QA409-RETRY", "running": false, "held": true, "queue": ["QA409-FIRST", "QA409-TAIL"]}
+05:53:45 PASS 1 kill during the CLI start: nothing sent on open {"history": [], "queue": ["QA409-FIRST", "QA409-TAIL"], "draft": "QA409-RETRY"}
+05:53:49 shot /home/runner/work/_temp/qa-out/case1/02-retry-sent.png
+05:53:49 STATE before SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY", "QA409-TAIL"]} prompts []
+05:53:49 PASS 1 kill during the CLI start: the CLI did not accept a prompt before SIGKILL ["05:53:45.746 pid=4587 argv=[\"auth\", \"status\", \"--text\"]", "05:53:45.783 pid=4588 argv=[\"--print\", \"--input-format\", \"stream-json\", \"--output-format\", \"stream-json\", \"--replay-user-messages\", \"--verbose\", \"--mcp-config\", \"{\\\"mcpServers\\\":{\\\"halv-savings\\\":{\\\"args\\\":[\\\"--mcp-savings\\\",\\\"--database\\\",\\\"/tmp/h409/case1/.local/share/ai.halv.app/halv.sqlite3\\\",\\\"--session\\\",\\\"25e5e541-e52b-4855-b137-9c95da0b5f9f\\\",\\\"--rtk-database\\\",\\\"/tmp/halv-rtk-1001-755986ea/session-25e5e541-e52b-4855-b137-9c95da0b5f9f.db\\\",\\\"--coordinator-model\\\",\\\"fable\\\",\\\"--tier-agents\\\",\\\"{\\\\\\\"cheapest\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"cheap\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"medium\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"strong\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null}}\\\",\\\"--task-routing\\\",\\\"off\\\",\\\"--workflow-routing\\\",\\\"off\\\"],\\\"command\\\":\\\"/tmp/qa-app/tar", "05:53:45.783 pid=4588 startup delay 120.0"]
+05:53:49 case1 SIGKILL [4390]
+05:53:51 STATE after SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+05:53:51 case1 started pid [4659] in 0.3s
+05:54:08 shot /home/runner/work/_temp/qa-out/case1/03-reopened.png
+05:54:08 PASS 1 kill during the CLI start: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+05:54:08 PASS 1 kill during the CLI start: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+05:54:08 PASS 1 kill during the CLI start: the queue is held true
+05:54:08 PASS 1 kill during the CLI start: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+05:54:08 PASS 1 kill during the CLI start: integrity_check [["ok"]]
+05:54:14 shot /home/runner/work/_temp/qa-out/case1/04-drained.png
+05:54:14 PASS 1 kill during the CLI start: new Send, each message reaches the CLI once and in order ["QA409-AFTER", "QA409-RETRY", "QA409-TAIL"]
+05:54:14 PASS 1 kill during the CLI start: history after the new Send {"history": ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL"], "queue": [], "draft": ""}
+05:54:14 case1 SIGKILL [4659]
+05:54:16 ===== case2(False,)
+05:54:17 case2-before started pid [5026] in 0.3s
+05:54:26 shot /home/runner/work/_temp/qa-out/case2-before/01-next-queued.png
+05:54:26 STATE before SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]} prompts []
+05:54:26 PASS 2 NEXT, kill before FIRST is accepted: the CLI state is the intended one []
+05:54:26 case2-before SIGKILL [5026]
+05:54:27 STATE after SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:54:27 case2-before started pid [5281] in 0.3s
+05:54:44 shot /home/runner/work/_temp/qa-out/case2-before/02-reopened.png
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]}
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: the queue is held true
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}}
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: integrity_check [["ok"]]
+05:54:44 PASS 2 NEXT, kill before FIRST is accepted: NEXT once in the queue, empty draft {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:54:51 shot /home/runner/work/_temp/qa-out/case2-before/03-drained.png
+05:54:51 PASS 2 NEXT, kill before FIRST is accepted: new Send, each message reaches the CLI once and in order ["QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]
+05:54:51 PASS 2 NEXT, kill before FIRST is accepted: history after the new Send {"history": ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "queue": [], "draft": ""}
+05:54:51 case2-before SIGKILL [5281]
+05:54:53 ===== case2(True,)
+05:54:53 case2-after started pid [5688] in 0.3s
+05:55:03 shot /home/runner/work/_temp/qa-out/case2-after/01-next-queued.png
+05:55:03 STATE before SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]} prompts ['QA409-FIRST']
+05:55:03 PASS 2 NEXT, kill after FIRST is accepted: the CLI state is the intended one ["QA409-FIRST"]
+05:55:03 case2-after SIGKILL [5688]
+05:55:04 STATE after SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:55:04 case2-after started pid [5956] in 0.3s
+05:55:21 shot /home/runner/work/_temp/qa-out/case2-after/02-reopened.png
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]}
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: the queue is held true
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}}
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: integrity_check [["ok"]]
+05:55:21 PASS 2 NEXT, kill after FIRST is accepted: NEXT once in the queue, empty draft {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:55:28 shot /home/runner/work/_temp/qa-out/case2-after/03-drained.png
+05:55:28 PASS 2 NEXT, kill after FIRST is accepted: new Send, each message reaches the CLI once and in order ["QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]
+05:55:28 PASS 2 NEXT, kill after FIRST is accepted: history after the new Send {"history": ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "queue": [], "draft": ""}
+05:55:28 case2-after SIGKILL [5956]
+05:55:30 ===== case2_moment
+05:55:30 case2-moment started pid [6366] in 0.3s
+05:55:39 NEXT typed {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": "QA409-NEXT"}
+05:55:39 send ended: RuntimeError
+05:55:40 STATE after SIGKILL {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:55:40 case2-moment started pid [6631] in 0.3s
+05:55:57 shot /home/runner/work/_temp/qa-out/case2-moment/01-reopened.png
+05:55:57 PASS 2 NEXT, kill when the queue first has NEXT: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}
+05:55:57 PASS 2 NEXT, kill when the queue first has NEXT: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]}
+05:55:57 PASS 2 NEXT, kill when the queue first has NEXT: the queue is held true
+05:55:57 PASS 2 NEXT, kill when the queue first has NEXT: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""}}
+05:55:57 PASS 2 NEXT, kill when the queue first has NEXT: integrity_check [["ok"]]
+05:56:04 shot /home/runner/work/_temp/qa-out/case2-moment/02-drained.png
+05:56:04 PASS 2 NEXT, kill when the queue first has NEXT: new Send, each message reaches the CLI once and in order ["QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]
+05:56:04 PASS 2 NEXT, kill when the queue first has NEXT: history after the new Send {"history": ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "queue": [], "draft": ""}
+05:56:04 case2-moment SIGKILL [6631]
+05:56:06 ===== case3_order
+05:56:06 case3-order started pid [7034] in 0.3s
+05:56:12 shot /home/runner/work/_temp/qa-out/case3-order/01-running.png
+05:56:12 {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]}
+05:56:41 shot /home/runner/work/_temp/qa-out/case3-order/02-drained.png
+05:56:41 PASS 3 no crash, Retry and NEXT: new Send, each message reaches the CLI once and in order ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"]
+05:56:41 PASS 3 no crash, Retry and NEXT: history after the new Send {"history": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "queue": [], "draft": ""}
+05:56:41 case3-order SIGKILL [7034]
+05:56:42 case3-order started pid [7438] in 0.3s
+05:56:59 shot /home/runner/work/_temp/qa-out/case3-order/03-restarted.png
+05:56:59 PASS 3 no crash, Retry and NEXT: the same state after a restart, no send {"state": {"history": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL", "QA409-NEXT"], "queue": [], "draft": ""}, "ui": {"box": "", "running": false, "held": false, "queue": []}, "prompts": []}
+05:56:59 case3-order SIGKILL [7438]
+05:57:01 ===== case3_plain
+05:57:02 case3-plain started pid [7669] in 0.3s
+05:57:09 shot /home/runner/work/_temp/qa-out/case3-plain/01-running.png
+05:57:27 shot /home/runner/work/_temp/qa-out/case3-plain/02-drained.png
+05:57:27 PASS 3 no crash, plain queue: new Send, each message reaches the CLI once and in order ["QA409-A1", "QA409-B2", "QA409-C3"]
+05:57:27 PASS 3 no crash, plain queue: history after the new Send {"history": ["QA409-A1", "QA409-B2", "QA409-C3"], "queue": [], "draft": ""}
+05:57:27 case3-plain SIGKILL [7669]
+05:57:29 case3-plain started pid [8036] in 0.3s
+05:57:45 shot /home/runner/work/_temp/qa-out/case3-plain/03-restarted.png
+05:57:45 PASS 3 no crash, plain queue: the same state after a restart, no send {"state": {"history": ["QA409-A1", "QA409-B2", "QA409-C3"], "queue": [], "draft": ""}, "ui": {"box": "", "running": false, "held": false, "queue": []}, "prompts": []}
+05:57:45 case3-plain SIGKILL [8036]
+05:57:47 ===== case3_remove
+05:57:48 case3-remove started pid [8267] in 0.3s
+05:57:57 shot /home/runner/work/_temp/qa-out/case3-remove/01-tail-removed.png
+05:57:57 PASS 3 remove TAIL while FIRST waits: TAIL leaves the screen and SQLite {"state": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY"], "draft": ""}, "ui": {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY"]}}
+05:58:23 shot /home/runner/work/_temp/qa-out/case3-remove/02-drained.png
+05:58:23 PASS 3 remove TAIL while FIRST waits: new Send, each message reaches the CLI once and in order ["QA409-FIRST", "QA409-RETRY"]
+05:58:23 PASS 3 remove TAIL while FIRST waits: history after the new Send {"history": ["QA409-FIRST", "QA409-RETRY"], "queue": [], "draft": ""}
+05:58:23 case3-remove SIGKILL [8267]
+05:58:25 case3-remove started pid [8677] in 0.3s
+05:58:41 shot /home/runner/work/_temp/qa-out/case3-remove/03-restarted.png
+05:58:41 PASS 3 remove TAIL while FIRST waits: the same state after a restart, no send {"state": {"history": ["QA409-FIRST", "QA409-RETRY"], "queue": [], "draft": ""}, "ui": {"box": "", "running": false, "held": false, "queue": []}, "prompts": []}
+05:58:41 case3-remove SIGKILL [8677]
+05:58:43 ===== case3_stop
+05:58:44 case3-stop started pid [8917] in 0.3s
+05:58:53 shot /home/runner/work/_temp/qa-out/case3-stop/01-stopped.png
+05:58:53 after Stop {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+05:59:01 shot /home/runner/work/_temp/qa-out/case3-stop/02-after-stop.png
+05:59:01 PASS 3 stop FIRST while it waits: no message is doubled or lost {"state": {"history": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "queue": [], "draft": ""}, "ui": {"box": "", "running": false, "held": false, "queue": []}, "prompts": ["QA409-RETRY", "QA409-TAIL"]}
+05:59:01 case3-stop SIGKILL [8917]
+05:59:03 case3-stop started pid [9283] in 0.3s
+05:59:20 shot /home/runner/work/_temp/qa-out/case3-stop/03-restarted.png
+05:59:20 PASS 3 stop FIRST while it waits: the same state after a restart, no send {"state": {"history": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "queue": [], "draft": ""}, "ui": {"box": "", "running": false, "held": false, "queue": []}, "prompts": []}
+05:59:20 case3-stop SIGKILL [9283]
+05:59:22 ===== case3_delete
+05:59:22 case3-delete started pid [9528] in 0.3s
+05:59:29 shot /home/runner/work/_temp/qa-out/case3-delete/01-before-delete.png
+05:59:31 shot /home/runner/work/_temp/qa-out/case3-delete/02-confirm.png
+06:00:04 shot /home/runner/work/_temp/qa-out/case3-delete/03-deleted.png
+06:00:04 PASS 3 delete the conversation while FIRST waits: no row comes back {"conversations": 0, "messages": 0, "held_queues": 0, "held_queue_receipts": 0}
+06:00:04 PASS 3 delete the conversation while FIRST waits: no queued message reaches the CLI ["05:59:23.744 pid=9663 argv=[\"--print\", \"--input-format\", \"stream-json\", \"--output-format\", \"stream-json\", \"--verbose\", \"--no-session-persistence\", \"--tools\", \"\", \"--setting-sources\", \"\", \"--strict-mcp-config\", \"--mcp-config\", \"{\\\"mcpServers\\\":{}}\"]", "05:59:23.744 pid=9663 control_request {\"request\": {\"hooks\": null, \"subtype\": \"initialize\"}, \"request_id\": \"halv-models\", \"type\": \"control_request\"}", "05:59:27.091 pid=9726 argv=[\"--version\"]", "05:59:27.120 pid=9727 argv=[\"auth\", \"status\", \"--text\"]", "05:59:27.157 pid=9728 argv=[\"--print\", \"--input-format\", \"stream-json\", \"--output-format\", \"stream-json\", \"--replay-user-messages\", \"--verbose\", \"--mcp-config\", \"{\\\"mcpServers\\\":{\\\"halv-savings\\\":{\\\"args\\\":[\\\"--mcp-savings\\\",\\\"--database\\\",\\\"/tmp/h409/case3-delete/.local/share/ai.halv.app/halv.sqlite3\\\",\\\"--session\\\",\\\"1629e830-ffef-4773-aa8b-7718e9c30047\\\",\\\"--rtk-database\\\",\\\"/tmp/halv-rtk-1001-1a855b26/session-1629e830-ffef-4773-aa8b-7718e9c30047.db\\\",\\\"--coordinator-model\\\",\\\"fable\\\",\\\"--tier-agents\\\",\\\"{\\\\\\\"cheapest\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"cheap\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"medium\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null},\\\\\\\"strong\\\\\\\":{\\\\\\\"lane\\\\\\\":\\\\\\\"auto\\\\\\\",\\\\\\\"model\\\\\\\":null,\\\\\\\"effort\\\\\\\":null}}\\\",\\\"--task-routing\\\",\\\"off\\\",\\\"--workflow-routing\\\",\\\"off\\\"],\\\"command\\\":\\\"/tmp/qa-", "05:59:27.157 pid=9728 startup delay 25.0"]
+06:00:04 case3-delete SIGKILL [9528]
+06:00:05 case3-delete started pid [9831] in 0.3s
+06:00:17 shot /home/runner/work/_temp/qa-out/case3-delete/04-restarted.png
+06:00:17 PASS 3 delete the conversation while FIRST waits: no message after a restart {"rows": {"conversations": 0, "messages": 0, "held_queues": 0, "held_queue_receipts": 0}, "ui": {"box": null, "running": false, "held": false, "queue": []}}
+06:00:17 case3-delete SIGKILL [9831]
+06:00:19 ===== probe_plain
+06:00:19 plain started pid [10045] in 0.3s
+06:00:29 INFO plain queue before SIGKILL {"history": ["QA409-FIRST"], "queue": [], "draft": ""} {"box": "", "running": true, "held": false, "queue": ["QA409-NEXT"]}
+06:00:30 shot /home/runner/work/_temp/qa-out/plain/01-plain-queued.png
+06:00:30 plain SIGKILL [10045]
+06:00:31 INFO plain queue after SIGKILL {"history": ["QA409-FIRST"], "queue": [], "draft": ""}
+06:00:31 plain started pid [10314] in 0.3s
+06:00:35 INFO plain queue reopened {"history": ["QA409-FIRST"], "queue": [], "draft": ""} {"box": "", "running": false, "held": false, "queue": []}
+06:00:38 shot /home/runner/work/_temp/qa-out/plain/02-plain-reopened.png
+06:00:38 plain SIGKILL [10314]
+06:00:40 ===== case1_sweep
+06:00:40 sweep-before-the-draft-moves-locked-database- started pid [10537] in 0.3s
+06:00:46 sweep-before-the-draft-moves-locked-database- SIGKILL [10537]
+06:00:47 STATE after SIGKILL before the draft moves (locked database) {"history": [], "queue": ["QA409-FIRST", "QA409-TAIL"], "draft": "QA409-RETRY"}
+06:00:47 sweep-before-the-draft-moves-locked-database- started pid [10749] in 0.3s
+06:01:04 shot /home/runner/work/_temp/qa-out/sweep-before-the-draft-moves-locked-database-/01-reopened.png
+06:01:04 PASS 1 kill before the draft moves (locked database): nothing lost or doubled, in order {"history": [], "queue": ["QA409-FIRST", "QA409-TAIL"], "draft": "QA409-RETRY"}
+06:01:04 PASS 1 kill before the draft moves (locked database): the reopened app shows the same queue and draft {"box": "QA409-RETRY", "running": false, "held": true, "queue": ["QA409-FIRST", "QA409-TAIL"]}
+06:01:04 PASS 1 kill before the draft moves (locked database): the queue is held true
+06:01:04 PASS 1 kill before the draft moves (locked database): no automatic send {"new prompts": [], "before": {"history": [], "queue": ["QA409-FIRST", "QA409-TAIL"], "draft": "QA409-RETRY"}}
+06:01:04 PASS 1 kill before the draft moves (locked database): integrity_check [["ok"]]
+06:01:10 shot /home/runner/work/_temp/qa-out/sweep-before-the-draft-moves-locked-database-/02-drained.png
+06:01:10 PASS 1 kill before the draft moves (locked database): new Send, each message reaches the CLI once and in order ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"]
+06:01:10 PASS 1 kill before the draft moves (locked database): history after the new Send {"history": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "queue": [], "draft": ""}
+06:01:10 sweep-before-the-draft-moves-locked-database- SIGKILL [10749]
+06:01:12 sweep-when-the-queue-first-has-RETRY started pid [11107] in 0.3s
+06:01:16 send ended: RuntimeError
+06:01:17 STATE after SIGKILL when the queue first has RETRY {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:01:18 sweep-when-the-queue-first-has-RETRY started pid [11320] in 0.3s
+06:01:34 shot /home/runner/work/_temp/qa-out/sweep-when-the-queue-first-has-RETRY/01-reopened.png
+06:01:34 PASS 1 kill when the queue first has RETRY: nothing lost or doubled, in order {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:01:34 PASS 1 kill when the queue first has RETRY: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"]}
+06:01:34 PASS 1 kill when the queue first has RETRY: the queue is held true
+06:01:34 PASS 1 kill when the queue first has RETRY: no automatic send {"new prompts": [], "before": {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:01:34 PASS 1 kill when the queue first has RETRY: integrity_check [["ok"]]
+06:01:41 shot /home/runner/work/_temp/qa-out/sweep-when-the-queue-first-has-RETRY/02-drained.png
+06:01:41 PASS 1 kill when the queue first has RETRY: new Send, each message reaches the CLI once and in order ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL"]
+06:01:41 PASS 1 kill when the queue first has RETRY: history after the new Send {"history": ["QA409-FIRST", "QA409-AFTER", "QA409-RETRY", "QA409-TAIL"], "queue": [], "draft": ""}
+06:01:41 sweep-when-the-queue-first-has-RETRY SIGKILL [11320]
+06:01:43 sweep-40-ms-after-Enter started pid [11723] in 0.3s
+06:01:47 killed at +49 ms
+06:01:48 STATE after SIGKILL 40 ms after Enter {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:01:49 sweep-40-ms-after-Enter started pid [11954] in 0.3s
+06:02:06 shot /home/runner/work/_temp/qa-out/sweep-40-ms-after-Enter/01-reopened.png
+06:02:06 PASS 1 kill 40 ms after Enter: nothing lost or doubled, in order {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:02:06 PASS 1 kill 40 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"]}
+06:02:06 PASS 1 kill 40 ms after Enter: the queue is held true
+06:02:06 PASS 1 kill 40 ms after Enter: no automatic send {"new prompts": [], "before": {"history": [], "queue": ["QA409-FIRST", "QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:02:06 PASS 1 kill 40 ms after Enter: integrity_check [["ok"]]
+06:02:06 sweep-40-ms-after-Enter SIGKILL [11954]
+06:02:07 sweep-80-ms-after-Enter started pid [12181] in 0.3s
+06:02:11 killed at +92 ms
+06:02:12 STATE after SIGKILL 80 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:02:13 sweep-80-ms-after-Enter started pid [12398] in 0.3s
+06:02:30 shot /home/runner/work/_temp/qa-out/sweep-80-ms-after-Enter/01-reopened.png
+06:02:30 PASS 1 kill 80 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:02:30 PASS 1 kill 80 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:02:30 PASS 1 kill 80 ms after Enter: the queue is held true
+06:02:30 PASS 1 kill 80 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:02:30 PASS 1 kill 80 ms after Enter: integrity_check [["ok"]]
+06:02:30 sweep-80-ms-after-Enter SIGKILL [12398]
+06:02:31 sweep-120-ms-after-Enter started pid [12623] in 0.3s
+06:02:36 killed at +139 ms
+06:02:37 STATE after SIGKILL 120 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:02:37 sweep-120-ms-after-Enter started pid [12850] in 0.3s
+06:02:54 shot /home/runner/work/_temp/qa-out/sweep-120-ms-after-Enter/01-reopened.png
+06:02:54 PASS 1 kill 120 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:02:54 PASS 1 kill 120 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:02:54 PASS 1 kill 120 ms after Enter: the queue is held true
+06:02:54 PASS 1 kill 120 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:02:54 PASS 1 kill 120 ms after Enter: integrity_check [["ok"]]
+06:02:54 sweep-120-ms-after-Enter SIGKILL [12850]
+06:02:55 sweep-180-ms-after-Enter started pid [13083] in 0.3s
+06:03:00 killed at +198 ms
+06:03:01 STATE after SIGKILL 180 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:03:01 sweep-180-ms-after-Enter started pid [13311] in 0.3s
+06:03:18 shot /home/runner/work/_temp/qa-out/sweep-180-ms-after-Enter/01-reopened.png
+06:03:18 PASS 1 kill 180 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:03:18 PASS 1 kill 180 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:03:18 PASS 1 kill 180 ms after Enter: the queue is held true
+06:03:18 PASS 1 kill 180 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:03:18 PASS 1 kill 180 ms after Enter: integrity_check [["ok"]]
+06:03:18 sweep-180-ms-after-Enter SIGKILL [13311]
+06:03:20 sweep-260-ms-after-Enter started pid [13535] in 0.3s
+06:03:24 killed at +271 ms
+06:03:25 STATE after SIGKILL 260 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:03:26 sweep-260-ms-after-Enter started pid [13776] in 0.3s
+06:03:42 shot /home/runner/work/_temp/qa-out/sweep-260-ms-after-Enter/01-reopened.png
+06:03:42 PASS 1 kill 260 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:03:42 PASS 1 kill 260 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:03:42 PASS 1 kill 260 ms after Enter: the queue is held true
+06:03:42 PASS 1 kill 260 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:03:42 PASS 1 kill 260 ms after Enter: integrity_check [["ok"]]
+06:03:42 sweep-260-ms-after-Enter SIGKILL [13776]
+06:03:44 sweep-400-ms-after-Enter started pid [14008] in 0.3s
+06:03:49 killed at +409 ms
+06:03:50 STATE after SIGKILL 400 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:03:50 sweep-400-ms-after-Enter started pid [14275] in 0.3s
+06:04:07 shot /home/runner/work/_temp/qa-out/sweep-400-ms-after-Enter/01-reopened.png
+06:04:07 PASS 1 kill 400 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:04:07 PASS 1 kill 400 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:04:07 PASS 1 kill 400 ms after Enter: the queue is held true
+06:04:07 PASS 1 kill 400 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:04:07 PASS 1 kill 400 ms after Enter: integrity_check [["ok"]]
+06:04:07 sweep-400-ms-after-Enter SIGKILL [14275]
+06:04:08 sweep-700-ms-after-Enter started pid [14509] in 0.3s
+06:04:13 killed at +710 ms
+06:04:14 STATE after SIGKILL 700 ms after Enter {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:04:15 sweep-700-ms-after-Enter started pid [14774] in 0.3s
+06:04:32 shot /home/runner/work/_temp/qa-out/sweep-700-ms-after-Enter/01-reopened.png
+06:04:32 PASS 1 kill 700 ms after Enter: nothing lost or doubled, in order {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}
+06:04:32 PASS 1 kill 700 ms after Enter: the reopened app shows the same queue and draft {"box": "", "running": false, "held": true, "queue": ["QA409-RETRY", "QA409-TAIL"]}
+06:04:32 PASS 1 kill 700 ms after Enter: the queue is held true
+06:04:32 PASS 1 kill 700 ms after Enter: no automatic send {"new prompts": [], "before": {"history": ["QA409-FIRST"], "queue": ["QA409-RETRY", "QA409-TAIL"], "draft": ""}}
+06:04:32 PASS 1 kill 700 ms after Enter: integrity_check [["ok"]]
+06:04:32 sweep-700-ms-after-Enter SIGKILL [14774]
+06:04:34 SUMMARY 99 of 99 checks passed 

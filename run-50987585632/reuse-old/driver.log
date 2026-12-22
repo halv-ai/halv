@@ -1,0 +1,49 @@
+06:15:05 installed build old
+06:15:05 ===== reuse
+06:15:07 tabs-reuse started pid [3916] in 1.5s
+06:15:17 tabs-reuse quit, processes left []
+06:15:18 tabs-reuse started pid [4086] in 0.3s
+06:15:34 shot /home/runner/work/_temp/qa-out/tabs-reuse/01-two.png
+06:15:34 PASS two: tab strip {"got": ["Antigravity 1", "Antigravity 2"], "want": ["Antigravity 1", "Antigravity 2"]}
+06:15:34 PASS two: sidebar ["Antigravity 1", "Antigravity 2"]
+06:15:36 PASS two: Ctrl+Tab list ["Antigravity 2", "Antigravity 1"]
+06:15:36 two sessions [["Antigravity 2", null, null, "running"], ["Antigravity 1", null, null, "running"]]
+06:15:36 PASS two: live sessions 2
+06:15:37 shot /home/runner/work/_temp/qa-out/tabs-reuse/02-hover-close.png
+06:15:37 close button on hover visible
+06:15:40 dialogs []
+06:15:44 shot /home/runner/work/_temp/qa-out/tabs-reuse/03-closed-first.png
+06:15:44 PASS closed-first: tab strip {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+06:15:44 PASS closed-first: sidebar ["Antigravity 2"]
+06:15:46 PASS closed-first: Ctrl+Tab list []
+06:15:46 closed-first sessions [["Antigravity 2", null, null, "running"]]
+06:15:51 shot /home/runner/work/_temp/qa-out/tabs-reuse/04-reuse.png
+06:15:51 FAIL reuse: tab strip {"got": ["Antigravity 2", "Antigravity 2"], "want": ["Antigravity 2", "Antigravity 1"]}
+06:15:51 FAIL reuse: sidebar ["Antigravity 2", "Antigravity 2"]
+06:15:52 FAIL reuse: Ctrl+Tab list ["Antigravity 2", "Antigravity 2"]
+06:15:52 reuse sessions [["Antigravity 2", null, null, "running"], ["Antigravity 2", null, null, "running"]]
+06:15:52 PASS reuse: live sessions 2
+06:15:52 tabs-reuse SIGKILL [4086]
+06:15:54 tabs-reuse started pid [4406] in 0.2s
+06:16:06 shot /home/runner/work/_temp/qa-out/tabs-reuse/05-reuse-restart.png
+06:16:06 FAIL reuse-restart: tab strip {"got": ["Antigravity 2", "Antigravity 2"], "want": ["Antigravity 2", "Antigravity 1"]}
+06:16:06 FAIL reuse-restart: sidebar ["Antigravity 2", "Antigravity 2"]
+06:16:07 FAIL reuse-restart: Ctrl+Tab list ["Antigravity 2", "Antigravity 2"]
+06:16:07 reuse-restart sessions []
+06:16:07 PASS reuse-restart: live sessions 0
+06:16:12 shot /home/runner/work/_temp/qa-out/tabs-reuse/06-reuse-restart-new.png
+06:16:12 FAIL reuse-restart-new: tab strip {"got": ["Antigravity 2", "Antigravity 2", "Antigravity 1"], "want": ["Antigravity 2", "Antigravity 1", "Antigravity 3"]}
+06:16:12 FAIL reuse-restart-new: sidebar ["Antigravity 2", "Antigravity 2", "Antigravity 1"]
+06:16:13 FAIL reuse-restart-new: Ctrl+Tab list ["Antigravity 1", "Antigravity 2", "Antigravity 2"]
+06:16:13 reuse-restart-new sessions [["Antigravity 1", null, null, "running"]]
+06:16:13 tabs-reuse SIGKILL [4406]
+06:16:15 SUMMARY 9 of 18 checks passed (control build)
+06:16:15   FAILED: reuse: tab strip
+06:16:15   FAILED: reuse: sidebar
+06:16:15   FAILED: reuse: Ctrl+Tab list
+06:16:15   FAILED: reuse-restart: tab strip
+06:16:15   FAILED: reuse-restart: sidebar
+06:16:15   FAILED: reuse-restart: Ctrl+Tab list
+06:16:15   FAILED: reuse-restart-new: tab strip
+06:16:15   FAILED: reuse-restart-new: sidebar
+06:16:15   FAILED: reuse-restart-new: Ctrl+Tab list

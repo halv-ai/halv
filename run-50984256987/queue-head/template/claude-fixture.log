@@ -1,0 +1,10 @@
+05:53:21.928 pid=4218 argv=["auth", "status", "--text"]
+05:53:21.990 pid=4226 argv=["--version"]
+05:53:21.998 pid=4228 argv=["auth", "status", "--text"]
+05:53:22.049 pid=4233 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:53:22.049 pid=4233 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:53:32.392 pid=4344 argv=["auth", "status", "--text"]
+05:53:32.467 pid=4352 argv=["--version"]
+05:53:32.486 pid=4354 argv=["auth", "status", "--text"]
+05:53:32.520 pid=4360 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:53:32.520 pid=4360 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}

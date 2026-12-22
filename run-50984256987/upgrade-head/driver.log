@@ -1,0 +1,69 @@
+05:57:24 ===== upgrade
+05:57:25 installed build old
+05:57:27 upgrade started pid [4263] in 1.1s
+05:57:37 upgrade quit, processes left []
+05:57:38 upgrade started pid [4419] in 0.3s
+05:57:45 PASS the profile is made by 1.11.0 "1.11.0"
+05:57:50 shot /home/runner/work/_temp/qa-out/upgrade/01-before-project.png
+05:58:01 ERROR upgrade Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 17, in run
+    try: fn(*args)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/upgrade.py", line 11, in upgrade
+    project_by_ui(a)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 45, in project_by_ui
+    a.pick_folder(a.home + "/repos/alpha")
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 152, in pick_folder
+    self.xshot("folder-stuck"); raise AssertionError("folder dialog stays open")
+AssertionError: folder dialog stays open
+
+05:58:02 SUMMARY 1 of 2 checks passed 
+05:58:02   FAILED: upgrade did not finish
+05:58:02 ===== basic
+05:58:03 installed build head
+05:58:03 basic started pid [4751] in 0.4s
+05:59:42 webdriver screenshot failed: timed out
+05:59:42 shot /home/runner/work/_temp/qa-out/basic/01-first-open.png
+05:59:42 FIRST OPEN 1
+Connect
+2
+Your project
+3
+First result
+You're connected. Let's use it.
+Connect one account to start. You can add more later in Settings.
+One account connected. You're ready.
+Choose my first task →
+RECOMMENDED
+ChatGPT
+Codex
+No CLI needed — sign in and Halv uses your ChatGPT plan limits.
+Sign in with ChatGPT
+Or use another account
+Kimi, GLM, or Grok
+Claude
+Claude Code
+Connected
+
+Use Halv Engine to compress context (optional)
+Halv Engine compresses context before it reaches your AI provider, so you use fewer tokens. It is off by default. You can change it later in Settings.
+Prefer an API key? Ad
+05:59:46 basic quit, processes left []
+05:59:47 basic started pid [4977] in 0.3s
+05:59:54 PASS the running app reports version 1.12.1 "1.12.1"
+05:59:56 settings buttons ['System']
+05:59:58 shot /home/runner/work/_temp/qa-out/basic/02-version.png
+05:59:58 PASS Settings shows the current version 1.12.1 "Current version 1.12.1"
+06:00:04 shot /home/runner/work/_temp/qa-out/basic/03-before-project.png
+06:00:14 ERROR basic Traceback (most recent call last):
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 17, in run
+    try: fn(*args)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/basic.py", line 8, in basic
+    version_ui(a, "1.12.1"); project_by_ui(a)
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/common.py", line 45, in project_by_ui
+    a.pick_folder(a.home + "/repos/alpha")
+  File "/home/runner/work/halv/halv/qa-scripts/qa/pr421/lib.py", line 152, in pick_folder
+    self.xshot("folder-stuck"); raise AssertionError("folder dialog stays open")
+AssertionError: folder dialog stays open
+
+06:00:15 SUMMARY 2 of 3 checks passed 
+06:00:15   FAILED: basic did not finish

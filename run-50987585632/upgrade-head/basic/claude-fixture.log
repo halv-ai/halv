@@ -1,0 +1,28 @@
+06:17:05.365 pid=5526 argv=["auth", "status", "--text"]
+06:17:05.365 pid=5527 argv=["--version"]
+06:17:05.417 pid=5537 argv=["auth", "status", "--text"]
+06:17:05.459 pid=5542 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:17:05.459 pid=5542 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:18:49.347 pid=5797 argv=["auth", "status", "--text"]
+06:18:49.366 pid=5805 argv=["--version"]
+06:18:49.405 pid=5808 argv=["auth", "status", "--text"]
+06:18:49.432 pid=5813 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:18:49.433 pid=5813 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:19:06.249 pid=5928 argv=["auth", "status", "--text"]
+06:19:06.271 pid=5935 argv=["--version"]
+06:19:06.319 pid=5945 argv=["auth", "status", "--text"]
+06:19:06.462 pid=5987 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:19:06.462 pid=5987 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:19:18.807 pid=6076 argv=["--version"]
+06:19:18.843 pid=6077 argv=["auth", "status", "--text"]
+06:19:18.880 pid=6078 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/basic/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"160dcbe8-6a06-450b-b8e7-d1905e6dbe07\",\"--rtk-database\",\"/tmp/halv-rtk-1001-ad263a09/session-160dcbe8-6a06-450b-b8e7-d1905e6dbe07.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/tar
+06:19:18.880 pid=6078 prompt #1 [7e470660-fa01-4cdd-8c13-c115fe9004a1] "QA421-HELLO basic flow"
+06:19:43.099 pid=6293 argv=["auth", "status", "--text"]
+06:19:43.146 pid=6303 argv=["--version"]
+06:19:43.148 pid=6305 argv=["auth", "status", "--text"]
+06:19:43.254 pid=6332 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:19:43.274 pid=6332 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:19:59.661 pid=6467 argv=["--version"]
+06:19:59.698 pid=6468 argv=["auth", "status", "--text"]
+06:19:59.739 pid=6469 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/basic/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"27634f92-4f17-4e23-beb0-1cbea296545b\",\"--rtk-database\",\"/tmp/halv-rtk-1001-ad263a09/session-27634f92-4f17-4e23-beb0-1cbea296545b.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/tar
+06:19:59.739 pid=6469 prompt #1 [4c42f7df-79d6-4f5e-ac72-1d1e5988e1e6] "QA421-SECOND after reopen"

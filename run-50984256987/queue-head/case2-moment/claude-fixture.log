@@ -1,0 +1,28 @@
+05:55:31.558 pid=6449 argv=["auth", "status", "--text"]
+05:55:31.594 pid=6458 argv=["--version"]
+05:55:31.608 pid=6463 argv=["auth", "status", "--text"]
+05:55:31.811 pid=6539 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:55:31.811 pid=6539 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:55:35.192 pid=6561 argv=["--version"]
+05:55:35.223 pid=6562 argv=["auth", "status", "--text"]
+05:55:35.256 pid=6563 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/case2-moment/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"c39ac77a-2587-4c71-939e-42fad65dec36\",\"--rtk-database\",\"/tmp/halv-rtk-1001-34d03f48/session-c39ac77a-2587-4c71-939e-42fad65dec36.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-
+05:55:35.257 pid=6563 startup delay 120.0
+05:55:41.714 pid=6717 argv=["auth", "status", "--text"]
+05:55:41.740 pid=6721 argv=["--version"]
+05:55:41.793 pid=6730 argv=["auth", "status", "--text"]
+05:55:41.883 pid=6759 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:55:41.887 pid=6759 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:55:57.896 pid=6841 argv=["--version"]
+05:55:57.928 pid=6842 argv=["auth", "status", "--text"]
+05:55:57.968 pid=6843 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/case2-moment/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"e0105867-8811-4a0e-9291-c18218efc6c2\",\"--rtk-database\",\"/tmp/halv-rtk-1001-34d03f48/session-e0105867-8811-4a0e-9291-c18218efc6c2.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-
+05:55:57.968 pid=6843 prompt #1 [10d42c8c-ddc3-40e9-a82f-eece3d5c7a19] "QA409-AFTER"
+05:55:58.348 pid=6888 argv=["--version"]
+05:55:58.376 pid=6889 argv=["auth", "status", "--text"]
+05:55:58.381 pid=6843 prompt #2 [10d42c8c-ddc3-40e9-a82f-eece3d5c7a19] "QA409-RETRY"
+05:55:58.713 pid=6927 argv=["--version"]
+05:55:58.747 pid=6928 argv=["auth", "status", "--text"]
+05:55:58.751 pid=6843 prompt #3 [10d42c8c-ddc3-40e9-a82f-eece3d5c7a19] "QA409-TAIL"
+05:55:59.076 pid=6970 argv=["--version"]
+05:55:59.108 pid=6971 argv=["auth", "status", "--text"]
+05:55:59.113 pid=6843 prompt #4 [10d42c8c-ddc3-40e9-a82f-eece3d5c7a19] "QA409-NEXT"
+05:56:04.273 pid=6843 stdin closed

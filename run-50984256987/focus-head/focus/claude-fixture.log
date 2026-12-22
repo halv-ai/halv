@@ -1,0 +1,28 @@
+05:53:53.386 pid=4549 argv=["auth", "status", "--text"]
+05:53:53.423 pid=4559 argv=["--version"]
+05:53:53.450 pid=4563 argv=["auth", "status", "--text"]
+05:53:53.519 pid=4575 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+05:53:53.575 pid=4575 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+05:53:56.969 pid=4663 argv=["--version"]
+05:53:56.996 pid=4664 argv=["auth", "status", "--text"]
+05:53:57.032 pid=4665 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/focus/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"5ad7e019-f278-4758-ae8b-b3b6da289141\",\"--rtk-database\",\"/tmp/halv-rtk-1001-d13bc9a3/session-5ad7e019-f278-4758-ae8b-b3b6da289141.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/tar
+05:53:57.033 pid=4665 prompt #1 [3260d8e1-7e67-4088-870d-eae675b21607] "QA421-LONG please"
+05:54:13.827 pid=4730 argv=["--version"]
+05:54:13.866 pid=4731 argv=["auth", "status", "--text"]
+05:54:13.872 pid=4665 prompt #2 [3260d8e1-7e67-4088-870d-eae675b21607] "QA421-STREAM go"
+05:54:13.872 pid=4665 streaming #2
+05:54:25.903 pid=4665 control_request {"request": {"subtype": "interrupt"}, "request_id": "halv-interrupt", "type": "control_request"}
+05:54:25.903 pid=4665 stream end #2
+05:54:28.496 pid=4798 argv=["--version"]
+05:54:28.526 pid=4799 argv=["auth", "status", "--text"]
+05:54:28.529 pid=4665 prompt #3 [3260d8e1-7e67-4088-870d-eae675b21607] "QA421-STREAM go"
+05:54:28.530 pid=4665 streaming #3
+05:54:41.248 pid=4665 control_request {"request": {"subtype": "interrupt"}, "request_id": "halv-interrupt", "type": "control_request"}
+05:54:41.248 pid=4665 stream end #3
+05:54:43.808 pid=4863 argv=["--version"]
+05:54:43.838 pid=4864 argv=["auth", "status", "--text"]
+05:54:43.842 pid=4665 prompt #4 [3260d8e1-7e67-4088-870d-eae675b21607] "QA421-STREAM go"
+05:54:43.842 pid=4665 streaming #4
+05:54:58.714 pid=4665 control_request {"request": {"subtype": "interrupt"}, "request_id": "halv-interrupt", "type": "control_request"}
+05:54:58.714 pid=4665 stream end #4
+05:55:00.784 pid=4665 stdin closed

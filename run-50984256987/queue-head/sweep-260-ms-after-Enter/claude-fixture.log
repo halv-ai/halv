@@ -1,0 +1,14 @@
+06:03:21.064 pid=13619 argv=["auth", "status", "--text"]
+06:03:21.096 pid=13624 argv=["--version"]
+06:03:21.136 pid=13636 argv=["auth", "status", "--text"]
+06:03:21.232 pid=13658 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:03:21.246 pid=13658 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:03:24.607 pid=13735 argv=["--version"]
+06:03:24.638 pid=13736 argv=["auth", "status", "--text"]
+06:03:24.678 pid=13737 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/sweep-260-ms-after-Enter/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"fddd72d0-8e40-4e59-8561-59b0d294a024\",\"--rtk-database\",\"/tmp/halv-rtk-1001-b1305e1b/session-fddd72d0-8e40-4e59-8561-59b0d294a024.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\
+06:03:24.678 pid=13737 startup delay 120.0
+06:03:27.183 pid=13863 argv=["auth", "status", "--text"]
+06:03:27.234 pid=13874 argv=["--version"]
+06:03:27.346 pid=13900 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:03:27.348 pid=13900 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:03:27.354 pid=13904 argv=["auth", "status", "--text"]
