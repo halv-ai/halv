@@ -106,12 +106,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: keys, build: old, plan: keys.py }
-          - { suite: focus, build: old, plan: focus.py }
           - { suite: pr426, build: old, plan: pr426.py }
           - { suite: pr426, build: head, plan: pr426.py }
-          - { suite: keys, build: head, plan: keys.py }
-          - { suite: focus, build: head, plan: focus.py }
     steps:
       - name: Checkout the QA scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

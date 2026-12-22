@@ -32,7 +32,7 @@ def tabs3(a):
 
 def composer():
     """Item 5: Shift+Tab without Ctrl in the composer."""
-    a = cases.make("composer", [], ""); a.start(); cases.ready(a); window(); time.sleep(.5); box(a); a.js(LOG)
+    a = cases.make("composer", [], "a note"); a.start(); cases.ready(a); window(); time.sleep(.5); box(a); a.js(LOG)
     for how in ("x11", "webdriver"):
         seen = [a.js(MODE)]
         for i in range(2):
@@ -46,7 +46,7 @@ def composer():
 
 def switcher():
     """Item 4, with the composer focused."""
-    a = cases.make("switcher", [], ""); a.start(); cases.ready(a); tabs3(a); home = a.js(ACTIVE); before = a.js(MODE)
+    a = cases.make("switcher", [], "a note"); a.start(); cases.ready(a); tabs3(a); home = a.js(ACTIVE); before = a.js(MODE)
     x("keydown", "ctrl"); x("key", "Tab"); one = a.js(SWITCH); a.shot("switcher-1-ctrl-tab"); x("key", "shift+Tab"); two = a.js(SWITCH); mode = a.js(MODE); a.shot("switcher-2-shift-tab")
     x("keyup", "ctrl", wait=1.2); after = a.js(SWITCH); act = a.js(ACTIVE); a.shot("switcher-3-released"); say("KEYS", json.dumps(a.js(LOG)))
     check("switcher: Ctrl+Tab opens the list on the previous tab", one["open"] == 3 and one["selected"] == 1, one)
@@ -74,7 +74,7 @@ def release():
     subprocess.run(["xmodmap", "-e", "keycode 191 = F13", "-e", "add control = F13"], check=True)
     say("modifiers", subprocess.run(["xmodmap", "-pm"], capture_output=True, text=True).stdout)
     try:
-        a = cases.make("release", [], ""); a.start(); cases.ready(a); tabs3(a); a.js(LOG)
+        a = cases.make("release", [], "a note"); a.start(); cases.ready(a); tabs3(a); a.js(LOG)
         for shift in (False, True):
             n = "Tab released after the control key, Shift %s" % ("held" if shift else "up")
             a.click("(//*[contains(@class,'workspace-tab')][@role='tab'])[1]"); time.sleep(1); box(a); a.js(LOG); before = a.js(MODE)
@@ -95,7 +95,7 @@ def release():
 
 def acp():
     """Item 6: the mode list of an ACP agent."""
-    a = cases.make("acp", [], ""); agent = a.home + "/.qa/bin/fake-acp"; shutil.copy(lib.QA + "/fake-acp", agent); os.chmod(agent, 0o755)
+    a = cases.make("acp", [], "a note"); agent = a.home + "/.qa/bin/fake-acp"; shutil.copy(lib.QA + "/fake-acp", agent); os.chmod(agent, 0o755)
     a.start(); cases.ready(a); a.flags(**{"halv.feature-flags.v1": '{"acpProvider":true}'})
     say("preferences", a.ajs("return (await window.__TAURI_INTERNALS__.invoke('preferences_set_acp_command',{acpCommand:a[0]})).acpCommand", agent)); time.sleep(3)
     a.quit(); a.start(); cases.ready(a); window(); time.sleep(.5)
@@ -154,7 +154,7 @@ def reading():
 
 def terminal():
     """Shift+Tab without Ctrl still goes to the program in a terminal (ESC [ Z)."""
-    a = cases.make("terminal", [], ""); a.start(); cases.ready(a); a.click("//button[@aria-label='New tab']"); time.sleep(1); a.click("//*[@role='menuitem'][contains(.,'New Terminal')]"); time.sleep(6)
+    a = cases.make("terminal", [], "a note"); a.start(); cases.ready(a); a.click("//button[@aria-label='New tab']"); time.sleep(1); a.click("//*[@role='menuitem'][contains(.,'New Terminal')]"); time.sleep(6)
     window(); time.sleep(.5); x("mousemove", "800", "400"); x("click", "1"); f = a.home + "/keys.txt"
     x("type", "--delay", "30", "cat > %s" % f); x("key", "Return", wait=1); x("key", "shift+Tab"); x("key", "Tab"); x("key", "Return"); x("key", "ctrl+d", wait=1); a.shot("terminal")
     got = open(f, "rb").read() if os.path.exists(f) else None; check("terminal: Shift+Tab sends ESC [ Z and Tab sends a tab", got == b"\x1b[Z\t\n", repr(got)); a.kill()
