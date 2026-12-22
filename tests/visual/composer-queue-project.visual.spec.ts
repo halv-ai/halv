@@ -278,18 +278,12 @@ async function failFirstSendWithQueue(
     const path = "/src/ipc.ts";
     const { ipc } = (await import(path)) as typeof import("../../src/ipc");
     const send = ipc.chat.send;
-    const setConversationDraft = ipc.storage.setConversationDraft;
     const state = {
       sent: [] as Array<{ text: string; conversationId: string | null }>,
-      failed: false,
-      draftSavesAfterFailure: 0,
       fail: () => {},
     };
     const gate = new Promise<void>((_resolve, reject) => {
-      state.fail = () => {
-        state.failed = true;
-        reject(new Error("The connection dropped."));
-      };
+      state.fail = () => reject(new Error("The connection dropped."));
     });
     let first = true;
     ipc.chat.send = async (request) => {
@@ -299,10 +293,6 @@ async function failFirstSendWithQueue(
         await gate;
       }
       return send(request);
-    };
-    ipc.storage.setConversationDraft = async (request) => {
-      if (state.failed) state.draftSavesAfterFailure += 1;
-      return setConversationDraft(request);
     };
     return state;
   });
@@ -318,9 +308,9 @@ async function failFirstSendWithQueue(
   await beforeFailure(page);
   await page.waitForTimeout(600);
   await turn.evaluate((state) => state.fail());
-  // The empty draft save waits for the failed send to settle. Send then
-  // ignores clicks for 300 ms, meant for a click aimed at Stop.
-  await expect.poll(() => turn.evaluate((state) => state.draftSavesAfterFailure)).toBeGreaterThan(0);
+  // The failed send holds the queue when it settles. Send then ignores clicks
+  // for 300 ms, meant for a click aimed at Stop.
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
   await page.waitForTimeout(500);
 
   const { conversationId } = await turn.evaluate((state) => state.sent[0]);
@@ -411,7 +401,7 @@ test("Enter appends NEXT and clears its saved draft while Retry waits for a repl
 
 test("text typed after queuing stays in the composer when the first message fails, and nothing is sent twice", async ({ page }) => {
   const { stored, sentTexts } = await failFirstSendWithQueue(page, async (page) => {
-    // The empty composer's save is waiting for the first send by now.
+    // The transfer that queued the message has cleared the saved draft by now.
     await page.waitForTimeout(600);
     await composer(page).pressSequentially("still typing");
   });

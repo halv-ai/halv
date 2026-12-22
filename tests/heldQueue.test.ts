@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error Node's test runner needs the source extension.
-import { emptyHeldQueueState, heldQueuesToSave, parseHeldQueue, queueWaitReason, restoreHeldQueues, serializeHeldQueue } from "../src/heldQueue.ts";
+import { emptyHeldQueueState, heldQueuesToSave, parseHeldQueue, queueWaitReason, restoredQueueAppends, restoreHeldQueues, serializeHeldQueue } from "../src/heldQueue.ts";
+// @ts-expect-error Node's test runner needs the source extension.
+import { NEW_THREAD } from "../src/types.ts";
 
 const item = (id: string, conversationId: string, extra = {}) => ({
   id,
@@ -28,12 +30,32 @@ test("damaged text and items of another conversation give no messages", () => {
   );
 });
 
-test("only held conversations with queued messages are saved", () => {
-  const queued = [item("a", "c1"), item("b", "c2"), item("c", "c1")];
-  const saved = heldQueuesToSave(queued, new Set(["c1", "c3"]));
-  assert.deepEqual([...saved.keys()], ["c1"]);
-  assert.deepEqual(parseHeldQueue("c1", saved.get("c1")!).map((entry) => entry.id), ["a", "c"]);
-  assert.equal(heldQueuesToSave(queued, new Set()).size, 0);
+test("each conversation with queued messages is saved, held or not", () => {
+  const none = new Set<string>();
+  const queued = [item("a", "c1"), item("b", "c2"), item("c", "c1"), item("d", NEW_THREAD), { ...item("e", ""), conversationId: null }];
+  for (const held of [none, new Set(["c1", "c3", NEW_THREAD])]) {
+    const saved = heldQueuesToSave(queued, { held, releasing: none });
+    assert.deepEqual([...saved.keys()], ["c1", "c2"]);
+    assert.deepEqual(parseHeldQueue("c1", saved.get("c1")!).map((entry) => entry.id), ["a", "c"]);
+  }
+});
+
+test("a goal message or a turn review is saved only in a held or released queue", () => {
+  const none = new Set<string>();
+  const c1 = new Set(["c1"]);
+  for (const queued of [[item("a", "c1", { origin: "goal" })], [item("a", "c1", { turnReview: true })]]) {
+    assert.equal(heldQueuesToSave(queued, { held: none, releasing: none }).size, 0);
+    assert.equal(heldQueuesToSave(queued, { held: c1, releasing: none }).size, 1);
+    assert.equal(heldQueuesToSave(queued, { held: none, releasing: c1 }).size, 1);
+  }
+});
+
+test("the first message after a restart goes to the end, unless a first message failed", () => {
+  const next = item("next", "c1");
+  assert.equal(restoredQueueAppends([next], false), true);
+  assert.equal(restoredQueueAppends([next], true), false);
+  assert.equal(restoredQueueAppends([item("first", "c1", { failedFirstSend: true }), next], false), false);
+  assert.equal(restoredQueueAppends([item("first", "c1", { failedFirstSend: false }), next], true), true);
 });
 
 test("a saved row with no usable messages is deleted when the app opens", () => {

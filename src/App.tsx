@@ -507,9 +507,11 @@ import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
 import {
   createHeldQueueWriter,
   queuedAdmission as createQueuedAdmission,
+  queuedMessageIsSaved,
   markFailedHead,
   parseHeldQueue,
   emptyHeldQueueState,
+  restoredQueueAppends,
   restoreHeldQueues as restoreHeldQueuesFromStorage,
   queueWaitReason,
   setConversationHeld,
@@ -1996,9 +1998,15 @@ function App() {
     () => ipc.storage.listHeldQueues(),
   ));
   const sendingHeldRef = useRef(new Set<QueuedMessage>());
-  // Queues held only because an added message was not saved. The next saved
-  // message goes to the end and releases the queue again.
-  const heldByFailedAppendRef = useRef(new Set<string>());
+  // Held queues that are older than the next message: an added message was not
+  // saved, or the app started again. The next message goes to the end and
+  // releases the queue.
+  const heldQueuesToAppendRef = useRef(new Set<string>());
+  // Conversations whose queue could not go out when its turn ended, because
+  // the route was held or a message was still being saved.
+  const missedDrainsRef = useRef(new Set<string>());
+  // Empty draft saves that wait for a first send. Newer input ends the wait.
+  const waitingDraftSavesRef = useRef(new Map<string, () => void>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -2334,20 +2342,25 @@ function App() {
     const firstSend = value.trim()
       ? undefined
       : firstSendsInFlightRef.current.get(conversationId);
+    if (value.trim()) waitingDraftSavesRef.current.get(conversationId)?.();
     const operation = (previous ?? Promise.resolve(null)).then(async () => {
       let draft = value;
-      // A released queue keeps the conversation, so its save does not have to wait.
-      const queueKeepsConversation = heldQueueStateRef.current.releasing.has(conversationId) &&
+      // Messages still queued for this conversation need it, while its first
+      // send runs or after that send failed.
+      const queueKeepsConversation = () => heldQueueWriter.savingDraft.has(conversationId) ||
         queuedRef.current.some((item) => item.conversationId === conversationId);
-      if (firstSend && !queueKeepsConversation) {
-        await firstSend;
+      if (firstSend) {
+        if (!queueKeepsConversation() && !draftsByConversationRef.current.get(conversationId)?.trim()) {
+          await new Promise<void>((resolve) => {
+            waitingDraftSavesRef.current.set(conversationId, resolve);
+            void firstSend.then(resolve);
+          });
+          waitingDraftSavesRef.current.delete(conversationId);
+        }
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
-      // Messages still queued for this conversation need it, while its first
-      // send runs or after that send failed.
-      const keepConversation = !draft.trim() &&
-        queuedRef.current.some((item) => item.conversationId === conversationId);
+      const keepConversation = !draft.trim() && queueKeepsConversation();
       return ipc.storage.setConversationDraft({
         conversationId,
         draft,
@@ -4346,8 +4359,10 @@ function App() {
         if (explicitRouteWrites.current.get(conversationId) === write) {
           explicitRouteWrites.current.delete(conversationId);
         }
-        // The user already sent a released queue again. It waited only for this route.
-        if (queueIsReleasing(conversationId)) dispatchNextQueuedMessage(conversationId);
+        // A queue that waited only for this route goes out now.
+        if (queueIsReleasing(conversationId) || missedDrainsRef.current.delete(conversationId)) {
+          dispatchNextQueuedMessage(conversationId);
+        }
       });
       explicitRouteWrites.current.set(conversationId, write);
       settledSubscriptionRoutes.current.delete(conversationId);
@@ -8506,30 +8521,18 @@ function App() {
     heldQueueWriter.apply(step.writes);
   }
 
-  function setQueueHeld(conversationId: string, held: boolean, staleDraftRevision?: number) {
-    heldByFailedAppendRef.current.delete(conversationId);
+  function setQueueHeld(conversationId: string, held: boolean) {
+    heldQueuesToAppendRef.current.delete(conversationId);
     const before = heldQueueStateRef.current.held;
     const step = setConversationHeld(
       heldQueueStateRef.current,
       queuedRef.current,
       conversationId,
       held,
-      staleDraftRevision,
     );
     if (step.state.held === before) return;
     applyHeldQueueStep(step);
     setHeldQueueConversationIds(new Set(step.state.held));
-  }
-
-  /** The revision of a saved draft whose text already waits in the queue, if any. */
-  function queuedDraftRevision(conversationId: string) {
-    const row = conversationsRef.current.find((conversation) => conversation.id === conversationId);
-    const saved = row?.draft?.trim();
-    if (!saved || row?.draft === draftsByConversationRef.current.get(conversationId)) return undefined;
-    // The last draft save can hold only the start of the queued text.
-    const isQueued = queuedRef.current.some((item) => item.conversationId === conversationId &&
-      (item.editableText ?? item.text).startsWith(saved));
-    return isQueued ? row?.draftRevision ?? 0 : undefined;
   }
 
   function saveHeldQueues() {
@@ -8547,8 +8550,8 @@ function App() {
     saveHeldQueues();
   }
 
-  // After a restart, a held queue comes back as it was: held, so nothing
-  // sends it until the user sends again.
+  // After a restart, every saved queue comes back held, so nothing sends it
+  // until the user sends again.
   function restoreHeldQueues(
     saved: Array<{ conversationId: string; queue: string }>,
     conversationIds: ReadonlySet<string>,
@@ -8563,6 +8566,11 @@ function App() {
     applyHeldQueueStep(step);
     if (step.state.held === before) return;
     setHeldQueueConversationIds(new Set(step.state.held));
+    for (const id of step.state.held) {
+      const items = step.queued.filter((item) => item.conversationId === id);
+      const draftOnly = conversationsRef.current.find((row) => row.id === id)?.draftOnly === true;
+      if (!before.has(id) && restoredQueueAppends(items, draftOnly)) heldQueuesToAppendRef.current.add(id);
+    }
     replaceQueuedMessages([...step.queued]);
   }
 
@@ -8656,7 +8664,7 @@ function App() {
       conversationTarget === null && targetIsRunning
         ? NEW_THREAD
         : conversationTarget;
-    const item = makeQueuedMessage(
+    const item: QueuedMessage = makeQueuedMessage(
       trimmed,
       queuedConversationId,
       "user",
@@ -8671,11 +8679,11 @@ function App() {
       waitForDelivery ? undefined : textWithoutReferences(trimmed, references),
       { approvalPolicy: draftApprovalPolicy, workflowMode: draftWorkflowMode },
     );
-    if (!waitForDelivery && queuedConversationId &&
-        (queueIsReleasing(queuedConversationId) || heldQueueStateRef.current.held.has(queuedConversationId))) {
+    if (!waitForDelivery && queuedConversationId && queuedConversationId !== NEW_THREAD) {
       await transferComposerDraft(queuedConversationId, item, "append");
       return;
     }
+    if (waitForDelivery) item.turnReview = true;
     replaceQueuedMessages([...queuedRef.current, item]);
     if (waitForDelivery) {
       return new Promise<boolean>((resolve) => queuedReviewResults.current.set(item.id, resolve));
@@ -8839,8 +8847,9 @@ function App() {
   ) {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
     queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
-    const durable = targetConversationId !== null && queuedMessage.conversationId === targetConversationId &&
-      heldQueueStateRef.current.releasing.has(targetConversationId);
+    const released = queuedMessage.conversationId !== null && queueIsReleasing(targetConversationId);
+    const durable = targetConversationId !== null && queuedMessageIsSaved(queuedMessage, heldQueueStateRef.current);
+    let admitted = false;
     let consumed = false;
     const consume = () => {
       consumed = true;
@@ -8849,7 +8858,8 @@ function App() {
       sendingHeldRef.current.delete(queuedMessage);
       replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
     };
-    const admission = createQueuedAdmission(durable, () => queuedRef.current.includes(queuedMessage), () => {
+    const admission = createQueuedAdmission({ durable, released }, () => queuedRef.current.includes(queuedMessage), () => {
+      admitted = true;
       // Hide the active item but keep its position in the saved queue.
       sendingHeldRef.current.add(queuedMessage);
       setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item)));
@@ -8875,7 +8885,8 @@ function App() {
       }, admission)) === true;
     } finally {
       sendingHeldRef.current.delete(queuedMessage);
-      if (durable && !consumed && admission.isCurrent()) {
+      // An ordinary message that no send admitted keeps its place in the queue.
+      if (durable && (released || admitted) && !consumed && admission.isCurrent()) {
         setQueueHeld(targetConversationId, true);
         replaceQueuedMessages(markFailedHead(queuedRef.current, queuedMessage));
       }
@@ -8885,7 +8896,7 @@ function App() {
       }
       queuedAdmissionsRef.current.delete(queuedMessage);
     }
-    if (consumed) return;
+    if (consumed || (admitted && !released)) return;
 
     // Do not retry this conversation in the same drain, even if the guard
     // clears or there are more items for it. Leave its queue in place.
@@ -8903,6 +8914,10 @@ function App() {
   }
 
   function dispatchNextQueuedMessage(turnConversationId: string | null): boolean {
+    if (turnConversationId !== null &&
+        (heldQueueWriter.savingDraft.has(turnConversationId) || chatRouteIsHeld(turnConversationId))) {
+      missedDrainsRef.current.add(turnConversationId);
+    }
     const refusedTargets = new Set<string | null>();
     const next = findQueuedMessage(turnConversationId, false, refusedTargets);
     if (!next) return false;
@@ -8930,10 +8945,16 @@ function App() {
   }
 
   async function transferComposerDraft(id: string, item: QueuedMessage, placement: "retry" | "append") {
-    if (heldQueueWriter.savingDraft.has(id)) return false;
+    const saving = heldQueueWriter.savingDraft.get(id);
+    if (saving) {
+      saving.recheck?.();
+      return false;
+    }
+    const wasReleasing = heldQueueStateRef.current.releasing.has(id);
     const draft = draftsByConversationRef.current.get(id);
     const transfer = { edited: false, submitted: draft ?? "" };
     heldQueueWriter.savingDraft.set(id, transfer);
+    waitingDraftSavesRef.current.get(id)?.();
     const insert = () => placement === "retry"
       ? withMessageAfterFailedFirst(queuedRef.current, id, item)
       : [...queuedRef.current, item];
@@ -8946,7 +8967,12 @@ function App() {
       if (!next || (placement === "retry" && !heldQueueStateRef.current.held.has(id))) return false;
       const draftRevision = summary && summary.draft === (draft?.trim() ? draft : "")
         ? summary.draftRevision ?? 0 : undefined;
-      const queue = await heldQueueWriter.transfer(id, item.id, next, draftRevision);
+      const queue = await heldQueueWriter.transfer(
+        id,
+        item.id,
+        next.filter((entry) => queuedMessageIsSaved(entry, heldQueueStateRef.current)),
+        draftRevision,
+      );
       if (queue === null) {
         if (currentConversationIdRef.current === id) setDraftSaveFailed(true);
         return false;
@@ -8965,9 +8991,11 @@ function App() {
       if (!transferred) {
         if (heldQueueStateRef.current.releasing.has(id)) {
           setQueueHeld(id, true);
-          heldByFailedAppendRef.current.add(id);
+          heldQueuesToAppendRef.current.add(id);
         }
         saveHeldQueues();
+        // The turn can end during a failed save. Older messages still go out.
+        if (!chatSendIsPending(id) && missedDrainsRef.current.delete(id)) dispatchNextQueuedMessage(id);
       }
     }
     if (deletedConversationIdsRef.current.has(id)) return false;
@@ -8978,13 +9006,14 @@ function App() {
       if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
     }
     // The last in-flight item can finish while SQLite saves the append.
-    if (!heldQueueStateRef.current.held.has(id) && !heldQueueStateRef.current.releasing.has(id)) {
+    if (wasReleasing && !heldQueueStateRef.current.held.has(id) && !heldQueueStateRef.current.releasing.has(id)) {
       const releasing = new Set(heldQueueStateRef.current.releasing).add(id);
       heldQueueStateRef.current = { ...heldQueueStateRef.current, releasing };
     }
     replaceQueuedMessages(insert() ?? [...queuedRef.current, item]);
-    if (heldByFailedAppendRef.current.has(id)) setQueueHeld(id, false);
-    if (placement === "append" && !chatSendIsPending(id) && heldQueueStateRef.current.releasing.has(id)) {
+    if (heldQueuesToAppendRef.current.has(id)) setQueueHeld(id, false);
+    if (placement === "append" && !chatSendIsPending(id) &&
+        (queueIsReleasing(id) || missedDrainsRef.current.delete(id))) {
       dispatchNextQueuedMessage(id);
     }
     return true;
@@ -9036,7 +9065,7 @@ function App() {
         reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
         return;
       }
-      if (heldByFailedAppendRef.current.has(startingConversationId)) {
+      if (heldQueuesToAppendRef.current.has(startingConversationId)) {
         if (options.clearComposerDraft) {
           await transferComposerDraft(startingConversationId, retryItem, "append");
           return;
@@ -9099,18 +9128,26 @@ function App() {
     }
     let savedDraftSummary: ConversationSummary | null = null;
     if (startingConversationId) {
+      let saved = false;
       try {
-        if (queuedAdmission?.durable && !await heldQueueWriter.flush(startingConversationId)) return;
-        savedDraftSummary = await flushConversationDraft(
-          startingConversationId,
-        );
+        saved = !queuedAdmission?.durable || await heldQueueWriter.flush(startingConversationId);
+        if (saved) savedDraftSummary = await flushConversationDraft(startingConversationId);
       } catch {
+        saved = false;
+      }
+      if (!saved) {
+        // No later turn sends an ordinary queue that storage refused.
+        if (queuedAdmission?.durable && !queueIsReleasing(startingConversationId)) {
+          setQueueHeld(startingConversationId, true);
+          heldQueuesToAppendRef.current.add(startingConversationId);
+        }
         return;
       }
     }
     if (queuedAdmission && !queuedAdmission.isCurrent()) return;
     if (startingConversationId) {
       if (chatRouteIsHeld(startingConversationId)) {
+        if (queuedAdmission) missedDrainsRef.current.add(startingConversationId);
         reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
         return;
       }
@@ -9433,6 +9470,7 @@ function App() {
       });
     };
     setConversationRunning(startingConversationId, true);
+    if (startingConversationId) missedDrainsRef.current.delete(startingConversationId);
     const prepareTranscript = () => {
       if (turnIsVisible(startingConversationId)) reportChatError(null);
       if (!startingConversationId) return;
@@ -9663,9 +9701,7 @@ function App() {
       }
       const firstSendFailed = Boolean(!queuedAdmission?.durable && startingConversationId && startingConversation?.draftOnly);
       if (startingConversationId && firstSendFailed) {
-        // The empty draft save still waits for this send, so storage can hold
-        // queued text as the draft. Clear it in the write that saves the queue.
-        setQueueHeld(startingConversationId, true, queuedDraftRevision(startingConversationId));
+        setQueueHeld(startingConversationId, true);
       }
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
@@ -9883,16 +9919,16 @@ function App() {
         void continueAutomatically(drainConversationId, newStop);
       }
       if (queuedAdmission?.durable && !responseConversationId && startingConversationId &&
+          queueIsReleasing(startingConversationId) &&
           queuedRef.current.some((item) => item.conversationId === startingConversationId)) {
         setQueueHeld(startingConversationId, true);
       }
-      if (!firstSubscriptionId && cancelAndRevertDrain) {
+      const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !wasCancelAndRevert &&
+        (!turnFailed || wasCancelRequested || handoffStop?.stopped));
+      if (drains && !firstSubscriptionId) {
         dispatchNextQueuedMessage(drainConversationId);
-      } else if (
-        !firstSubscriptionId && !stoppedBeforeSend && !wasCancelAndRevert &&
-        (!turnFailed || wasCancelRequested || handoffStop?.stopped)
-      ) {
-        dispatchNextQueuedMessage(drainConversationId);
+      } else if (drains && drainConversationId) {
+        missedDrainsRef.current.add(drainConversationId);
       }
     }
     return responseConversationId !== null;
