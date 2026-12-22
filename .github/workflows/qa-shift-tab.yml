@@ -1,18 +1,18 @@
-name: QA PR 421 final
+name: QA Shift+Tab on WebKitGTK
 
-# Temporary QA workflow. It builds the exact head of PR 421 and the 1.11.0 tag,
+# Temporary QA workflow. It builds main and the fix of the Shift+Tab focus,
 # then drives the app on Xvfb with fake agent CLIs. It has read access only and
 # uses no secrets.
 on:
   push:
     branches:
-      - qa/pr421-final
+      - qa/shift-tab-webkitgtk
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr421-${{ github.sha }}
+  group: qa-shift-tab-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -27,12 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: head
-            sha: c241c6f32c5e12a76e73de9e5518e5fa5bf8a239
-            version: 1.12.1
           - build: old
-            sha: b1fa788b54ff5a1669157f7272390c52a6ac7ee2
-            version: 1.11.0
+            sha: ccecd4c4631b71e725df02bd1195344f740b8c2d
+            version: 1.12.0
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,19 +103,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: queue, build: head, plan: cases.py }
-          - { suite: upgrade, build: head, plan: upgrade.py basic.py }
-          - { suite: tabs, build: head, plan: tabs.py }
-          - { suite: focus, build: head, plan: focus.py }
-          # 1.11.0 has the defects. It shows that the driver can detect them.
-          - { suite: control, build: old, plan: tabs.py focus.py }
+          - { suite: keys, build: old, plan: keys.py }
+          - { suite: focus, build: old, plan: focus.py }
     steps:
       - name: Checkout the QA scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: qa-scripts
-          sparse-checkout: qa/pr421
+          sparse-checkout: qa/shift-tab
           persist-credentials: false
 
       - name: Install Linux system dependencies
@@ -137,7 +130,7 @@ jobs:
       - name: Get the builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-*
+          name: build-${{ matrix.build }}
           path: ${{ runner.temp }}/dl
 
       - name: Drive the app
@@ -146,13 +139,11 @@ jobs:
           PLAN: ${{ matrix.plan }}
           QA_BUILD: ${{ matrix.build }}
         run: |
-          for v in head old; do
-            mkdir -p "$RUNNER_TEMP/builds/$v"
-            tar -C "$RUNNER_TEMP/builds/$v" -xzf "$RUNNER_TEMP/dl/build-$v/app.tgz"
-          done
+          mkdir -p "$RUNNER_TEMP/builds/$QA_BUILD"
+          tar -C "$RUNNER_TEMP/builds/$QA_BUILD" -xzf "$RUNNER_TEMP/dl/app.tgz"
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
-          bash qa-scripts/qa/pr421/run.sh
+          bash qa-scripts/qa/shift-tab/run.sh
 
       - name: Upload the evidence
         if: always()
@@ -161,31 +152,3 @@ jobs:
           name: qa-out-${{ matrix.suite }}-${{ matrix.build }}
           path: ${{ runner.temp }}/qa-out
           retention-days: 14
-
-  webkit:
-    name: Shift+Tab specs of the repository in WebKit
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout the tested commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: c241c6f32c5e12a76e73de9e5518e5fa5bf8a239
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.0.9
-          run_install: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - run: |
-          pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps webkit chromium
-          printf '%s\n' 'import base from "./playwright.config.ts";' 'export default { ...base, retries: 0, use: { ...base.use, browserName: process.env.QA_BROWSER as "webkit" } };' > qa.config.ts
-          status=0
-          for b in chromium webkit; do
-            echo "== $b"
-            QA_BROWSER=$b pnpm exec playwright test -c qa.config.ts tests/visual/chat-scroll.visual.spec.ts --repeat-each=3 --reporter=list || status=1
-          done
-          exit $status

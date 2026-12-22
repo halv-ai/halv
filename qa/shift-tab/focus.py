@@ -1,5 +1,6 @@
 """Keyboard focus while the reply grows (#415): real Tab keys in the real app. The old build is the control."""
 from common import *
+from focus_window import window
 import cases
 
 CONTROL = lib.DEFAULT == "old"
@@ -9,7 +10,7 @@ WHERE = "const s=" + SCROLLER + """,c=document.activeElement;if(!s||!s.contains(
   return {name:(c.getAttribute('aria-label')||c.innerText||c.tagName).slice(0,40),n:[...s.querySelectorAll('*')].indexOf(c),top:Math.round(b.top-v.top),bottom:Math.round(b.bottom-v.top),view:Math.round(v.height),
   visible:b.bottom>v.top&&b.top<v.bottom,fromEnd:Math.round(s.scrollHeight-s.scrollTop-s.clientHeight)}"""
 TRACE = "const s=" + SCROLLER + """;if(window.__qa)window.__qa.off();const t=[],t0=performance.now(),add=(k,x)=>t.push([Math.round(performance.now()-t0),k,Math.round(s.scrollTop),s.scrollHeight].concat(x??[]));
-  let top=s.scrollTop,h=s.scrollHeight,on=true;const key=e=>add('keydown',[e.key,e.shiftKey]),foc=e=>add('focusin',[(e.target.getAttribute('aria-label')||e.target.innerText||'').slice(0,12)]),scr=()=>add('scroll');
+  let top=s.scrollTop,h=s.scrollHeight,on=true;const key=e=>add('keydown',[e.key,e.shiftKey,e.code,e.keyCode]),foc=e=>add('focusin',[(e.target.getAttribute('aria-label')||e.target.innerText||'').slice(0,12)]),scr=()=>add('scroll');
   window.addEventListener('keydown',key,true);s.addEventListener('focusin',foc,true);s.addEventListener('scroll',scr,true);
   const own=s.scrollTo;s.scrollTo=function(...a){add('app scrollTo');return own.apply(s,a)};
   const f=()=>{if(!on)return;if(s.scrollTop!==top||s.scrollHeight!==h){top=s.scrollTop;h=s.scrollHeight;add('frame')}requestAnimationFrame(f)};f();
@@ -24,9 +25,9 @@ def tab(a, how, back=True):
 
 def walk(a, label, how):
     """Shift+Tab from the last control of the transcript, with the view at its end."""
+    # The window takes the X focus first: a later change can move the focus of the page.
+    if how == "x11": window(); time.sleep(.5)
     say("--", label, how, a.js(LAST)); time.sleep(1); a.js(TRACE); seen = []
-    if how == "x11":
-        w = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Halv"], capture_output=True, text=True).stdout.split(); subprocess.run(["xdotool", "windowfocus", w[-1]]); time.sleep(.5)
     for i in range(1, PRESSES + 1):
         tab(a, how); time.sleep(.35); w = a.js(WHERE); seen.append(dict(w or {"visible": None}, press=i))
         if i in (3, PRESSES): a.shot("%s-%d" % (label, i))
