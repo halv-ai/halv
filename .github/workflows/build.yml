@@ -19,11 +19,15 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
-    ## 1.12.0
+    ## 1.12.1
     - Antigravity tabs now show what agy is doing. A tab no longer stays on Working while agy waits at its prompt, and it shows when agy needs you to sign in, finished its turn or failed. Before, Halv guessed from the terminal title.
     - If Halv opens Antigravity without being able to save its conversation, such as when the agy check fails or is slow, the tab now shows a notice that it may not resume after you reopen Halv, which you can dismiss. The notice shows only in the conversation of that tab. Before, the conversation was lost without a word.
     - A slow or failing agy check no longer runs again every time you open a tab: Halv keeps the answer for a short time, so new Antigravity tabs open without waiting for it.
-    - The saved terminal card (Saved terminal, Resume, Start fresh, Resuming, Resume failed and Terminal failed), the read-only history message and the pane close labels are now translated in all nine other languages. Before, they were in English.
+    - The saved terminal card (Saved terminal, Resume, Start fresh, Resuming, Resume failed and Terminal failed), the read-only history message and the pane close labels are now translated in all ten other languages. Before, they were in English.
+    - The notice that says why Halv cannot resume an Antigravity terminal is now translated in all ten other languages too.
+    - A new agent tab no longer gets the same name as a tab that is still open. If you close Antigravity 1 while Antigravity 2 is open, the next tab is Antigravity 1. Tabs that already share a name keep it.
+    - When the first message of a conversation fails and its queue waits, sending again no longer puts the waiting messages at risk. If Halv crashes or is forced to quit before they are all sent, the ones not sent yet come back in the queue, in order, and nothing in it is sent until you send again. Before, they could be lost.
+    - When you move through a conversation with Tab while a reply comes in, the button in focus now stays in view. Before, the chat could jump back to the end and hide it.
     - Labs: an ACP agent conversation now resumes the agent's own session after you reopen Halv, when the agent supports it. If it cannot restore the session, Halv starts a new one and tells you the context was reset.
     - Labs: the conversation of an ACP agent shows its tool calls, plan and thoughts as cards, with file changes as diffs.
     - Labs: the composer shows the session modes an ACP agent offers, and you can switch between them.
