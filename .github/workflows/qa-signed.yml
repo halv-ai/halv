@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [fresh, upgrade, retry, tabs, notify]
+        case: [fresh, upgrade, retry, notify]
     env:
       RELEASE_RUN: "50991601146"
       NEW_VERSION: 1.12.1

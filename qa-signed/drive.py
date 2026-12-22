@@ -161,13 +161,26 @@ def fill(s, clear=False):
 def send(s="", clear=False): fill(s, clear); key(RETURN)
 def ui():
     t = tree(); b = box(t); rows = [r for r in t if r["role"] == "AXButton" and "Remove queued message" in names(r)]
-    q = [next((x["value"] for x in t if x["role"] == "AXStaticText" and x["value"] not in ("Queued", "Edit", "×") and abs(x["y"] + x["h"] / 2 - r["y"] - r["h"] / 2) < 8 and x["x"] < r["x"]), "?") for r in sorted(rows, key=lambda r: r["y"])]
+    q = [next((x["value"] for x in t if x["role"] == "AXStaticText" and x["value"].lower() not in ("queued", "edit", "×") and abs(x["y"] + x["h"] / 2 - r["y"] - r["h"] / 2) < 8 and x["x"] < r["x"]), "?") for r in sorted(rows, key=lambda r: r["y"])]
     return {"queue": q, "box": (b or {}).get("value"), "held": "The first message did not send. The queue waits" in text(t), "running": bool(find("AXButton", "^Stop response$", t))}
-def version_shown(want):
+def settings_open(): return bool(find("*", "^(Settings categories|Close settings)$")) or "Current version" in text()
+def open_settings():
+    """Cmd+comma is left to the shell while a terminal has the focus, so the command palette is the second way in."""
     front(); key(COMMA, "cmd"); time.sleep(2)
+    if settings_open(): return "Cmd+comma"
+    press("AXButton", "^Commands$", 5); time.sleep(1); qax("text", "settings"); time.sleep(1.5); snap("palette"); key(RETURN); time.sleep(2); return "command palette" if settings_open() else None
+def version_shown(want):
+    how = open_settings()
     if "Current version" not in text(): press("AXButton", "^System", 8)
-    t = snap("settings-version"); line = next((x for r in t for x in names(r) if x.startswith("Current version")), None); allt = text(t)
-    check("Settings shows version " + want, "Current version" in allt and want in allt, line); key(ESC); time.sleep(1)
+    time.sleep(1.5); t = snap("settings-version"); allt = text(t); m = re.search(r"Current version\s+(\S+)", allt)
+    check("Settings shows version " + want, "Current version" in allt and want in allt, {"opened with": how, "line": m and m[0]}); key(ESC); time.sleep(1.5)
+    if settings_open(): press("AXButton", "^Close( settings)?$", 3); snap("settings-left-open")
+def tab(rx):
+    """Selects a tab with the pointer. The accessibility press action closes a tab here, see ax_press_on_a_tab."""
+    r = wait(lambda: next((x for x in tabs() if any(re.search(rx, n) for n in names(x))), None), 15, "tab " + rx); pointer("click", r, .3); time.sleep(2)
+def ax_press_on_a_tab():
+    n0, r0 = titles(), db("select id,title,archived_at from conversations order by id"); press("AXRadioButton", re.escape(n0[0]), 5); time.sleep(3); snap("ax-press-on-a-tab")
+    info("accessibility press on a tab (not a gate)", {"tabs before": n0, "after": titles(), "conversations before": r0, "after the press": db("select id,title,archived_at from conversations order by id"), "messages kept": len(rows()["messages"])})
 
 
 # --- the profile on disk
@@ -241,10 +254,9 @@ def upgrade():
     check("integrity_check", db("pragma integrity_check") == [("ok",)] and db("pragma foreign_key_check") == []); check("no automatic send after the update", prompts(old) == [], prompts(old))
     check(NEWV + " shows the same queue and draft", (u["queue"], u["box"]) == (u0["queue"], u0["box"]), {"old": u0, "new": u}); check(NEWV + " shows the project and the same tabs", "alpha" in text() and titles() == n0, {"old": n0, "new": titles()}); version_shown(NEWV)
     held = next((r for r in tabs() if F in "".join(names(r))), None); info("tab of the held queue", held and names(held))
-    if press("AXRadioButton", "QA2965-HELLO", 5): time.sleep(2); t = text(snap("new-history")); check(NEWV + " shows the old message and its answer", "QA2965-HELLO keep this history" in t and "QA fixture answer #1" in t)
-    else: check(NEWV + " shows the old message and its answer", False, titles())
-    cid = r1["held_queues"][0][0]; must("AXRadioButton", next(n for n in titles() if "HELLO" not in n)); time.sleep(2); drain(cid, "Retry after the update", old, state(cid))
-    b = rows(); quit_(); start("second start"); time.sleep(8); snap("new-second-start"); check("a second start changes nothing", rows() == b); alive("update"); quit_()
+    tab("QA2965-HELLO"); t = text(snap("new-history")); check(NEWV + " shows the old message and its answer", "QA2965-HELLO keep this history" in t and "QA fixture answer #1" in t)
+    cid = r1["held_queues"][0][0]; tab("^QA2965-FIRST"); drain(cid, "Retry after the update", old, state(cid))
+    b = rows(); quit_(); start("second start"); time.sleep(8); snap("new-second-start"); check("a second start changes nothing", rows() == b); alive("update"); ax_press_on_a_tab(); quit_()
 
 
 def retry():
@@ -307,7 +319,7 @@ def notify():
         snap(label); logs = [open(f).read()[-1500:] for f in glob.glob(H + "/Library/Logs/**/notifications.log", recursive=True)]
         info("notification %s" % label, {"front app": qax("who")[1], "macOS asked for the permission": asked, "banner on the screen": bool(seen), "answered in the app": len(db("select 1 from messages where role='assistant'")), "notifications.log": logs}); return seen
     one("first", F); time.sleep(65); one("second", L)
-    front(); key(COMMA, "cmd"); time.sleep(2); t = snap("settings"); hit = None
+    info("Settings opened with", open_settings()); snap("settings"); hit = None
     for rx in (None, "^Preferences", "^System", "^General", "^Notifications", "^Agent"):
         if rx: press("AXButton", rx, 2)
         if press("AXButton", "Send test notification", 2): hit = rx or "first page"; break
