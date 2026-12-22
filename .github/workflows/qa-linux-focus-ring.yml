@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HEAD_SHA: 456923cca4b04692532a15428ac95c217f9c47ee
+  HEAD_SHA: cf6746acec01c0c1633dbce4c9b059feb90cf309
   MAIN_SHA: 6488b41e970351d279ab0b449133791844b3fc7c
 
 jobs:
