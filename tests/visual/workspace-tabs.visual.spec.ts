@@ -446,6 +446,18 @@ test("at 900 px the strip keeps two whole marketing titles and hands off focus o
   await expect(review).toBeFocused();
 });
 
+test("a resize that hides a tab moves the focus from its close button to the more button", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await openVisualState(page, "marketing-workspace-dark");
+  const close = tabClose(stripTab(page, "Review payment migration"));
+  await close.focus();
+  await expect(close).toBeFocused();
+
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expect(close).toBeHidden();
+  await expect(strip(page).locator("[data-workspace-tab-more]")).toBeFocused();
+});
+
 test("overflow drag draws the bar on a shown tab but drops before the hidden neighbor", async ({ page }) => {
   // The marketing harness waits for a header meter that is hidden at 900 px.
   await page.setViewportSize({ width: 1600, height: 760 });

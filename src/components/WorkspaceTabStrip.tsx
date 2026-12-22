@@ -327,7 +327,9 @@ export function WorkspaceTabStrip({
 
     // Capture focus before the commit hides the tab or removes the menu item.
     const source = document.activeElement;
-    const tabKey = source?.closest<HTMLElement>("[data-workspace-tab-key]")?.dataset.workspaceTabKey;
+    // The close button is beside the tab, so the search starts at their item.
+    const tabKey = source?.closest(".workspace-tab-item")
+      ?.querySelector<HTMLElement>("[data-workspace-tab-key]")?.dataset.workspaceTabKey;
     const entryKey = source?.closest<HTMLElement>("[data-more-tab-key]")?.dataset.moreTabKey;
     overflowFocusRef.current = null;
     if (source && more?.contains(source)) {
