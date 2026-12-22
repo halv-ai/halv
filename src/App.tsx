@@ -12336,7 +12336,9 @@ function App() {
       }
 
       const options: SendMessageOptions = { ...retry.options, pinnedWorkspaceId: workspace.id };
-      if (userStayed()) {
+      // While another new conversation starts, this send returns at once. The
+      // first conversation then keeps the message, so it stays on screen.
+      if (userStayed() && !chatSendIsPending(null)) {
         // The message goes out at once, so the composer shows, not the launcher.
         startNewConversationForProject(selectedProjectIdRef.current, { text: true });
         selectNewWorkspace();
@@ -12344,8 +12346,10 @@ function App() {
           navigate(workspaceNavigation(workspace.id, true));
         }
       } else {
-        // The composer on screen belongs to another conversation.
-        Object.assign(options, { background: true, clearComposerDraft: false, pinnedProjectId: retry.projectId });
+        // The composer on screen is not the composer of the new conversation.
+        Object.assign(options, {
+          background: true, clearComposerDraft: false, queueIfPending: false, pinnedProjectId: retry.projectId,
+        });
       }
       const outcome: BackgroundSendOutcome = { accepted: false, error: null };
       if (options.background) options.outcome = outcome;

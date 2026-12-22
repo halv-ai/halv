@@ -998,10 +998,10 @@ const RETRY_REFUSED = "The message did not run in a new worktree. It is still in
 const PICTURE = { id: "picture", name: "picture.png", mediaType: "image/png", sizeBytes: 1, data: "" } as const;
 
 /** FIRST fails in a busy workspace. The user leaves "a" while its new worktree starts. */
-async function leftRetry(t: test.TestContext, { typed, attachments = [], items = [] }: {
-  typed?: string; attachments?: QueuedMessage["attachments"]; items?: QueuedMessage[];
+async function leftRetry(t: test.TestContext, { typed, attachments = [], items = [], messageCount = 2 }: {
+  messageCount?: number; typed?: string; attachments?: QueuedMessage["attachments"]; items?: QueuedMessage[];
 }) {
-  const busy = busyWorkspace(t, 2, items);
+  const busy = busyWorkspace(t, messageCount, items);
   const { app, flush } = busy;
   const { scope } = app;
   let visit = 0;
@@ -1077,13 +1077,34 @@ for (const change of ["text", "picture"] as const) {
   });
 }
 
-test("a background retry that cannot start because another new conversation starts is not lost", async (t) => {
-  const { app, queued, retry } = await leftRetry(t, { typed: "NEWER" });
-  app.scope.conversationSendRoute = (id) => id === null ? "queue" : "send";
+for (const stayed of [false, true]) {
+  test(`a worktree retry that cannot start because another new conversation starts is not lost after the user ${stayed ? "stays" : "leaves"}`, async (t) => {
+    const { app, queued, retry } = await leftRetry(t, { typed: "NEWER" });
+    const opened: unknown[] = [];
+    app.scope.startNewConversationForProject = () => { opened.push("new"); };
+    if (stayed) app.scope.createWorktreeWithSetup = () => Promise.resolve({ id: "worktree" });
+    // The fixture fails if the message also goes to the queue of new conversations.
+    const { options } = app.scope.workspaceBusyRetryRef.current as { options: { queueIfPending?: boolean } };
+    options.queueIfPending = true;
+    app.scope.conversationSendRoute = (id) => id === null ? "queue" : "send";
+    await retry();
+    assert.equal(app.calls.length, 1);
+    assert.deepEqual(queued(), ["FIRST"]);
+    assert.deepEqual(app.workspaceErrors, [RETRY_REFUSED]);
+    assert.deepEqual(opened, []);
+  });
+}
+
+test("a retry that storage refuses in an empty conversation stays in its queue after the user leaves", async (t) => {
+  const { app, flush, drafts, queued, saved, retry } = await leftRetry(t, { typed: "NEWER", messageCount: 0 });
   await retry();
-  assert.equal(app.calls.length, 1);
+  assert.deepEqual(app.calls.slice(1).map((call) => [call.text, call.conversationId]), [["FIRST", "a"]]);
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.equal(drafts.get("a"), "NEWER");
   assert.deepEqual(queued(), ["FIRST"]);
-  assert.deepEqual(app.workspaceErrors, [RETRY_REFUSED]);
+  assert.deepEqual(await saved(), ["FIRST"]);
+  assert.equal(app.heldQueues.has("a"), true);
 });
 
 for (const place of ["w", "a"]) {
