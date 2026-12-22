@@ -43,6 +43,8 @@ const release = {
   run: { ...build, id: 50853399335, run_attempt: 2, event: "repository_dispatch", head_sha: "ea06e431a114039af69297b3e5745e68e8aad54c" },
   jobs: [job(157003142207, "Verify and publish release", "failure", 0, 0, "The deployment was rejected or didn't satisfy other protection rules.")],
 };
+// This release waited for approval on main when noRunner needed its re-run.
+const waitingRelease = { id: 50991601146, event: "repository_dispatch", status: "waiting", head_branch: "main", head_repository: halv };
 const pullRequest = {
   run: { ...build, id: 51023933028, event: "pull_request", head_branch: "fix/legacy-shift-tab-shortcut", head_sha: "d3057791ad205d860d1e5bc8f4bbb1ac882d1379" },
   jobs: [
@@ -79,7 +81,8 @@ function api({ run, jobs }, { tip = run.head_sha, others = [], attempt = run.run
     return route(url.searchParams);
   };
 }
-const action = async (fixture, state) => (await decide(fixture.run, api(fixture, state))).action;
+const noWait = async () => {};
+const action = async (fixture, state) => (await decide(fixture.run, api(fixture, state), noWait)).action;
 
 test("a run whose only cause is a missing runner is re-run", async () => {
   assert.equal(await action(noRunner), "rerun");
@@ -108,7 +111,6 @@ test("each sign of a missing runner is necessary", async () => {
     assert.equal(await action({ run: noRunner.run, jobs: [{ ...missing, ...change }] }), "skip", JSON.stringify(change));
   }
   assert.equal(await action({ run: noRunner.run, jobs: [] }), "skip");
-  await assert.rejects(action({ run: noRunner.run, jobs: [{ ...missing, conclusion: null }] }), /unfinished job/);
 });
 
 test("a release run is never re-run", async () => {
@@ -126,12 +128,37 @@ test("a commit that is no longer current is never re-run", async () => {
 
 test("another active run on the same ref or a newer attempt stops the re-run", async () => {
   for (const status of ["queued", "in_progress", "waiting"]) {
-    assert.equal(await action(noRunner, { others: [{ id: 51016508809, status, head_repository: halv }] }), "skip");
+    assert.equal(await action(noRunner, { others: [waitingRelease, { id: 51016508809, event: "push", status, head_repository: halv }] }), "skip");
   }
-  assert.equal(await action(noRunner, { others: [{ id: 51002546193, status: "completed", head_repository: halv }] }), "rerun");
+  assert.equal(await action(noRunner, { others: [{ id: 51002546193, event: "push", status: "completed", head_repository: halv }] }), "rerun");
+  const activePull = { id: 1, event: "pull_request", status: "queued", head_repository: halv };
+  assert.equal(await action(pullRequest, { others: [activePull] }), "skip");
   // A branch of a fork can have the same name.
-  assert.equal(await action(pullRequest, { others: [{ id: 1, status: "queued", head_repository: { full_name: "fork/halv" } }] }), "rerun");
+  assert.equal(await action(pullRequest, { others: [{ ...activePull, head_repository: { full_name: "fork/halv" } }] }), "rerun");
   assert.equal(await action(noRunner, { attempt: 2 }), "skip");
+});
+
+test("an active run of another event does not stop the re-run", async () => {
+  assert.equal(await action(noRunner, { others: [waitingRelease] }), "rerun");
+  const manual = { id: 1, event: "workflow_dispatch", status: "in_progress", head_repository: halv };
+  assert.equal(await action(noRunner, { others: [manual] }), "rerun");
+});
+
+test("a jobs API that lags gets three more reads", async () => {
+  const [missing] = noRunner.jobs;
+  const lagging = { run: noRunner.run, jobs: [{ ...missing, conclusion: null }] };
+  const waits = [];
+  const finishAfter = count => async ms => {
+    waits.push(ms);
+    if (waits.length === count) lagging.jobs[0].conclusion = "cancelled";
+  };
+  assert.equal((await decide(lagging.run, api(lagging), finishAfter(3))).action, "rerun");
+  assert.deepEqual(waits, [10_000, 10_000, 10_000]);
+
+  lagging.jobs[0].conclusion = null;
+  waits.length = 0;
+  await assert.rejects(decide(lagging.run, api(lagging), finishAfter(4)), /unfinished job/);
+  assert.equal(waits.length, 3);
 });
 
 test("the last attempt reports the limit", async () => {
@@ -172,11 +199,13 @@ async function runScript(t, fixture, broken = false) {
   const child = spawn(process.execPath, [".github/ci/rerun-unacquired.mjs"], { env: { PATH: process.env.PATH,
     GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: "halv-ai/halv", GH_TOKEN: "token",
     GITHUB_SERVER_URL: "https://github.com", GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` } });
+  let log = "";
+  child.stdout.on("data", data => { log += data; });
   const code = await new Promise(resolve => child.on("close", resolve));
-  return { code, posts, summary: readFileSync(summary, "utf8") };
+  return { code, posts, log, summary: readFileSync(summary, "utf8") };
 }
 
-test("the script starts one re-run, stays green on a skip and goes red at the limit", async t => {
+test("the script starts one re-run, stays green on a skip and goes red at the limit of main", async t => {
   const rerun = await runScript(t, noRunner);
   assert.deepEqual([rerun.code, rerun.posts], [0, ["actions/runs/51008021779/rerun-failed-jobs"]]);
   assert.match(rerun.summary, /attempt 2 of 6/);
@@ -187,7 +216,14 @@ test("the script starts one re-run, stays green on a skip and goes red at the li
 
   const limit = await runScript(t, { ...noRunner, run: { ...noRunner.run, run_attempt: MAX_ATTEMPTS } });
   assert.deepEqual([limit.code, limit.posts], [1, []]);
+  assert.match(limit.log, /^::error::/);
   assert.match(limit.summary, /Re-run limit reached[^]*stays red/);
+
+  // A red result here shows on the tip of main, which a pull request must not change.
+  const pull = await runScript(t, { ...pullRequest, run: { ...pullRequest.run, run_attempt: MAX_ATTEMPTS } });
+  assert.deepEqual([pull.code, pull.posts], [0, []]);
+  assert.match(pull.log, /^::warning::/);
+  assert.match(pull.summary, /Re-run limit reached[^]*stays red/);
 
   const broken = await runScript(t, noRunner, true);
   assert.deepEqual([broken.code, broken.posts, broken.summary], [1, [], ""]);
