@@ -6,6 +6,7 @@ import {
   stripTab,
   tabKeys,
   tabTitles,
+  terminalWrites,
 } from "./workspaceTabsProbe";
 import { useWebKitGtkShiftTab } from "./webkitGtkKeys";
 
@@ -461,6 +462,82 @@ test.describe("Ctrl+Tab and the workspace chords", () => {
     await expect(switcher(page)).toHaveCount(0);
     await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 2");
   });
+
+  test("a Shift+Tab shortcut that an older Linux version saved works and shows Tab", async ({ page }) => {
+    await useWebKitGtkShiftTab(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "platform", { get: () => "Linux x86_64" });
+    });
+    const saved = JSON.stringify({
+      "workspace.previous_terminal_tab": "mod+shift+unidentified",
+      "application.toggle_sidebar": "mod+unidentified",
+    });
+    await openWorkspaceTabsWithShells(page, "dark", `shortcuts=${encodeURIComponent(saved)}`);
+    for (const title of ["Terminal 1", "Terminal 2"]) {
+      await page.keyboard.press("Control+Shift+T");
+      await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText(title);
+    }
+
+    // An open switcher still uses Shift+Tab to move up.
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(switcher(page).getByRole("option", { selected: true })).toHaveText(/Terminal 2$/);
+    await page.keyboard.up("Control");
+    await expect(switcher(page)).toHaveCount(0);
+
+    // The switcher would select the oldest tab here, not the one to the left.
+    await page.keyboard.press("Control+Shift+Tab");
+    await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 1");
+    await page.keyboard.press("Control+Shift+Tab");
+    await expect(activeTab(page)).toHaveText("Audit agent refactor");
+
+    await page.getByRole("searchbox", { name: "Search conversations" }).press("Control+Shift+Slash");
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+    await expect(
+      dialog.locator('[data-shortcut-recorder="workspace.previous_terminal_tab"]'),
+    ).toHaveText("Ctrl+Shift+Tab");
+    await expect(
+      dialog.locator('[data-shortcut-recorder="application.toggle_sidebar"]'),
+    ).toHaveText("Ctrl+UNIDENTIFIED");
+  });
+
+  for (const engine of ["Chromium", "WebKitGTK"]) {
+    test(`an app action on Ctrl+Shift+Tab stays out of the terminal and the composer (${engine} key name)`, async ({ page }) => {
+      if (engine === "WebKitGTK") await useWebKitGtkShiftTab(page);
+      const saved = JSON.stringify({ "application.settings": "ctrl+shift+tab" });
+      await openWorkspaceTabsWithShells(page, "dark", `shortcuts=${encodeURIComponent(saved)}`);
+
+      await openShells(page, 1);
+      // The terminal drops the input that it gets during the replay.
+      const pane = activeBodyPanes(page).first();
+      await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+      await pane.locator(".xterm-helper-textarea").focus();
+      await page.keyboard.press("Control+Shift+Tab");
+      await page.keyboard.type("hi");
+      await expect.poll(() => terminalWrites(page)).toBe("hi");
+      await page.keyboard.press("Shift+Tab");
+      await expect.poll(() => terminalWrites(page)).toBe("hi\u001b[Z");
+
+      await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
+      await page.locator('[data-workspace-launcher] [data-launcher-item="text"]').click();
+      const composer = page.getByRole("textbox", { name: "Message" });
+      const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+      const plan = page.getByText("Plan · read-only").first();
+      for (const planOn of [false, true]) {
+        if (planOn) await composer.press("Shift+Tab");
+        await expect(plan).toBeVisible({ visible: planOn });
+        await composer.press("Control+Shift+Tab");
+        await expect(settings).toBeVisible();
+        await expect(plan).toBeVisible({ visible: planOn });
+        await settings.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(settings).toHaveCount(0);
+        await expect(plan).toBeVisible({ visible: planOn });
+      }
+      await composer.press("Shift+Tab");
+      await expect(plan).toBeHidden();
+    });
+  }
 
   test("Ctrl+Tab lists recent tabs while Ctrl is down; the release shows the selection", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);

@@ -51,6 +51,7 @@ import type {
   TerminalSupervisorReconnect,
 } from "../types";
 import {
+  isAssignedRecentTabChord,
   shortcutForAction,
   shortcutMatchesEvent,
   type KeyboardShortcutOverrides,
@@ -522,6 +523,13 @@ export function TerminalPane({
         // The command menu shares this chord. The focused terminal keeps it.
         event.preventDefault();
         terminal.clear();
+        return false;
+      }
+      if (
+        event.type === "keydown" &&
+        isAssignedRecentTabChord(event, shortcutOverridesRef.current)
+      ) {
+        // Not prevented, because the app listener skips prevented events.
         return false;
       }
       return compositionGuard?.accept(event) ?? true;

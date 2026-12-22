@@ -12,7 +12,8 @@ import { AgentStateGlyph } from "./AgentStateGlyph";
 // Orca's Ctrl+Tab switcher (ADR 0010, stage S7). Ctrl+Tab opens a list of
 // the tabs of the workspace, most recent first, with the previous tab
 // selected. Each Tab moves down, Shift+Tab moves up. The release of Ctrl
-// shows the selected tab. Escape and a window blur cancel.
+// shows the selected tab. Escape and a window blur cancel. While the list is
+// closed, an action that has the chord with Shift keeps it.
 
 export type RecentTabItem = {
   key: string;
@@ -26,6 +27,7 @@ type Switcher = { items: RecentTabItem[]; selected: number };
 export function RecentTabSwitcher({
   enabled,
   binding,
+  isAssigned,
   items,
   onCommit,
 }: {
@@ -33,6 +35,8 @@ export function RecentTabSwitcher({
   enabled: boolean;
   /** The chord without Shift, for example "ctrl+tab". */
   binding: string;
+  /** True when an action has the chord of the event. */
+  isAssigned: (event: KeyboardEvent) => boolean;
   /** The tabs, most recent first: the active tab, then the others. Null
    *  when fewer than two tabs show. */
   items: () => RecentTabItem[] | null;
@@ -41,8 +45,8 @@ export function RecentTabSwitcher({
   const t = useT();
   const [switcher, setSwitcherState] = useState<Switcher | null>(null);
   const switcherRef = useRef<Switcher | null>(null);
-  const latest = useRef({ items, onCommit });
-  latest.current = { items, onCommit };
+  const latest = useRef({ isAssigned, items, onCommit });
+  latest.current = { isAssigned, items, onCommit };
 
   useEffect(() => {
     const set = (next: Switcher | null) => {
@@ -65,9 +69,10 @@ export function RecentTabSwitcher({
     const onKeyDown = (event: KeyboardEvent) => {
       const chord = shortcutMatchesEvent({ ...keyFields(event), shiftKey: false }, binding);
       if (chord && enabled && !event.isComposing && workspaceTabKeyTarget(event.target)) {
+        const current = switcherRef.current;
+        if (!current && event.shiftKey && latest.current.isAssigned(event)) return;
         consume(event);
         const direction = event.shiftKey ? -1 : 1;
-        const current = switcherRef.current;
         if (current) {
           set({
             ...current,

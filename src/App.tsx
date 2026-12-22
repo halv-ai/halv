@@ -332,7 +332,9 @@ import {
 } from "./shell";
 import {
   formatShortcut,
+  shortcutDefinitionsForFlags,
   shortcutForAction,
+  shortcutIsAssigned,
   shortcutMatchesEvent,
   type KeyboardShortcutOverrides,
 } from "./shortcuts";
@@ -13806,6 +13808,14 @@ function App() {
                 <RecentTabSwitcher
                   binding={shortcutForAction("workspace.recent_tab", shortcutOverrides)}
                   enabled={Boolean(strip) && !tabKeysBlocked}
+                  isAssigned={(event) =>
+                    shortcutIsAssigned(
+                      event,
+                      shortcutOverrides,
+                      undefined,
+                      shortcutDefinitionsForFlags(featureFlags),
+                    )
+                  }
                   items={recentTabItems}
                   onCommit={(key) => activateWorkspaceTab(key as TabKey)}
                 />
