@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-checks every configuration of HeldQueue.tla against its expected result.
-# The fixed design must pass. Each mutant and each known violation of the
-# current App.tsx must fail on the named property. The run fails on any other
+# The fixed design must pass. Each mutant and each known violation of App.tsx
+# before #409 must fail on the named property. The run fails on any other
 # result, so a mutant that passes or a broken spec stops CI.
 # Usage: check.sh [output directory]. TLA2TOOLS_JAR selects a local jar.
 set -euo pipefail
