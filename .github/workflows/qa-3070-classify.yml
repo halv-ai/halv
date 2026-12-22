@@ -1,0 +1,58 @@
+name: QA of PR 446, three failures with and without the fix
+on:
+  push:
+    branches: [qa/pr446-strip-failures]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      HALV_VISUAL_PORT: 1495
+      STRIP: tests/visual/workspace-strip-polish.visual.spec.ts
+      TABS: tests/visual/workspace-tabs.visual.spec.ts
+      BASE: f423dda0b861166f06ef34281db422333f1cd545
+      ENGINE: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps "$ENGINE"
+      - name: Compare
+        run: |
+          mkdir -p out
+          t() { local name="$1"; shift; echo "::group::$name"; pnpm exec playwright test "$@" --browser="$ENGINE" 2>&1 | tee "out/$name.log" || true; echo "::endgroup::"; mkdir -p "out/$name"; find test-results/playwright -name '*.png' -exec cp --backup=numbered {} "out/$name/" \; 2>/dev/null || true; }
+          git checkout "$BASE" -- src
+          t base-pictures "$STRIP" -g "insertion bar in" --update-snapshots=all
+          t base-insertion-bar "$STRIP" -g "insertion bar in" --repeat-each=5
+          t base-more-menu "$TABS" -g "more menu stays inside" --repeat-each=20
+          t base-shift-tab "$STRIP" -g "older Linux version saved" --repeat-each=2
+          git checkout HEAD -- src
+          git diff --quiet HEAD -- src
+          t fix-insertion-bar "$STRIP" -g "insertion bar in" --repeat-each=5
+          t fix-more-menu "$TABS" -g "more menu stays inside" --repeat-each=20
+          t fix-shift-tab "$STRIP" -g "older Linux version saved" --repeat-each=2
+          for f in out/*.log; do echo "RESULT $(basename "$f" .log): $(grep -E '^ +[0-9]+ (passed|failed)' "$f" | tr -s ' ' | tr '\n' ' ')"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: classify-${{ matrix.browser }}
+          path: out

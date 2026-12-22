@@ -21,6 +21,8 @@ export async function openVisualState(
   state: HarnessStateName,
   query = "",
 ) {
+  // QA only: the shortcuts of macOS on a Linux runner.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
   await page.clock.setFixedTime(new Date(FIXED_VISUAL_NOW));
   await page.goto(`ux-audit.html?state=${state}${query ? `&${query}` : ""}`, {
     waitUntil: "domcontentloaded",
