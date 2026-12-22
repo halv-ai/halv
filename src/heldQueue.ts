@@ -63,7 +63,7 @@ export type HeldQueueState = {
 };
 
 /** One change to make in storage: the queue text, or `null` to delete the row. */
-export type HeldQueueWrite = { conversationId: string; queue: string | null };
+export type HeldQueueWrite = { conversationId: string; queue: string | null; draftRevision?: number };
 
 export type HeldQueueStep = { state: HeldQueueState; writes: HeldQueueWrite[] };
 
@@ -170,7 +170,7 @@ export function withMessageAfterFailedFirst(
 export function createHeldQueueWriter(write: (change: HeldQueueWrite) => Promise<void>) {
   const pending = new Map<string, Promise<void>>();
   const failed = new Map<string, HeldQueueWrite>();
-  const savingDraft = new Set<string>();
+  const savingDraft = new Map<string, { edited: boolean }>();
   function schedule(change: HeldQueueWrite) {
     const id = change.conversationId;
     failed.delete(id);
@@ -193,10 +193,18 @@ export function createHeldQueueWriter(write: (change: HeldQueueWrite) => Promise
   }
   return {
     savingDraft,
+    async transfer(change: HeldQueueWrite) {
+      const id = change.conversationId;
+      while (pending.has(id)) await pending.get(id);
+      await write(change);
+      failed.delete(id);
+    },
     apply(writes: readonly HeldQueueWrite[]) {
       const changes = new Map(failed);
       for (const change of writes) changes.set(change.conversationId, change);
-      for (const change of changes.values()) schedule(change);
+      for (const change of changes.values()) {
+        if (!savingDraft.has(change.conversationId)) schedule(change);
+      }
     },
     async flush(id: string) {
       while (pending.has(id)) await pending.get(id);

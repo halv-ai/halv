@@ -103,6 +103,7 @@ test("restarting during rewind recovers even a draft typed just before the click
     activeRewind, startRewind, endRewind, canRewindMessage, messages: thread,
     currentConversationIdRef: { current: stored.id }, draftRef,
     draftsByConversationRef: { current: new Map() }, conversationRewindsRef: { current: new Map() },
+    heldQueueWriter: { savingDraft: new Map() },
     draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() },
     conversationsRef: { current: [stored] }, window: { setTimeout, clearTimeout },
     persistConversationDraft: async (id: string, value: string) => {

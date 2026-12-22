@@ -1023,6 +1023,7 @@ pub struct ConversationSummary {
     pub updated_at: String,
     pub pinned: bool,
     pub draft: String,
+    pub draft_revision: i64,
     pub draft_only: bool,
     pub archived_at: Option<i64>,
     pub memories_mode: Option<String>,
@@ -2603,6 +2604,7 @@ impl Storage {
         transaction.execute(
             "UPDATE conversations
              SET draft = ?1,
+                 draft_revision = draft_revision + 1,
                  draft_only = CASE WHEN ?2 = 1 THEN 1 ELSE draft_only END,
                  title = CASE
                    WHEN (?2 = 1 OR draft_only = 1)
@@ -2643,27 +2645,48 @@ impl Storage {
     /// `queue` is `None`. The queue stays after a quit or a crash. A
     /// conversation that does not exist keeps no queue.
     pub fn set_held_queue(&self, conversation_id: &str, queue: Option<&str>) -> StorageResult<()> {
-        let connection = self.connection.lock().expect("storage lock poisoned");
+        self.save_held_queue(conversation_id, queue, None)
+    }
+
+    fn save_held_queue(
+        &self,
+        conversation_id: &str,
+        queue: Option<&str>,
+        draft_revision: Option<i64>,
+    ) -> StorageResult<()> {
+        let mut connection = self.connection.lock().expect("storage lock poisoned");
+        let transaction = connection.transaction()?;
         // An edit can send an older snapshot after the message transaction commits.
         let filtered = queue
-            .map(|raw| filter_accepted_items(&connection, conversation_id, raw))
+            .map(|raw| filter_accepted_items(&transaction, conversation_id, raw))
             .transpose()?;
         let queue = filtered.as_deref().filter(|row| !row.is_empty());
         match queue {
             Some(queue) => {
-                connection.execute(
+                let written = transaction.execute(
                     "INSERT OR REPLACE INTO held_queues (conversation_id, queue)
                      SELECT id, ?2 FROM conversations WHERE id = ?1",
                     params![conversation_id, queue],
                 )?;
+                if let Some(revision) = draft_revision {
+                    if written == 0 {
+                        return Err(StorageError::Sql(rusqlite::Error::QueryReturnedNoRows));
+                    }
+                    transaction.execute(
+                        "UPDATE conversations SET draft = '', draft_revision = draft_revision + 1
+                         WHERE id = ?1 AND draft_revision = ?2",
+                        params![conversation_id, revision],
+                    )?;
+                }
             }
             None => {
-                connection.execute(
+                transaction.execute(
                     "DELETE FROM held_queues WHERE conversation_id = ?1",
                     params![conversation_id],
                 )?;
             }
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -3747,10 +3770,15 @@ impl Storage {
             "UPDATE conversations
              SET updated_at = ?1,
                  model = COALESCE(?2, model),
-                 draft = '',
+                 draft = CASE WHEN ?4 THEN '' ELSE draft END,
                  draft_only = 0
              WHERE id = ?3",
-            params![created_at, message.model, message.conversation_id],
+            params![
+                created_at,
+                message.model,
+                message.conversation_id,
+                message.role == "user" && queue_id.is_none()
+            ],
         )?;
         transaction.commit()?;
 
@@ -4761,7 +4789,7 @@ impl Storage {
             c.draft,
             c.draft_only,
             c.workspace_id, c.subscription_account_id, c.subscription_read_only,
-            s.agent_kind, s.agent_title
+            s.agent_kind, s.agent_title, c.draft_revision
              FROM conversations c
              LEFT JOIN projects p ON p.id = c.project_id
              LEFT JOIN workspaces w ON w.id = c.workspace_id
@@ -4789,6 +4817,7 @@ impl Storage {
                 updated_at: row.get(4)?,
                 pinned: row.get::<_, i64>(22)? != 0,
                 draft: row.get(23)?,
+                draft_revision: row.get("draft_revision")?,
                 draft_only: row.get::<_, i64>(24)? != 0,
                 archived_at: row.get(5)?,
                 memories_mode: row.get(6)?,
@@ -5746,7 +5775,7 @@ fn conversation_summary(
                 c.draft,
                 c.draft_only,
                 c.workspace_id, c.subscription_account_id, c.subscription_read_only,
-                s.agent_kind, s.agent_title
+                s.agent_kind, s.agent_title, c.draft_revision
          FROM conversations c
          LEFT JOIN projects p ON p.id = c.project_id
          LEFT JOIN workspaces w ON w.id = c.workspace_id
@@ -5771,6 +5800,7 @@ fn conversation_summary(
                 updated_at: row.get(4)?,
                 pinned: row.get::<_, i64>(22)? != 0,
                 draft: row.get(23)?,
+                draft_revision: row.get("draft_revision")?,
                 draft_only: row.get::<_, i64>(24)? != 0,
                 archived_at: row.get(5)?,
                 memories_mode: row.get(6)?,
@@ -6401,10 +6431,15 @@ pub async fn storage_set_held_queue(
     storage: tauri::State<'_, Storage>,
     conversation_id: String,
     queue: Option<String>,
+    draft_revision: Option<i64>,
 ) -> Result<(), String> {
-    storage
-        .set_held_queue(&conversation_id, queue.as_deref())
-        .map_err(|error| error.to_string())
+    match draft_revision {
+        Some(revision) => {
+            storage.save_held_queue(&conversation_id, queue.as_deref(), Some(revision))
+        }
+        None => storage.set_held_queue(&conversation_id, queue.as_deref()),
+    }
+    .map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -7289,6 +7324,12 @@ fn consume_held_head(
 }
 
 fn apply_held_queues_table(connection: &Connection) -> StorageResult<()> {
+    if !column_exists(connection, "conversations", "draft_revision")? {
+        connection.execute(
+            "ALTER TABLE conversations ADD COLUMN draft_revision INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     connection.execute(
         "CREATE TABLE IF NOT EXISTS held_queue_receipts (
             conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -14472,6 +14513,159 @@ mod tests {
             0
         );
 
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn held_queue_app_restarts_with_sqlite() {
+        let status = std::process::Command::new("node")
+            .current_dir(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()
+                    .unwrap(),
+            )
+            .env("HALV_QUEUE_STORAGE_TEST", std::env::current_exe().unwrap())
+            .args([
+                "--experimental-strip-types",
+                "--test",
+                "tests/chatQueueAdmission.test.ts",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    #[ignore = "driven by tests/chatQueueAdmission.test.ts"]
+    fn held_queue_app_storage() {
+        let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock()).unwrap();
+        let storage = Storage::open(std::path::Path::new(input["path"].as_str().unwrap())).unwrap();
+        let id = "a";
+        storage
+            .ensure_conversation(Some(id.into()), "FIRST", "model", None)
+            .unwrap();
+        if let Some(draft) = input["draft"].as_str() {
+            storage
+                .save_conversation_draft(id, draft, false, true)
+                .unwrap();
+        }
+        if let Some(change) = input.get("change") {
+            storage
+                .save_held_queue(
+                    id,
+                    change["queue"].as_str(),
+                    change["draftRevision"].as_i64(),
+                )
+                .unwrap();
+        }
+        if let Some(head) = input.get("commit") {
+            storage
+                .insert_queued_message(
+                    NewMessage {
+                        conversation_id: id,
+                        role: "user",
+                        content: head["text"].as_str().unwrap(),
+                        model: None,
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    },
+                    &[],
+                    Some(head["heldQueueId"].as_str().unwrap()),
+                )
+                .unwrap();
+        }
+        let state = serde_json::json!({
+            "draft": storage.conversation_summary(id).unwrap().draft,
+            "draftRevision": storage.conversation_summary(id).unwrap().draft_revision,
+            "rows": storage.list_held_queues().unwrap().into_iter().map(|(conversation_id, queue)|
+                serde_json::json!({"conversationId": conversation_id, "queue": queue})
+            ).collect::<Vec<_>>()
+        });
+        println!("\nAPP_STATE={state}");
+    }
+
+    #[test]
+    fn held_queue_transfer_rolls_back_if_draft_clear_fails() {
+        let path = test_db_path("held-queue-rollback");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let revision = storage
+            .set_conversation_draft(&id, "RETRY", true)
+            .unwrap()
+            .unwrap()
+            .draft_revision;
+        let original = r#"[{"id":"first"}]"#;
+        storage.set_held_queue(&id, Some(original)).unwrap();
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_clear BEFORE UPDATE OF draft ON conversations
+             BEGIN SELECT RAISE(ABORT, 'draft clear failed'); END;",
+            )
+            .unwrap();
+        assert!(storage
+            .save_held_queue(
+                &id,
+                Some(r#"[{"id":"first"},{"id":"retry"}]"#),
+                Some(revision)
+            )
+            .is_err());
+        drop(storage);
+        let storage = Storage::open(&path).unwrap();
+        assert_eq!(storage.conversation_summary(&id).unwrap().draft, "RETRY");
+        assert_eq!(
+            storage.list_held_queues().unwrap(),
+            [(id, original.to_owned())]
+        );
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn held_queue_reply_preserves_the_next_draft() {
+        let path = test_db_path("held-queue-reply");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let queue = serde_json::json!([{"id": "first", "conversationId": id, "text": "FIRST"}]);
+        storage
+            .set_held_queue(&id, Some(&queue.to_string()))
+            .unwrap();
+        let revision = storage
+            .set_conversation_draft(&id, "NEW DRAFT", false)
+            .unwrap()
+            .unwrap()
+            .draft_revision;
+        let message = |role, content| NewMessage {
+            conversation_id: &id,
+            role,
+            content,
+            model: None,
+            input_tokens: None,
+            output_tokens: None,
+            error: false,
+            mentions: None,
+        };
+        storage
+            .insert_queued_message(message("user", "FIRST"), &[], Some("first"))
+            .unwrap();
+        storage
+            .insert_message_with_ponytail(message("assistant", "Reply"), None)
+            .unwrap();
+        drop(storage);
+        let storage = Storage::open(&path).unwrap();
+        let summary = storage.conversation_summary(&id).unwrap();
+        assert_eq!(summary.draft, "NEW DRAFT");
+        assert_eq!(summary.draft_revision, revision);
+        assert!(storage.list_held_queues().unwrap().is_empty());
         drop(storage);
         let _ = fs::remove_file(path);
     }

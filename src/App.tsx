@@ -2513,6 +2513,8 @@ function App() {
     draftRef.current = resolved;
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
+      const transfer = heldQueueWriter.savingDraft.get(conversationId);
+      if (transfer) transfer.edited = true;
       draftsByConversationRef.current.set(conversationId, resolved);
       // Rewind is temporary. A restart should reopen the draft from before it.
       if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
@@ -2534,6 +2536,8 @@ function App() {
     draftAttachmentsRef.current = resolved;
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
+      const transfer = heldQueueWriter.savingDraft.get(conversationId);
+      if (transfer) transfer.edited = true;
       draftAttachmentsByConversationRef.current.set(conversationId, resolved);
     }
     setDraftAttachmentsState(resolved);
@@ -8895,23 +8899,44 @@ function App() {
       : null;
     if (startingConversationId && retryQueue && retryItem) {
       if (heldQueueWriter.savingDraft.has(startingConversationId)) return;
-      const draft = draftsByConversationRef.current.get(startingConversationId);
-      replaceQueuedMessages(retryQueue);
       if (options.clearComposerDraft) {
-        heldQueueWriter.savingDraft.add(startingConversationId);
-        const saved = await heldQueueWriter.flush(startingConversationId);
-        heldQueueWriter.savingDraft.delete(startingConversationId);
-        if (!queuedRef.current.includes(retryItem)) return;
-        const unchanged = draftsByConversationRef.current.get(startingConversationId) === draft;
-        if (!saved) {
-          if (unchanged) replaceQueuedMessages(queuedRef.current.filter((item) => item !== retryItem));
-          if (currentConversationIdRef.current === startingConversationId) setDraftSaveFailed(true);
+        const id = startingConversationId;
+        const draft = draftsByConversationRef.current.get(id);
+        const transfer = { edited: false };
+        heldQueueWriter.savingDraft.set(id, transfer);
+        // Keep ordinary snapshots out of this transaction. Reconcile any queue
+        // edits against the actual stored snapshot when the transfer finishes.
+        let stored = heldQueueStateRef.current.saved.get(id);
+        let transferred = false;
+        try {
+          const summary = await flushConversationDraft(id);
+          const next = withMessageAfterFailedFirst(queuedRef.current, id, retryItem);
+          if (!next || !heldQueueStateRef.current.held.has(id)) return;
+          const queue = JSON.stringify(next.filter((item) => item.conversationId === id));
+          const draftRevision = summary && summary.draft === (draft?.trim() ? draft : "")
+            ? summary.draftRevision ?? 0 : undefined;
+          await heldQueueWriter.transfer({ conversationId: id, queue, draftRevision });
+          stored = queue;
+          transferred = true;
+        } catch {
+          if (currentConversationIdRef.current === id) setDraftSaveFailed(true);
           return;
+        } finally {
+          heldQueueWriter.savingDraft.delete(id);
+          const saved = new Map(heldQueueStateRef.current.saved);
+          if (stored === undefined) saved.delete(id);
+          else saved.set(id, stored);
+          heldQueueStateRef.current = { ...heldQueueStateRef.current, saved };
+          if (!transferred) saveHeldQueues();
         }
-        if (unchanged) {
-          clearComposerDraftLocally(startingConversationId);
-          if (options.referenceIds?.length && currentConversationIdRef.current === startingConversationId) setReferenceIds([]);
+        if (!transfer.edited && draftsByConversationRef.current.get(id) === draft) {
+          clearComposerDraftLocally(id);
+          if (options.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
         }
+        const next = withMessageAfterFailedFirst(queuedRef.current, id, retryItem);
+        replaceQueuedMessages(next ?? [...queuedRef.current, retryItem]);
+      } else {
+        replaceQueuedMessages(retryQueue);
       }
       setQueueHeld(startingConversationId, false);
       dispatchNextQueuedMessage(startingConversationId);
