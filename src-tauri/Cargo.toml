@@ -88,8 +88,14 @@ libc = "0.2"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-notification = "2.8.0"
 
-[target.'cfg(any(windows, target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
-notify-rust = "4"
+# The Linux banners (src/agent_status/linux_banner.rs). The notification plugin
+# already builds zbus 6 through notify-rust, so this adds no new package.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
+
+# Lets the tests play the notification server without a bus.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dev-dependencies]
+zbus = { version = "6.8", default-features = false, features = ["default-rt", "p2p"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The notification center (src/notification_center.rs). Tauri already has
@@ -122,6 +128,7 @@ tauri-plugin-single-instance = { version = "~2.5.4", features = ["deep-link"] }
 gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
+notify-rust = "4"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

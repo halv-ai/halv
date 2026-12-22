@@ -279,7 +279,8 @@ macOS refuses the older `NSUserNotificationCenter` in a process that also uses t
 So the macOS app contains neither the notification plugin nor notify-rust, and chat banners also use `terminal_notify` there.
 One delegate receives the clicks, and no thread waits.
 When 16 banners are in Notification Center, Halv removes the oldest ones until 12 remain.
-On Linux, notify-rust shows the banner, and a thread waits until the user clicks or clears it.
+On Linux, `agent_status/linux_banner.rs` shows the banner over D-Bus, and a thread waits until the user clicks or clears it.
+Halv does not use notify-rust there, because notify-rust can lose a click that arrives right behind another signal.
 At most 16 threads wait, and a banner above that cap shows without a click action.
 On Windows, notify-rust shows the banner without a click action.
 A click brings the window forward and emits `terminal-notification-clicked`.
