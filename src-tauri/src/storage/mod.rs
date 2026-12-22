@@ -15048,9 +15048,24 @@ mod tests {
             rows.collect::<Result<_, _>>().expect("rows should load")
         }
 
+        // A failed case returns early, and proptest then runs it again up to
+        // 128 times to shrink it. Each run must remove its own database.
+        struct TestDb(PathBuf);
+
+        impl Drop for TestDb {
+            fn drop(&mut self) {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut file = self.0.clone().into_os_string();
+                    file.push(suffix);
+                    let _ = fs::remove_file(file);
+                }
+            }
+        }
+
         fn run(ops: &[Op]) -> Result<(), TestCaseError> {
-            let path = test_db_path("held-queue-props");
-            let mut storage = Some(Storage::open(&path).expect("storage should open"));
+            // Declared before the storage, so it drops after the connection closes.
+            let db = TestDb(test_db_path("held-queue-props"));
+            let mut storage = Some(Storage::open(&db.0).expect("storage should open"));
             // A deleted or never created slot keeps an id that has no row.
             let mut ids: Vec<String> = (0..SLOTS).map(|slot| format!("missing-{slot}")).collect();
             let mut rows: Vec<Option<Row>> = vec![None; SLOTS];
@@ -15179,7 +15194,7 @@ mod tests {
                     }
                     Op::Reopen { prune } => {
                         drop(storage.take());
-                        let reopened = Storage::open(&path).expect("storage should reopen");
+                        let reopened = Storage::open(&db.0).expect("storage should reopen");
                         if prune {
                             let pruned = reopened
                                 .prune_orphan_draft_conversations()
@@ -15256,8 +15271,6 @@ mod tests {
                     );
                 }
             }
-            drop(storage);
-            let _ = fs::remove_file(path);
             Ok(())
         }
 
