@@ -62,6 +62,10 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     setConversationDraft: ({ draft }: { draft: string }) => {
       return Promise.resolve(database?.({ draft }) ?? null);
     },
+    createConversationDraft({ conversationId, draft }: { conversationId: string; draft: string }) {
+      database?.({ reserve: { conversationId, draft } });
+      return Promise.resolve({ id: conversationId, draft });
+    },
     listHeldQueues() {
       if (database) return Promise.resolve(database().rows);
       if (!profile) return Promise.resolve([]);
@@ -99,7 +103,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   let queuedIds = 0;
   const workspace = { result: Promise.resolve(null) };
   const scope = {
-    window: { setTimeout, clearTimeout }, draftRef: { current: "" },
+    window: { setTimeout, clearTimeout, crypto }, draftRef: { current: "" },
     draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() },
     chatRoutePublications: { current: new Map() }, captureChatError: () => noOp,
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
@@ -113,7 +117,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
     setReferenceIds: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
-    createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<QueuedMessage>() },
+    createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
     markFailedHead, parseHeldQueue, queuedMessageIsSaved, restoredQueueAppends, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
     setHeldQueueConversationIds: noOp, createChatDispatch,
     ipc: { storage, chat: { send({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
@@ -153,7 +157,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     publishSavedChatRoute: noOp, persistConversationDefaults: () => Promise.resolve(),
     loadMessages: () => Promise.resolve(), workspaceBusyRetryRef: { current: null as object | null },
     queuedReviewResults,
-    setQueuedMessages: noOp,
+    setQueuedMessages: (_items: QueuedMessage[]) => {},
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
     projectIdForQueuedTarget: () => liveProjectId,
     loadReferenceContext: (_ids: string[], projectId: number | null) => {
@@ -877,7 +881,46 @@ test("a queued message that the user removed does not go to a new worktree", asy
   assert.deepEqual(app.notices.slice(-1), ["Error: The failed message is no longer available to retry."]);
 });
 
-type StorageState = { draft: string; draftRevision: number; rows: { conversationId: string; queue: string }[] };
+test("a queued message that the user removes while the worktree starts is not sent", async (t) => {
+  const { app, handlers, flush, queued } = await refusedNext(t, 0);
+  const bound: unknown[] = [];
+  app.scope.ipc.workspace.bindConversation = (...args: unknown[]) => { bound.push(args); return Promise.resolve(); };
+  app.scope.createWorktreeWithSetup = () => {
+    handlers.handleRemoveQueued("NEXT");
+    return Promise.resolve({ id: "worktree" });
+  };
+  void app.rebuild().handleRunInNewWorktree();
+  await flush();
+  assert.equal(app.calls.length, 1);
+  assert.deepEqual(bound, []);
+  assert.deepEqual(queued(), ["TAIL"]);
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.equal(app.scope.workspaceBusyRetryRef.current, null);
+  assert.deepEqual(app.notices.slice(-1), ["Error: The failed message is no longer available to retry."]);
+});
+
+test("a message in transfer stays out of the queue on screen when the user sends another one", async (t) => {
+  const { app, flush, saved, queued, commit } = await refusedNext(t, 2);
+  let shown: string[] = [];
+  app.scope.setQueuedMessages = (items) => { shown = items.map((item) => item.text); };
+  const handlers = app.rebuild();
+  void handlers.handleRunInNewWorktree();
+  await flush();
+  assert.deepEqual(shown, ["TAIL"]);
+  await handlers.sendMessage("LATER", "a");
+  await flush();
+  assert.deepEqual(shown, ["LATER", "TAIL"]);
+  handlers.handleEditQueued("NEXT");
+  assert.deepEqual(app.composer, []);
+  assert.deepEqual(queued(), ["NEXT", "LATER", "TAIL"]);
+  await commit(1);
+  app.calls[1].result.resolve({ conversationId: "w" });
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["NEXT", "NEXT", "LATER"]);
+  assert.deepEqual(await saved(), ["LATER", "TAIL"]);
+});
+
+type StorageState = { draft: string; draftRevision: number; drafts: Record<string, string>; rows: { conversationId: string; queue: string }[] };
 function sqliteProfile(t: test.TestContext) {
   const profile = mkdtempSync(".held-sqlite-");
   t.after(() => rmSync(profile, { recursive: true, force: true }));
@@ -1780,6 +1823,30 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
       if (accepted) await commit(1);
       const fresh = await restartQueue(database);
       assert.deepEqual(fresh.queuedRef.current.map((item) => item.text), accepted ? ["TAIL"] : ["NEXT", "TAIL"]);
+    });
+  }
+
+  for (const accepted of [true, false]) {
+    test(`a new worktree on another subscription ${accepted ? "does not keep the sent NEXT" : "keeps the refused NEXT"} as its draft`, async (t) => {
+      const database = sqliteProfile(t);
+      const { app, flush, commit } = await refusedNext(t, 2, database);
+      Object.assign(app.scope, {
+        agentBackendForModel: () => "claude_session",
+        automaticTargets: () => [{}],
+        handoffLaunch: () => ({ agentBackend: "claude_session", model: "fixture", accountId: "other" }),
+        modelsRef: { current: [{ id: "fixture", agentBackend: "claude_session", defaultEffort: "low", reasoningEfforts: [] }] },
+      });
+      app.flags.agentChat = true;
+      void app.rebuild().handleRunInNewWorktree();
+      await flush();
+      const id = app.calls[1].conversationId;
+      assert.ok(id && id !== "a");
+      assert.equal(database().drafts[id], "NEXT");
+      if (accepted) await commit(1);
+      const state = database();
+      assert.equal(state.drafts[id], accepted ? "" : "NEXT");
+      assert.deepEqual(state.rows.map((row) => parseHeldQueue("a", row.queue).map((item) => item.text)),
+        [accepted ? ["TAIL"] : ["NEXT", "TAIL"]]);
     });
   }
 
