@@ -197,7 +197,9 @@ fn settings_accelerator(saved: Option<&str>) -> Option<String> {
     let key = tokens.pop()?;
     // The page ignores these chords and keeps the default.
     let bare = tokens.iter().all(|token| *token == "shift");
-    if tokens.first() == Some(&"ctrl") || bare {
+    let reserved =
+        tokens == ["ctrl"] && matches!(key, "a" | "c" | "d" | "e" | "l" | "r" | "u" | "w" | "z");
+    if reserved || bare {
         return Some(SETTINGS_ACCELERATOR.to_string());
     }
     if !tokens.contains(&"mod") {
@@ -348,8 +350,21 @@ mod tests {
             (Some("disabled"), None),
             // The page alone handles a chord without Cmd.
             (Some("alt+s"), None),
+            (Some("ctrl+s"), None),
+            (Some("ctrl+comma"), None),
+            (Some("ctrl+shift+comma"), None),
+            (Some("ctrl+alt+s"), None),
+            (Some("ctrl+shift+c"), None),
             // The page keeps the default for these.
-            (Some("ctrl+s"), default),
+            (Some("ctrl+a"), default),
+            (Some("ctrl+c"), default),
+            (Some("ctrl+d"), default),
+            (Some("ctrl+e"), default),
+            (Some("ctrl+l"), default),
+            (Some("ctrl+r"), default),
+            (Some("ctrl+u"), default),
+            (Some("ctrl+w"), default),
+            (Some("ctrl+z"), default),
             (Some("shift+f5"), default),
             (Some("f5"), default),
             // A key that the menu library cannot show.
