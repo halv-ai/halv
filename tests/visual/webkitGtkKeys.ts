@@ -11,7 +11,7 @@ export async function useWebKitGtkShiftTab(page: Page) {
     Object.defineProperty(KeyboardEvent.prototype, "key", {
       ...native,
       get(this: KeyboardEvent) {
-        const name = native.get!.call(this);
+        const name = native.get!.call(this) as string;
         return name === "Tab" && this.shiftKey ? "Unidentified" : name;
       },
     });
