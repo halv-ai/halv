@@ -1100,8 +1100,9 @@ pub fn preferences_set_notifications(
 }
 
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn preferences_set_keyboard_shortcuts(
-    #[cfg(target_os = "macos")] app: tauri::AppHandle,
+    app: tauri::AppHandle,
     manager: tauri::State<'_, PreferencesManager>,
     shortcuts: BTreeMap<String, String>,
 ) -> Result<AgentPreferences, String> {
