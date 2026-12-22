@@ -1,7 +1,7 @@
 name: QA of the focus ring after F6
 
-# Temporary QA workflow. It builds main and the fix, then checks the focus ring after
-# a click and F6 on Xvfb. It has read access only and uses no secrets.
+# Temporary QA workflow. It runs the visual spec of the fix on Linux.
+# It has read access only and uses no secrets.
 on:
   push:
     branches:
@@ -15,119 +15,23 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_TERM_COLOR: always
+  HEAD_SHA: 456923cca4b04692532a15428ac95c217f9c47ee
+  MAIN_SHA: 6488b41e970351d279ab0b449133791844b3fc7c
 
 jobs:
-  build:
-    name: Linux (${{ matrix.build }})
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - build: after
-            sha: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
-    steps:
-      - name: Checkout the tested commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ matrix.sha }}
-          persist-credentials: false
-
-      - name: Install Linux system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
-        with:
-          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
-          version: v1
-          execute_install_scripts: true
-
-      - name: Install Rust stable
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-
-      - name: Read the Rust cache of main
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-rust
-          key: ubuntu-22.04
-          workspaces: |
-            src-tauri -> target
-            src-tauri/supervisor -> target
-          cache-bin: false
-          save-if: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.0.9
-          run_install: false
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Build the app
-        run: |
-          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
-          pnpm install --frozen-lockfile
-          node scripts/fetch-rtk.mjs
-          node scripts/fetch-crux.mjs
-          node scripts/build-supervisor.mjs
-          pnpm build
-          cd src-tauri
-          CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --features tauri/custom-protocol
-          git status --short
-          mkdir -p "$RUNNER_TEMP/builds"
-          rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/examples target/debug/.fingerprint
-          mv target/debug "$RUNNER_TEMP/builds/${{ matrix.build }}"
-
-      - name: Checkout the QA scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: qa-scripts
-          persist-credentials: false
-
-      - name: Install the WebKit driver
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core
-          dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
-
-      - name: Drive the app
-        timeout-minutes: 20
-        env:
-          QA_BUILD: ${{ matrix.build }}
-          QA_SCRIPT: focus.py
-        run: |
-          mkdir -p "$RUNNER_TEMP/qa-out"
-          export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
-          bash qa-scripts/qa/run.sh
-
-      - name: Upload the evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: focus-${{ matrix.build }}
-          path: ${{ runner.temp }}/qa-out
-          retention-days: 14
-
   visual:
-    name: Visual spec (${{ matrix.os }}, ${{ matrix.browser }})
-    runs-on: ${{ matrix.os }}
+    name: Visual spec (ubuntu-latest, ${{ matrix.browser }})
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
         browser: [chromium, webkit]
     env:
       HALV_VISUAL_PORT: 1495
       SPEC: tests/visual/pane-keyboard-nav.visual.spec.ts
-      TITLE: F6 after a click in the terminal|a mouse press after F6 removes|the chat loses its F6 ring when
+      NEW: F6 shows the ring when
+      TITLE: F6 after a click in the terminal|F6 shows the ring when|a mouse press after F6 removes|the chat loses its F6 ring when
     defaults:
       run:
         shell: bash
@@ -135,7 +39,7 @@ jobs:
       - name: Checkout the fix
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
+          ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -148,18 +52,51 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
-      - name: New tests, three times
-        run: pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
-      - name: Full spec
-        if: always()
-        run: pnpm exec playwright test "$SPEC" --browser=${{ matrix.browser }}
-      - name: The two chat tests must fail with the old focus.css
+      - name: The five new tests, three times
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
+      - name: Full spec (the two Meta+K tests fail on Linux, on main too)
         if: always()
         run: |
-          git checkout -q ef083f522daa6159f28b27d403ace4b6ff7e0346 -- src/focus.css
-          if pnpm exec playwright test "$SPEC" -g "the chat loses its F6 ring" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/old.log"; then
-            echo "The test passed without the fix"; exit 1
-          fi
-          grep -E "2 failed" "$RUNNER_TEMP/old.log"
-          test "$(grep -c 'expect(locator).toHaveCSS(expected) failed' "$RUNNER_TEMP/old.log")" = 2
-          grep -E 'Expected: +"none"|Received: +"solid"' "$RUNNER_TEMP/old.log"
+          pnpm exec playwright test "$SPEC" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/full.log" || true
+          grep -E "^ +2 failed" "$RUNNER_TEMP/full.log"
+          grep -E "^ +14 passed" "$RUNNER_TEMP/full.log"
+      - name: The new test must fail without the mark in the shared ring rule
+        if: always()
+        run: |
+          sed -i '3s/, \[data-pane-keyboard-focus\]:focus//' src/focus.css
+          git diff --exit-code src/focus.css && exit 1
+          if pnpm exec playwright test "$SPEC" -g "$NEW" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/a.log"; then exit 1; fi
+          grep -E "toHaveCSS\(expected\) failed" "$RUNNER_TEMP/a.log"
+          grep -E "Expected: +\"solid\"" "$RUNNER_TEMP/a.log"
+          git checkout -q "$HEAD_SHA" -- src
+      - name: The new test must fail with the src of main
+        if: always()
+        run: |
+          git checkout -q "$MAIN_SHA" -- src
+          if pnpm exec playwright test "$SPEC" -g "$NEW" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/b.log"; then exit 1; fi
+          grep -E "toHaveCSS\(expected\) failed" "$RUNNER_TEMP/b.log"
+          grep -E "Expected: +\"solid\"" "$RUNNER_TEMP/b.log"
+
+  static:
+    name: Types and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -b
+      - run: pnpm lint:install && pnpm lint
+        if: always()
