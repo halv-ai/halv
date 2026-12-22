@@ -1,0 +1,50 @@
+11:04:10 installed build pr
+11:04:10 ===== dunst
+11:04:11 dunst started pid [4590] in 0.9s
+11:04:20 dunst quit, processes left []
+11:04:21 dunst started pid [4757] in 0.3s
+11:04:29 version 1.12.1
+11:04:38 tabs ['Revisão ação', 'Tradução já'] ['b064fed7-032e-4a16-ad34-1f12e96792a2', 'da639165-2071-461a-b224-39da63a0b98c']
+11:04:43 shot /home/runner/work/_temp/qa-out/dunst/01-two-panes.png
+11:04:43 PASS the two tabs have different panes ""
+11:04:46 PASS approval banner: title and body with accents {"app": "halv", "title": "Antigravity aguarda sua aprovação", "body": "Revisão ação · Confirmação: posso executar a migração às 15h?", "id": 2}
+11:04:50 PASS the banner alone opens nothing {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": null, "window": "none"}
+11:04:50 PASS the server reports the click on banner 2 ""
+11:04:51 PASS hidden window: a click opens the pane of the banner {"got": {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}}
+11:04:55 PASS finished banner: title and body {"app": "halv", "title": "Antigravity terminou", "body": "Tradução já", "id": 3}
+11:04:56 PASS the mouse press reached this banner [["ActionInvoked", 2], ["ActionInvoked", 3]]
+11:04:57 PASS hidden window: a mouse press opens the pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:05:04 PASS two banners (newer first): each one names its tab ["Revisão ação · Confirmação: posso executar a migração às 15h?", "Tradução já · Confirmação: posso executar a migração às 15h?"]
+11:05:05 PASS the server reports the click on banner 5 ""
+11:05:06 PASS two banners (newer first): the first click opens only its pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:05:06 PASS two banners (newer first): the other banner stays, without a click [4, 5]
+11:05:09 PASS two banners (newer first): the window stays on that pane {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}
+11:05:11 PASS the server reports the click on banner 4 ""
+11:05:12 PASS two banners (newer first): the second click opens its own pane {"got": {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}}
+11:05:19 PASS two banners (older first): each one names its tab ["Revisão ação · Confirmação: posso executar a migração às 15h?", "Tradução já · Confirmação: posso executar a migração às 15h?"]
+11:05:20 PASS two banners (older first): the first click opens only its pane {"got": {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}}
+11:05:20 PASS two banners (older first): the other banner stays, without a click [6, 7]
+11:05:23 PASS two banners (older first): the window stays on that pane {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}
+11:05:25 PASS the server reports the click on banner 7 ""
+11:05:27 PASS two banners (older first): the second click opens its own pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:05:33 PASS clear (command): dunst reports it closed, not clicked [["NotificationClosed", 6], ["NotificationClosed", 7], ["NotificationClosed", 8]]
+11:05:37 PASS clear (command): nothing opens {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "none"}
+11:05:39 PASS the server reports the click on banner 9 ""
+11:05:40 PASS clear (command): the next banner still answers its click {"got": {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}}
+11:05:47 PASS clear (mouse): dunst reports it closed, not clicked [["ActionInvoked", 9], ["NotificationClosed", 9], ["NotificationClosed", 10]]
+11:05:51 PASS clear (mouse): nothing opens {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "none"}
+11:05:53 PASS the server reports the click on banner 11 ""
+11:05:54 PASS clear (mouse): the next banner still answers its click {"got": {"panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "tab": "Revisão ação", "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["b064fed7-032e-4a16-ad34-1f12e96792a2"], "focus": "b064fed7-032e-4a16-ad34-1f12e96792a2", "window": "front"}}
+11:06:03 PASS clear one of two: nothing opens ""
+11:06:03 PASS the server reports the click on banner 13 ""
+11:06:05 PASS clear one of two: the other one opens its pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:06:07 PASS the window is minimized ""
+11:06:10 PASS the server reports the click on banner 14 ""
+11:06:11 PASS minimized window: the click opens the pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:06:14 before {'panes': ['b064fed7-032e-4a16-ad34-1f12e96792a2'], 'tab': 'Revisão ação', 'focus': 'b064fed7-032e-4a16-ad34-1f12e96792a2', 'window': 'front'}
+11:06:14 shot /home/runner/work/_temp/qa-out/dunst/02-settings.png
+11:06:17 PASS the server reports the click on banner 15 ""
+11:06:18 PASS Settings open: the click opens the pane {"got": {"panes": ["da639165-2071-461a-b224-39da63a0b98c"], "tab": "Tradução já", "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["da639165-2071-461a-b224-39da63a0b98c"], "focus": "da639165-2071-461a-b224-39da63a0b98c", "window": "front"}}
+11:06:18 PASS no panic and no banner error in the app log []
+11:06:18 dunst SIGKILL [4757]
+11:06:21 SUMMARY 38 of 38 checks passed 
