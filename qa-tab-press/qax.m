@@ -1,6 +1,6 @@
 // Reads the accessibility tree of one process and sends real pointer and key events.
 //   dump <pid> | press <pid> <role|*> <regex> | front <pid> | who | perms
-//   move|click|dbl <x> <y> | text <string> | key <code> [cmd,shift,alt,ctrl]
+//   move|click|dbl|mid <x> <y> | drag <x1> <y1> <x2> <y2> <hold ms> | text <string> | key <code> [cmd,shift,alt,ctrl]
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 static NSString *S(id v) { return [v isKindOfClass:NSString.class] ? v : [v isKindOfClass:NSNumber.class] ? [v stringValue] : @""; }
@@ -40,6 +40,13 @@ int main(int n, char **a) { @autoreleasepool {
     int times = [c isEqual:@"click"] ? 1 : [c isEqual:@"dbl"] ? 2 : 0; if (times) usleep(200000);
     for (int i = 1; i <= times; i++) { mouse(kCGEventLeftMouseDown, to, i); usleep(50000); mouse(kCGEventLeftMouseUp, to, i); usleep(70000); }
     usleep(80000); return 0;
+  }
+  if ([c isEqual:@"drag"] && n > 6) {  // drag <x1> <y1> <x2> <y2> <hold ms>
+    CGPoint s = CGPointMake(atof(a[2]), atof(a[3])), to = CGPointMake(atof(a[4]), atof(a[5])), from = at();
+    for (int i = 1; i <= 12; i++) { mouse(kCGEventMouseMoved, CGPointMake(from.x + (s.x - from.x) * i / 12, from.y + (s.y - from.y) * i / 12), 0); usleep(10000); }
+    usleep(500000); mouse(kCGEventLeftMouseDown, s, 1); usleep(150000);
+    for (int i = 1; i <= 30; i++) { mouse(kCGEventLeftMouseDragged, CGPointMake(s.x + (to.x - s.x) * i / 30, s.y + (to.y - s.y) * i / 30), 1); usleep(20000); }
+    usleep(atoi(a[6]) * 1000); mouse(kCGEventLeftMouseUp, to, 1); usleep(80000); return 0;
   }
   if ([c isEqual:@"mid"] && n > 3) {
     CGPoint to = CGPointMake(atof(a[2]), atof(a[3])); mouse(kCGEventMouseMoved, to, 0); usleep(200000);

@@ -374,8 +374,70 @@ def after():
     r = next(x for x in tabs() if "dev server" in names(x)); pointer("mid", r, .3); time.sleep(2); snap("middle-button"); check("the middle button closes the tab", titles() == [conv], titles()); alive("fix")
 
 
+# --- a drag of a tab in the real app (PR 429)
+S, DRAFT = "qa-shell", "QA3036-DRAFT keep me"
+def order(t=None): return [(r["title"] or r["desc"]) for r in sorted(tabs(t), key=lambda r: r["x"])]
+def window(t=None): return next(([r["x"], r["y"], r["w"], r["h"]] for r in (tree() if t is None else t) if r["role"] == "AXWindow" and r["w"] > 300), None)
+def rect(title): return wait(lambda: next((r for r in tabs() if title in names(r)), None), 15, "tab " + title)
+def spot(title, dx): r = rect(title); return r["x"] + r["w"] * dx, r["y"] + r["h"] / 2
+def close_spot(title):
+    r = next((r for r in tree() if r["role"] == "AXButton" and "Close tab " + title in names(r)), None)
+    if r: return r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+    r = rect(title); return r["x"] + r["w"] - 15, r["y"] + r["h"] / 2
+def drag(label, a, b, esc=False):
+    """Press, move and hold. The picture is taken while the button is down."""
+    global shots
+    front(); p = sp.Popen([BIN + "/qax", "drag", *("%.1f" % v for v in (*a, *b)), "3500"]); time.sleep(2.4); shots += 1
+    cmd("screencapture", "-x", "%s/%02d-%s-held.png" % (O, shots, label)); held = p.poll() is None
+    if esc: key(ESC)
+    p.wait(); time.sleep(1.5); return held, snap(label + "-released")
+def dragged(label, a, b, want, esc=False):
+    o0, s0, w0, c0, m0 = order(), on(), window(), convs(), rows()["messages"]; held, t = drag(re.sub(r"\W+", "-", label), a, b, esc); got = order(t)
+    check(label, got == want and held, {"before": o0, "after": got, "want": want, "picture while held": held})
+    same = {"no tab closed": sorted(got) == sorted(o0), "selected tab": [s0, on(t)], "window": [w0, window(t)], "conversations and messages": convs() == c0 and rows()["messages"] == m0}
+    check(label + ": nothing else changes", same["no tab closed"] and s0 == on(t) and w0 == window(t) and same["conversations and messages"], same)
+def pick(title): tab("^" + re.escape(title) + "$"); assert on() == title, "tab %s is not selected: %s" % (title, strip())
+def shell(n):
+    """The shell writes its process id and a variable that only this session has."""
+    pick(S); w = window(); front(); qax("click", w[0] + w[2] * .6, w[1] + w[3] * .5); time.sleep(.6); f = "%s/sh-%d" % (H, n)
+    qax("text", ("QAV=keep42; echo QA-SCROLLBACK; " if n == 0 else "") + "echo $$ $QAV > ~/sh-%d" % n); key(RETURN); time.sleep(2); return open(f).read().strip() if os.path.exists(f) else None
+def content(label, n, sh0):
+    got = shell(n); snap(label + "-terminal"); check(label + ": the terminal is the same shell session", got == sh0 and got.endswith("keep42"), [sh0, got])
+    pick(F); t = snap(label + "-first"); b = box(t); x = text(t); check(label + ": the first conversation keeps its messages and its draft", "QA fixture answer #1 to: " + F in x and L not in "\n".join(y for y in x.splitlines() if "answer" in y) and (b or {}).get("value") == DRAFT, (b or {}).get("value"))
+    pick(L); t = snap(label + "-second"); x = text(t); check(label + ": the second conversation keeps its messages", "QA fixture answer #1 to: " + L in x and not (box(t) or {}).get("value", "").startswith("QA3036"), (box(t) or {}).get("value"))
+def drags():
+    conv, term = setup(); r = rect(term); pointer("dbl", r, .3); time.sleep(.8); key(KA, "cmd"); qax("text", S); key(RETURN); time.sleep(1.5)
+    open_item("Text conversation"); send(L); wait(lambda: len(db("select 1 from messages where role='assistant'")) == 2, 90, "second answer"); time.sleep(3)
+    check("three tabs to start", order() == [F, S, L], order()); pick(F); fill(DRAFT); time.sleep(2); sh0 = shell(0); check("the shell of the terminal answers", bool(sh0) and sh0.endswith("keep42"), sh0); snap("start")
+    log("===== drag on the tab")
+    dragged("conversation not selected, to the end", spot(F, .3), spot(L, .85), [S, L, F])
+    dragged("terminal selected, to the end", spot(S, .3), spot(F, .85), [L, F, S])
+    dragged("terminal selected, to the start", spot(S, .3), spot(L, .15), [S, L, F])
+    pick(F); dragged("conversation selected, to the start", spot(F, .3), spot(S, .15), [F, S, L])
+    dragged("terminal not selected, to the end", spot(S, .3), spot(L, .85), [F, L, S])
+    content("after the drags", 1, sh0); o = order()
+    x, y = spot(S, .3); dragged("terminal dropped below the strip stays", (x, y), (x - 60, y + 300), o)
+    dragged("conversation drag cancelled with Escape", spot(F, .3), spot(S, .85), o, esc=True)
+    log("===== drag that starts on the close button"); pick(F)
+    x, y = close_spot(F); dragged("close button of the selected conversation, to another tab", (x, y), spot(S, .5), o)
+    dragged("close button of the selected conversation, to its own tab", close_spot(F), spot(F, .3), o); dragged("close button of the selected conversation, below the strip", (x, y), (x, y + 300), o)
+    x, y = close_spot(S); dragged("close button of the terminal not selected, to another tab", (x, y), spot(F, .5), o)
+    dragged("close button of the terminal not selected, to its own tab", close_spot(S), spot(S, .3), o); dragged("close button of the terminal not selected, below the strip", (x, y), (x, y + 300), o)
+    pick(S); dragged("close button of the selected terminal, to another tab", close_spot(S), spot(F, .5), o); dragged("close button of the conversation not selected, to another tab", close_spot(F), spot(S, .5), o)
+    log("===== after all drags"); content("after all drags", 2, sh0); x, y = spot(S, .3); drag("small-move", (x, y), (x + 6, y)); check("a press that moves 6 px is a click and opens the tab", on() == S and order() == o, strip())
+def drag_control(): put(DMG); drags(); alive("control")
+def drag_fix():
+    put(DMG); drags(); log("===== other actions, with three tabs")
+    pick(F); must("AXButton", "^Close tab " + L + "$"); time.sleep(2); snap("ax-close-second"); check("AXPress on the close button closes only its own tab, not the selected one", order() == [F, S] and on() == F, strip())
+    pick(S); pointer("dbl", rect(F), .3); time.sleep(.8); snap("conversation-rename"); key(KA, "cmd"); qax("text", "renamed chat"); key(RETURN); time.sleep(1.5); snap("conversation-renamed"); C = "renamed chat"
+    check("a double click renames a conversation tab", order() == [C, S] and C in [c[1] for c in convs()], [order(), convs()])
+    pointer("mid", rect(C), .3); time.sleep(2); snap("conversation-middle"); check("the middle button closes the conversation tab only", order() == [S], order()); r = reopen("conversation-back", C); check("Shift+Command+T opens it again", r["back"], r)
+    pick(C); front(); key(13, "cmd"); time.sleep(2.5); snap("conversation-command-w"); check("Command-W closes the conversation tab only", order() == [S], order()); r = reopen("conversation-back-2", C); check("Shift+Command+T opens it again after Command-W", r["back"], r)
+    o = order(); dragged("last drag before a restart", spot(o[0], .3), spot(o[1], .85), o[::-1]); want = order(); alive("fix"); quit_(); start("second start"); time.sleep(8); snap("second-start"); info("the order after a restart", {"before": want, "after": order(), "same": want == order()})
+
+
 os.makedirs(O, exist_ok=True)
-try: {"before": before, "after": after}[CASE]()
+try: {"before": before, "after": after, "drag_control": drag_control, "drag_fix": drag_fix}[CASE]()
 except Exception as e:
     traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:4000])
 time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
