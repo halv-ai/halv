@@ -917,8 +917,10 @@ export function DiffRail({
           title="Open diff rail"
           type="button"
         >
-          <span aria-hidden>◧</span>
-          <span>DIFF</span>
+          <span className="diff-rail-edge-label">
+            <span aria-hidden>◧</span>
+            <span>DIFF</span>
+          </span>
         </button>
       </aside>
     );

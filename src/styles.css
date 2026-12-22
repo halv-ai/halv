@@ -2895,13 +2895,19 @@ summary::marker {
   width: 100%;
   align-items: center;
   justify-content: center;
-  gap: 0.45rem;
   border: 0;
   background: transparent;
   color: rgb(var(--content-muted));
   font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
   font-size: var(--type-meta);
   letter-spacing: 0.16em;
+}
+
+/* WebKitGTK forces horizontal text on a button, so the label sets the direction. */
+.diff-rail-edge-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   text-orientation: mixed;
   writing-mode: vertical-rl;
 }

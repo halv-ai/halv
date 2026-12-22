@@ -58,6 +58,23 @@ test("diff rail collapsed", async ({ page }) => {
   await expect(surface).toHaveScreenshot("diff-rail-collapsed.png");
 });
 
+test("the collapsed rail keeps its label vertical when the browser forces horizontal buttons", async ({
+  page,
+}) => {
+  const surface = await openTerminalDiffFixture(page);
+  // The browser style sheet of WebKitGTK has this rule.
+  await page.addStyleTag({ content: "button { writing-mode: horizontal-tb !important; }" });
+
+  const button = surface.getByRole("button", { name: "Open diff rail" });
+  const rail = (await button.boundingBox())!;
+  for (const text of ["◧", "DIFF"]) {
+    const box = (await button.getByText(text, { exact: true }).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(rail.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
+    if (text === "DIFF") expect(box.height).toBeGreaterThan(box.width);
+  }
+});
+
 test("task routing starts compact and can be opened and closed", async ({ page }) => {
   const surface = await openTerminalDiffFixture(page);
   const openButton = surface.getByRole("button", { name: "Open task routing" });
