@@ -366,9 +366,12 @@ def ctrl_menu():
     for where, i, want in (("terminal", -1, "Terminal input"), ("composer", 0, "Message")):
         go(i); pointer("click", wait(lambda: find("AXTextArea", want), 20, want)); f0 = focused()
         for how in ("Escape", "Close button"):
-            click_item("menu-click-%s-%s" % (where, how)); o = settings_open(); (key(ESC) if how == "Escape" else must("AXButton", "^Close settings$")); time.sleep(1.5); f = visible(); snap("closed-%s-%s" % (where, how)); check("%s, %s: the item opens Settings and the focus comes back" % (where, how), o and not settings_open() and want in (f["focus"] or []), {"before": f0, "opened": o, "after": f})
+            click_item("menu-click-%s-%s" % (where, how)); o = settings_open(); (key(ESC) if how == "Escape" else pointer("click", wait(lambda: find("AXButton", "^Close$"), 10, "Close button"))); time.sleep(1.5); f = visible(); snap("closed-%s-%s" % (where, how)); check("%s, %s: the item opens Settings and the focus comes back" % (where, how), o and not settings_open() and want in (f["focus"] or []), {"before": f0, "opened": o, "after": f})
     go(-1); pointer("click", wait(lambda: find("AXTextArea", "Terminal input"), 20, "terminal input")); info("terminal: the default Cmd+B of the sidebar", got(11, "cmd"))
     quit_(); start("restored"); s = shoot(); check("no click after the start: Cmd+Comma opens Settings one time", s == [False, True], s); close_settings(); alive("ctrl")
+def menu():
+    """Only the menu part, for a run that has the other parts already."""
+    put(DMG); world(); terminal(); ctrl_menu(); quit_()
 def ctrl_film():
     # A film of the swap. It is evidence only; the checks above are the gate.
     try:
@@ -386,7 +389,7 @@ def ctrl():
 
 
 os.makedirs(O, exist_ok=True)
-try: {"before": before, "after": after, "ctrl": ctrl}[CASE]()
+try: {"before": before, "after": after, "ctrl": ctrl, "menu": menu}[CASE]()
 except Exception as e:
     traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:4000])
 time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
