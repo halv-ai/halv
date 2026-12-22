@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 4
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -35,19 +35,32 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - name: With the fix, three times
-        run: pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
+        run: |
+          pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
+          QA_SHOT=shots/after-${{ matrix.browser }} pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }}
       - name: Without the fix, the new test must fail
         if: always()
         run: |
-          git show HEAD~3:src/components/ChatComposer.tsx > src/components/ChatComposer.tsx
+          git show 2ccbe05ae600b7a1559e330754b54cf9a569150a:src/components/ChatComposer.tsx > src/components/ChatComposer.tsx
           git diff --stat
           if pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3 2>&1 | tee before.log; then
             echo "The test passed without the fix"; exit 1
           fi
           grep -q "toBeFocused" before.log
+          grep -E "Locator:|^ +> [0-9]+ \|" before.log
+          grep -Fq 'data-tab-rename-input' before.log
+          QA_SHOT=shots/before-${{ matrix.browser }} pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }}
+          pnpm exec playwright test tests/visual/workspace-strip-polish.visual.spec.ts -g "an older Linux version saved" --browser=${{ matrix.browser }} || echo "strip-polish fails on the base too"
           git checkout src/components/ChatComposer.tsx
       - name: Behavior tests of shell tabs, rename and launcher with the fix
         if: always()
         run: |
           git checkout src/components/ChatComposer.tsx
           pnpm exec playwright test "$SPEC" tests/visual/workspace-strip-polish.visual.spec.ts tests/visual/workspace-launcher.visual.spec.ts --browser=${{ matrix.browser }} --ignore-snapshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: shots-${{ matrix.browser }}
+          path: |
+            shots
+            before.log

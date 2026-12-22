@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 import {
   activeTab,
+  openFromSearch,
   skipFixtureAdoption,
   strip,
   stripTab,
@@ -443,16 +444,19 @@ test("a double click on a conversation tab that is not active keeps the focus in
       hold,
     );
   await openShellTabs(page);
-  await newShellTab(page);
-  const conversation = stripTab(page, "Audit agent refactor");
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await openFromSearch(page, "release verification", "Release checklist", { focusTarget: composer });
+  const conversation = stripTab(page, "Release checklist");
+  await expect(conversation).toHaveAttribute("data-tab-kind", "chat");
+  await newShellTab(page);
+  await expect(composer).toBeHidden();
 
   // One click puts the focus in the composer.
   await conversation.click();
   await expect(composer).toBeFocused();
 
   await stripTab(page, "Terminal 1").click();
-  await expect(composer).toHaveCount(0);
+  await expect(composer).toBeHidden();
   const box = (await conversation.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await holdFrames(true);
@@ -469,6 +473,11 @@ test("a double click on a conversation tab that is not active keeps the focus in
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
   });
+  if (process.env.QA_SHOT) {
+    await page.keyboard.type("Agent store");
+    await page.screenshot({ path: `${process.env.QA_SHOT}.png` });
+    return;
+  }
   await expect(input).toBeFocused();
   await page.keyboard.type("Agent store");
   await expect(input).toHaveValue("Agent store");
