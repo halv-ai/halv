@@ -1,0 +1,1156 @@
+[
+ {
+  "case": "retry",
+  "check": "installed 1.12.1",
+  "ok": null,
+  "got": {
+   "version": "1.12.1",
+   "copied by": "Finder",
+   "replaced an installed app": false,
+   "quarantine": "0083;6b2a3869;Safari;8D3B0E52-0000-4000-8000-001797929065"
+  }
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "template rows",
+  "ok": null,
+  "got": {
+   "projects": [
+    [
+     1,
+     "alpha",
+     "/private/tmp/qa/h/alpha"
+    ]
+   ],
+   "conversations": [
+    [
+     "a5406b72-4776-4889-9844-602dc378461f",
+     "QA2965-RETRY",
+     1,
+     "QA2965-RETRY"
+    ]
+   ],
+   "messages": [],
+   "held_queues": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill while the CLI starts: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill after the CLI has FIRST: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [],
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [],
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 60 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [],
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [],
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 110 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 160 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 230 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 320 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 450 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: the queue is held on open, nothing is sent",
+  "ok": true,
+  "got": {
+   "ui": {
+    "queue": [
+     "QA2965-FIRST",
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: state after SIGKILL",
+  "ok": null,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": "",
+   "prompts": []
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: FIRST, RETRY and TAIL are there once each and in order",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST"
+   ],
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: the screen shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "queue": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "box": "",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: nothing is sent by itself",
+  "ok": true,
+  "got": {
+   "prompts": [],
+   "history before": [
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-AFTER",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "retry",
+  "check": "kill 700 ms after Return: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "retry",
+  "check": "no crash report of Halv",
+  "ok": true,
+  "got": []
+ }
+]

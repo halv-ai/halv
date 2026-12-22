@@ -1,0 +1,149 @@
+[08:11:14] INFO installed 1.11.0 | {"version": "1.11.0", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a3096;Safari;8D3B0E52-0000-4000-8000-001797927062"}
+[08:11:14] PASS the profile is made by 1.11.0 | "1.11.0"
+[08:12:15] open: 124 timeout
+[08:12:18] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[08:12:28] start pid 1649 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/4646A18B-32F0-488A-BCD4-B5FC833181AA/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[08:12:29] press AXButton | Choose my first task → | 0
+[08:12:30] press AXButton | No thanks | 0
+[08:12:32] press AXButton | I'll start with my own question | 0
+[08:12:34] press AXButton | New project | 0
+[08:12:46] press AXButton | Open | 0
+[08:12:50] project added: True
+[08:12:51] press AXButton | Text conversation Choose the agent and model as you write | 0
+[08:13:04] press AXPopUpButton | New tab | 0
+[08:13:05] press AXMenuItem | Text conversation | 0
+[08:13:29] composer after the failure {'queue': ['QUEUED'], 'box': 'QA2965-FIRST', 'held': True, 'running': False}
+[08:13:37] INFO old screen | {"queue": ["QUEUED"], "box": "QA2965-RETRY", "held": true, "running": false}
+[08:13:37] INFO old rows | {"projects": [[1, "alpha", "/private/tmp/qa/h/alpha"]], "conversations": [["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "QA2965-HELLO keep this history", 1, ""], ["78a8323f-c771-44ed-9572-f577be0eba20", "QA2965-FIRST", 1, "QA2965-RETRY"]], "messages": [["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "user", "QA2965-HELLO keep this history"], ["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "assistant", "QA fixture answer #1 to: QA2965-HELLO keep this history"], ["78a8323f-c771-44ed-9572-f577be0eba20", "user", "QA2965-FIRST"], ["78a8323f-c771-44ed-9572-f577be0eba20", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]], "held_queues": [["78a8323f-c771-44ed-9572-f577be0eba20", ["QA2965-TAIL"]]]}
+[08:13:37] PASS 1.11.0 leaves a held queue and a draft to carry over | ""
+[08:13:39] PASS Command-Q ends the app | ""
+[08:13:40] PASS the quit of 1.11.0 keeps the rows | ""
+[08:14:00] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": true, "quarantine": "0083;6b2a3134;Safari;8D3B0E52-0000-4000-8000-001797927220"}
+[08:14:00] PASS the update replaces the installed app | "1.12.1"
+[08:15:00] open: 124 timeout
+[08:15:02] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[08:15:12] first start of 1.12.1 pid 5092 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/2A165960-37E4-4F19-A225-74DEF4ECBF1E/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[08:15:21] PASS the update keeps projects | [[1, "alpha", "/private/tmp/qa/h/alpha"]]
+[08:15:21] PASS the update keeps conversations | [["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "QA2965-HELLO keep this history", 1, ""], ["78a8323f-c771-44ed-9572-f577be0eba20", "QA2965-FIRST", 1, "QA2965-RETRY"]]
+[08:15:21] PASS the update keeps messages | [["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "user", "QA2965-HELLO keep this history"], ["5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7", "assistant", "QA fixture answer #1 to: QA2965-HELLO keep this history"], ["78a8323f-c771-44ed-9572-f577be0eba20", "user", "QA2965-FIRST"], ["78a8323f-c771-44ed-9572-f577be0eba20", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]]
+[08:15:21] PASS the update keeps held_queues | [["78a8323f-c771-44ed-9572-f577be0eba20", ["QA2965-TAIL"]]]
+[08:15:21] PASS integrity_check | ""
+[08:15:21] PASS no automatic send after the update | []
+[08:15:21] PASS 1.12.1 shows the same queue and draft | {"old": {"queue": ["QUEUED"], "box": "QA2965-RETRY", "held": true, "running": false}, "new": {"queue": ["QUEUED"], "box": "QA2965-RETRY", "held": true, "running": false}}
+[08:15:21] PASS 1.12.1 shows the project and the same tabs | {"old": ["QA2965-HELLO keep this history", "QA2965-FIRST"], "new": ["QA2965-HELLO keep this history", "QA2965-FIRST"]}
+[08:15:32] press failed: AXButton ^System not found
+[08:15:32] FAIL Settings shows version 1.12.1 | null
+[08:15:34] INFO tab of the held queue | ["QA2965-FIRST", "QA2965-FIRST", "1"]
+[08:15:34] press AXRadioButton | QA2965-HELLO keep this history | 0
+[08:15:38] FAIL 1.12.1 shows the old message and its answer | ""
+[08:15:38] press AXRadioButton | QA2965-FIRST | 0
+Traceback (most recent call last):
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 322, in <module>
+    try: {"fresh": fresh, "upgrade": upgrade, "retry": retry, "tabs": tabs_case, "notify": notify}[CASE]()
+         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 246, in upgrade
+    cid = r1["held_queues"][0][0]; must("AXRadioButton", next(n for n in titles() if "HELLO" not in n)); time.sleep(2); drain(cid, "Retry after the update", old, state(cid))
+                                                                                                                        ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 204, in drain
+    if d: want = q[:i] + [d] + q[i:]; send()
+                                      ~~~~^^
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 161, in send
+    def send(s="", clear=False): fill(s, clear); key(RETURN)
+                                 ~~~~^^^^^^^^^^
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 158, in fill
+    b = wait(box, 30, "composer"); pointer("click", b)
+  File "/Users/runner/work/halv/halv/qa-signed/drive.py", line 27, in wait
+    raise AssertionError("no %s within %d s" % (what, t))
+AssertionError: no composer within 30 s
+[08:16:12] FAIL the case finished | "no composer within 30 s"
+[08:16:12] text on the screen:
+Halv
+Halv
+Halv
+Conversation navigation
+Conversation navigation
+New task
+Collapse sidebar
+Collapse sidebar
+New project
+Search conversations
+Search conversations
+Search
+Conversations
+Conversations
+Projects
+2
+Projects
+Projects
+Projects
+alpha
+alpha
+alpha
+main
+main
+main
+Tab bar
+Tab bar
+Tabs in main
+Tabs in main
+New tab
+New tab
+Review changes
+Review changes
+0
+Commands
+Commands
+Workspace and application menu
+Workspace and application menu
+0
+Conversation
+Conversation
+ALPHA
+main primary
+2
+main
+primary
+Start an agent, a terminal or a text conversation in this workspace.
+Start in main
+Start in main
+Claude Code Agent in a new tab ⌥⌘T
+Antigravity Agent in a new tab
+Terminal Empty shell in a new tab ⌘T
+Text conversation Choose the agent and model as you write
+Terminal panel
+Terminal panel
+Status bar
+Status bar
+Claude usage: —
+Claude usage: —
+Refresh usage
+Refresh usage
+Tracking savings
+Memory 117 MB, 0 terminals
+Memory 117 MB, 0 terminals
+[08:16:16] PASS no crash report of Halv | []
+
+SUMMARY upgrade
+  INFO installed 1.11.0
+  PASS the profile is made by 1.11.0
+  INFO old screen
+  INFO old rows
+  PASS 1.11.0 leaves a held queue and a draft to carry over
+  PASS Command-Q ends the app
+  PASS the quit of 1.11.0 keeps the rows
+  INFO installed 1.12.1
+  PASS the update replaces the installed app
+  PASS the update keeps projects
+  PASS the update keeps conversations
+  PASS the update keeps messages
+  PASS the update keeps held_queues
+  PASS integrity_check
+  PASS no automatic send after the update
+  PASS 1.12.1 shows the same queue and draft
+  PASS 1.12.1 shows the project and the same tabs
+  FAIL Settings shows version 1.12.1
+  INFO tab of the held queue
+  FAIL 1.12.1 shows the old message and its answer
+  FAIL the case finished
+  PASS no crash report of Halv
+RESULT upgrade: 14 pass, 3 fail

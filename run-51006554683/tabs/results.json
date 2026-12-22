@@ -1,0 +1,358 @@
+[
+ {
+  "case": "tabs",
+  "check": "installed 1.12.1",
+  "ok": null,
+  "got": {
+   "version": "1.12.1",
+   "copied by": "Finder",
+   "replaced an installed app": false,
+   "quarantine": "0083;6b2a3315;Safari;8D3B0E52-0000-4000-8000-001797927701"
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "one: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 1"
+   ],
+   "want": [
+    "Antigravity 1"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "one: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 1"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "two: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 1",
+    "Antigravity 2"
+   ],
+   "want": [
+    "Antigravity 1",
+    "Antigravity 2"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "two: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "closed-first: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2"
+   ],
+   "want": [
+    "Antigravity 2"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "closed-first: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "new-after-close: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 1"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 1"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "new-after-close: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "restarted: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 1"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 1"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "restarted: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "new-after-restart: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 1",
+    "Antigravity 3"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 1",
+    "Antigravity 3"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "new-after-restart: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "reuse: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "renamed: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2"
+   ],
+   "want": [
+    "Antigravity 2"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "renamed: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-new: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-new: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-restarted: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-restarted: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-restarted-new: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 3",
+    "Antigravity 4"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 3",
+    "Antigravity 4"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "renamed-restarted-new: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "renamed: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "alone-renamed: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2"
+   ],
+   "want": [
+    "Antigravity 2"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "alone-renamed: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "alone-restarted: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2"
+   ],
+   "want": [
+    "Antigravity 2"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "alone-restarted: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "alone-restarted-new: tab names",
+  "ok": true,
+  "got": {
+   "got": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ],
+   "want": [
+    "Antigravity 2",
+    "Antigravity 3"
+   ]
+  }
+ },
+ {
+  "case": "tabs",
+  "check": "alone-restarted-new: no name twice",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "case": "tabs",
+  "check": "alone: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "tabs",
+  "check": "no crash report of Halv",
+  "ok": true,
+  "got": []
+ }
+]

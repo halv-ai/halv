@@ -1,0 +1,69 @@
+Credential profile backfill could not read keychain account chatgpt-app-tokens.
+Credential profile backfill could not read keychain account openai-api-key.
+Credential profile backfill could not read keychain account anthropic-api-key.
+rtk state: removed 0 stale directories
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+app update: the check failed: error sending request for url (https://github.com/halv-ai/halv/releases/latest/download/latest.json)
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…panel:global tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…v1:project:1 tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…ce:primary-1 tabs=0 splits=0 panes=0
+app update: the check failed: error sending request for url (https://github.com/halv-ai/halv/releases/latest/download/latest.json)
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…0ba321e0b4b7 tabs=0 splits=0 panes=0
+Automatic memory generation failed for 5e3b9e11-bf2e-4351-8beb-0ba321e0b4b7: Halv Engine is off
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…ce:primary-1 tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…f577be0eba20 tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Could not refresh the price table: request failed: error sending request for url (https://api.halv.ai/v1/prices)
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+failed to run tray action: unknown tray action
+rtk state: removed 0 stale directories
+Credential profile backfill could not read keychain account chatgpt-app-tokens.
+Credential profile backfill could not read keychain account openai-api-key.
+Credential profile backfill could not read keychain account anthropic-api-key.
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…f577be0eba20 tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+app update: the check failed: error sending request for url (https://github.com/halv-ai/halv/releases/latest/download/latest.json)
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+terminal-restore write scope=…f577be0eba20 tabs=0 splits=0 panes=0
+Ignoring stored ChatGPT tokens during auth_get_bearer: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Could not refresh the price table: request failed: error sending request for url (https://api.halv.ai/v1/prices)
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.
+Ignoring stored ChatGPT tokens during auth_status: Failed to read keychain entry Halv/chatgpt-app-tokens: Platform secure storage failure: A default keychain could not be found.

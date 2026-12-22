@@ -1,0 +1,148 @@
+[
+ {
+  "case": "fresh",
+  "check": "sha256",
+  "ok": null,
+  "got": "6d609601eea9ef8b55ae41a65952bf4223924866c4b82f88939b392c49269048  /Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg"
+ },
+ {
+  "case": "fresh",
+  "check": "DMG: codesign",
+  "ok": true,
+  "got": "/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: valid on disk\n/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: satisfies its Designated Requirement"
+ },
+ {
+  "case": "fresh",
+  "check": "DMG: stapled ticket",
+  "ok": true,
+  "got": "Processing: /Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg\nThe validate action worked!"
+ },
+ {
+  "case": "fresh",
+  "check": "DMG: Gatekeeper",
+  "ok": true,
+  "got": "/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Pedro Villaca (5M27ARB5C9)"
+ },
+ {
+  "case": "fresh",
+  "check": "installed 1.12.1",
+  "ok": null,
+  "got": {
+   "version": "1.12.1",
+   "copied by": "Finder",
+   "replaced an installed app": false,
+   "quarantine": "0083;6b2a320c;Safari;8D3B0E52-0000-4000-8000-001797927436"
+  }
+ },
+ {
+  "case": "fresh",
+  "check": "the package is version 1.12.1",
+  "ok": true,
+  "got": "1.12.1"
+ },
+ {
+  "case": "fresh",
+  "check": "app: codesign",
+  "ok": true,
+  "got": "--prepared:/Applications/Halv.app/Contents/MacOS/halv-supervisor\n--validated:/Applications/Halv.app/Contents/MacOS/halv-supervisor\n--prepared:/Applications/Halv.app/Contents/MacOS/crux\n--validated:/Applications/Halv.app/Contents/MacOS/crux\n--prepared:/Applications/Halv.app/Contents/MacOS/rtk\n--validated:/Applications/Halv.app/Contents/MacOS/rtk\n/Applications/Halv.app: valid on disk\n/Applications/Halv.app: satisfies its Designated Requirement"
+ },
+ {
+  "case": "fresh",
+  "check": "app: Gatekeeper",
+  "ok": true,
+  "got": "/Applications/Halv.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Pedro Villaca (5M27ARB5C9)"
+ },
+ {
+  "case": "fresh",
+  "check": "app: stapled ticket",
+  "ok": true,
+  "got": "Processing: /Applications/Halv.app\nThe validate action worked!"
+ },
+ {
+  "case": "fresh",
+  "check": "app: team 5M27ARB5C9",
+  "ok": true,
+  "got": "Executable=/Applications/Halv.app/Contents/MacOS/halv\nIdentifier=ai.halv.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=370487 flags=0x10000(runtime) hashes=11567+7 location=embedded\nSignature size=8976\nAuthority=Developer ID Application: Pedro Villaca (5M27ARB5C9)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 22, 2026 at 7:03:56 AM\nNotarization Ticket=stapled\nInfo.plist entries=17\nTeamIdentifier=5M27ARB5C9\nRuntime Version=15.5.0\nSealed Resources version=2 rules=13 files=7045\nInternal requirements count=1 size=172"
+ },
+ {
+  "case": "fresh",
+  "check": "the first launch opens after the Gatekeeper prompt",
+  "ok": true,
+  "got": {
+   "prompt": true,
+   "path": "/private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/D7BBAC32-6850-477F-BE99-6FCC1295DCA3/d/Halv.app/Contents/MacOS/halv"
+  }
+ },
+ {
+  "case": "fresh",
+  "check": "the first Send gets its answer on the screen",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "first Send: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "a terminal opens in a tab",
+  "ok": true,
+  "got": [
+   "QA2965-FIRST",
+   "Terminal 1"
+  ]
+ },
+ {
+  "case": "fresh",
+  "check": "the terminal runs a command",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "the same process still runs 45 s later",
+  "ok": true,
+  "got": [
+   1992,
+   1992
+  ]
+ },
+ {
+  "case": "fresh",
+  "check": "Settings shows version 1.12.1",
+  "ok": false,
+  "got": null
+ },
+ {
+  "case": "fresh",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "a second start keeps the history",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "second start: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "fresh",
+  "check": "no crash report of Halv",
+  "ok": true,
+  "got": []
+ }
+]

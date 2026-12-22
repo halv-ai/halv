@@ -1,0 +1,255 @@
+[08:44:38] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a3869;Safari;8D3B0E52-0000-4000-8000-001797929065"}
+[08:45:40] open: 124 timeout
+[08:45:41] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[08:45:50] start pid 1868 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[08:45:50] press AXButton | Choose my first task → | 0
+[08:45:52] press AXButton | No thanks | 0
+[08:45:53] press AXButton | I'll start with my own question | 0
+[08:45:55] press AXButton | New project | 0
+[08:46:06] press AXButton | Open | 0
+[08:46:10] project added: True
+[08:46:11] press AXButton | Text conversation Choose the agent and model as you write | 0
+[08:46:21] PASS Command-Q ends the app | ""
+[08:46:23] INFO template rows | {"projects": [[1, "alpha", "/private/tmp/qa/h/alpha"]], "conversations": [["a5406b72-4776-4889-9844-602dc378461f", "QA2965-RETRY", 1, "QA2965-RETRY"]], "messages": [], "held_queues": []}
+[08:46:23] ===== kill while the CLI starts
+[08:46:24] open: 0 
+[08:46:32] kill while the CLI starts pid 4231 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:46:37] PASS kill while the CLI starts: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:46:44] SIGKILL 4231
+[08:46:46] INFO kill while the CLI starts: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:46:46] open: 0 
+[08:46:54] kill while the CLI starts again pid 4917 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:47:03] PASS kill while the CLI starts: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:47:03] PASS kill while the CLI starts: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:47:03] PASS kill while the CLI starts: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:47:03] PASS kill while the CLI starts: integrity_check | ""
+[08:47:14] PASS kill while the CLI starts: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:47:14] PASS kill while the CLI starts: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:47:14] PASS kill while the CLI starts: the app is still running | ""
+[08:47:15] PASS Command-Q ends the app | ""
+[08:47:17] ===== kill after the CLI has FIRST
+[08:47:18] open: 0 
+[08:47:26] kill after the CLI has FIRST pid 5975 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:47:30] PASS kill after the CLI has FIRST: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:47:35] SIGKILL 5975
+[08:47:37] INFO kill after the CLI has FIRST: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": ["QA2965-FIRST"]}
+[08:47:37] open: 0 
+[08:47:45] kill after the CLI has FIRST again pid 6486 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:47:54] PASS kill after the CLI has FIRST: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:47:54] PASS kill after the CLI has FIRST: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:47:54] PASS kill after the CLI has FIRST: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:47:54] PASS kill after the CLI has FIRST: integrity_check | ""
+[08:48:05] PASS kill after the CLI has FIRST: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:48:05] PASS kill after the CLI has FIRST: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:48:05] PASS kill after the CLI has FIRST: the app is still running | ""
+[08:48:06] PASS Command-Q ends the app | ""
+[08:48:08] ===== kill 60 ms after Return
+[08:48:10] open: 0 
+[08:48:17] kill 60 ms after Return pid 7482 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:48:22] PASS kill 60 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:48:25] SIGKILL 60 ms after the start of Return
+[08:48:26] INFO kill 60 ms after Return: state after SIGKILL | {"history": [], "queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:48:26] open: 0 
+[08:48:34] kill 60 ms after Return again pid 8249 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:48:43] PASS kill 60 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": [], "queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:48:43] PASS kill 60 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:48:43] PASS kill 60 ms after Return: nothing is sent by itself | {"prompts": [], "history before": []}
+[08:48:43] PASS kill 60 ms after Return: integrity_check | ""
+[08:48:54] PASS kill 60 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:48:54] PASS kill 60 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:48:54] PASS kill 60 ms after Return: the app is still running | ""
+[08:48:55] PASS Command-Q ends the app | ""
+[08:48:56] ===== kill 110 ms after Return
+[08:48:58] open: 0 
+[08:49:06] kill 110 ms after Return pid 9302 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:49:10] PASS kill 110 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:49:13] SIGKILL 110 ms after the start of Return
+[08:49:15] INFO kill 110 ms after Return: state after SIGKILL | {"history": [], "queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:49:15] open: 0 
+[08:49:23] kill 110 ms after Return again pid 9703 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:49:33] PASS kill 110 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": [], "queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:49:33] PASS kill 110 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:49:33] PASS kill 110 ms after Return: nothing is sent by itself | {"prompts": [], "history before": []}
+[08:49:33] PASS kill 110 ms after Return: integrity_check | ""
+[08:49:44] PASS kill 110 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:49:44] PASS kill 110 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:49:44] PASS kill 110 ms after Return: the app is still running | ""
+[08:49:45] PASS Command-Q ends the app | ""
+[08:49:46] ===== kill 160 ms after Return
+[08:49:48] open: 0 
+[08:49:55] kill 160 ms after Return pid 10836 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:50:00] PASS kill 160 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:50:03] SIGKILL 160 ms after the start of Return
+[08:50:04] INFO kill 160 ms after Return: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:50:04] open: 0 
+[08:50:12] kill 160 ms after Return again pid 11474 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:50:21] PASS kill 160 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:50:21] PASS kill 160 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:50:21] PASS kill 160 ms after Return: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:50:21] PASS kill 160 ms after Return: integrity_check | ""
+[08:50:32] PASS kill 160 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:50:32] PASS kill 160 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:50:32] PASS kill 160 ms after Return: the app is still running | ""
+[08:50:33] PASS Command-Q ends the app | ""
+[08:50:34] ===== kill 230 ms after Return
+[08:50:36] open: 0 
+[08:50:43] kill 230 ms after Return pid 12560 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:50:48] PASS kill 230 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:50:51] SIGKILL 230 ms after the start of Return
+[08:50:53] INFO kill 230 ms after Return: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:50:53] open: 0 
+[08:51:00] kill 230 ms after Return again pid 12970 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:51:09] PASS kill 230 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:51:09] PASS kill 230 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:51:09] PASS kill 230 ms after Return: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:51:09] PASS kill 230 ms after Return: integrity_check | ""
+[08:51:20] PASS kill 230 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:51:20] PASS kill 230 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:51:20] PASS kill 230 ms after Return: the app is still running | ""
+[08:51:21] PASS Command-Q ends the app | ""
+[08:51:22] ===== kill 320 ms after Return
+[08:51:24] open: 0 
+[08:51:31] kill 320 ms after Return pid 14004 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:51:36] PASS kill 320 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:51:39] SIGKILL 320 ms after the start of Return
+[08:51:41] INFO kill 320 ms after Return: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:51:41] open: 0 
+[08:51:48] kill 320 ms after Return again pid 14715 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:51:57] PASS kill 320 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:51:57] PASS kill 320 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:51:57] PASS kill 320 ms after Return: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:51:57] PASS kill 320 ms after Return: integrity_check | ""
+[08:52:08] PASS kill 320 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:52:08] PASS kill 320 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:52:08] PASS kill 320 ms after Return: the app is still running | ""
+[08:52:09] PASS Command-Q ends the app | ""
+[08:52:11] ===== kill 450 ms after Return
+[08:52:12] open: 0 
+[08:52:20] kill 450 ms after Return pid 15926 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:52:24] PASS kill 450 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:52:27] SIGKILL 450 ms after the start of Return
+[08:52:29] INFO kill 450 ms after Return: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:52:29] open: 0 
+[08:52:37] kill 450 ms after Return again pid 16402 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:52:46] PASS kill 450 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:52:46] PASS kill 450 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:52:46] PASS kill 450 ms after Return: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:52:46] PASS kill 450 ms after Return: integrity_check | ""
+[08:52:56] PASS kill 450 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:52:56] PASS kill 450 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:52:56] PASS kill 450 ms after Return: the app is still running | ""
+[08:52:57] PASS Command-Q ends the app | ""
+[08:52:59] ===== kill 700 ms after Return
+[08:53:01] open: 0 
+[08:53:08] kill 700 ms after Return pid 17668 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:53:12] PASS kill 700 ms after Return: the queue is held on open, nothing is sent | {"ui": {"queue": ["QA2965-FIRST", "QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "prompts": []}
+[08:53:16] SIGKILL 700 ms after the start of Return
+[08:53:18] INFO kill 700 ms after Return: state after SIGKILL | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": "", "prompts": []}
+[08:53:18] open: 0 
+[08:53:25] kill 700 ms after Return again pid 18430 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/0A67F2CB-D0A5-4B32-80F6-8C85FB733B34/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:53:34] PASS kill 700 ms after Return: FIRST, RETRY and TAIL are there once each and in order | {"history": ["QA2965-FIRST"], "queue": ["QA2965-RETRY", "QA2965-TAIL"], "draft": ""}
+[08:53:34] PASS kill 700 ms after Return: the screen shows the same queue and draft | {"queue": ["QA2965-RETRY", "QA2965-TAIL"], "box": "", "held": true, "running": false}
+[08:53:34] PASS kill 700 ms after Return: nothing is sent by itself | {"prompts": [], "history before": ["QA2965-FIRST"]}
+[08:53:34] PASS kill 700 ms after Return: integrity_check | ""
+[08:53:45] PASS kill 700 ms after Return: the next Send reaches the CLI once each and in order | {"got": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"]}
+[08:53:45] PASS kill 700 ms after Return: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-AFTER", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[08:53:45] PASS kill 700 ms after Return: the app is still running | ""
+[08:53:46] PASS Command-Q ends the app | ""
+[08:53:52] PASS no crash report of Halv | []
+
+SUMMARY retry
+  INFO installed 1.12.1
+  PASS Command-Q ends the app
+  INFO template rows
+  PASS kill while the CLI starts: the queue is held on open, nothing is sent
+  INFO kill while the CLI starts: state after SIGKILL
+  PASS kill while the CLI starts: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill while the CLI starts: the screen shows the same queue and draft
+  PASS kill while the CLI starts: nothing is sent by itself
+  PASS kill while the CLI starts: integrity_check
+  PASS kill while the CLI starts: the next Send reaches the CLI once each and in order
+  PASS kill while the CLI starts: history holds each message once, the queue and the draft are empty
+  PASS kill while the CLI starts: the app is still running
+  PASS Command-Q ends the app
+  PASS kill after the CLI has FIRST: the queue is held on open, nothing is sent
+  INFO kill after the CLI has FIRST: state after SIGKILL
+  PASS kill after the CLI has FIRST: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill after the CLI has FIRST: the screen shows the same queue and draft
+  PASS kill after the CLI has FIRST: nothing is sent by itself
+  PASS kill after the CLI has FIRST: integrity_check
+  PASS kill after the CLI has FIRST: the next Send reaches the CLI once each and in order
+  PASS kill after the CLI has FIRST: history holds each message once, the queue and the draft are empty
+  PASS kill after the CLI has FIRST: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 60 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 60 ms after Return: state after SIGKILL
+  PASS kill 60 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 60 ms after Return: the screen shows the same queue and draft
+  PASS kill 60 ms after Return: nothing is sent by itself
+  PASS kill 60 ms after Return: integrity_check
+  PASS kill 60 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 60 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 60 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 110 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 110 ms after Return: state after SIGKILL
+  PASS kill 110 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 110 ms after Return: the screen shows the same queue and draft
+  PASS kill 110 ms after Return: nothing is sent by itself
+  PASS kill 110 ms after Return: integrity_check
+  PASS kill 110 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 110 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 110 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 160 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 160 ms after Return: state after SIGKILL
+  PASS kill 160 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 160 ms after Return: the screen shows the same queue and draft
+  PASS kill 160 ms after Return: nothing is sent by itself
+  PASS kill 160 ms after Return: integrity_check
+  PASS kill 160 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 160 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 160 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 230 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 230 ms after Return: state after SIGKILL
+  PASS kill 230 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 230 ms after Return: the screen shows the same queue and draft
+  PASS kill 230 ms after Return: nothing is sent by itself
+  PASS kill 230 ms after Return: integrity_check
+  PASS kill 230 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 230 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 230 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 320 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 320 ms after Return: state after SIGKILL
+  PASS kill 320 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 320 ms after Return: the screen shows the same queue and draft
+  PASS kill 320 ms after Return: nothing is sent by itself
+  PASS kill 320 ms after Return: integrity_check
+  PASS kill 320 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 320 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 320 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 450 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 450 ms after Return: state after SIGKILL
+  PASS kill 450 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 450 ms after Return: the screen shows the same queue and draft
+  PASS kill 450 ms after Return: nothing is sent by itself
+  PASS kill 450 ms after Return: integrity_check
+  PASS kill 450 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 450 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 450 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS kill 700 ms after Return: the queue is held on open, nothing is sent
+  INFO kill 700 ms after Return: state after SIGKILL
+  PASS kill 700 ms after Return: FIRST, RETRY and TAIL are there once each and in order
+  PASS kill 700 ms after Return: the screen shows the same queue and draft
+  PASS kill 700 ms after Return: nothing is sent by itself
+  PASS kill 700 ms after Return: integrity_check
+  PASS kill 700 ms after Return: the next Send reaches the CLI once each and in order
+  PASS kill 700 ms after Return: history holds each message once, the queue and the draft are empty
+  PASS kill 700 ms after Return: the app is still running
+  PASS Command-Q ends the app
+  PASS no crash report of Halv
+RESULT retry: 83 pass, 0 fail

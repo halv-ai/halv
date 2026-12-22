@@ -1,0 +1,121 @@
+[08:21:57] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a3315;Safari;8D3B0E52-0000-4000-8000-001797927701"}
+[08:21:57] ===== reuse
+[08:22:59] open: 124 timeout
+[08:23:00] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[08:23:10] start pid 1956 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[08:23:10] press AXButton | Choose my first task → | 0
+[08:23:12] press AXButton | No thanks | 0
+[08:23:13] press AXButton | I'll start with my own question | 0
+[08:23:14] press AXButton | New project | 0
+[08:23:26] press AXButton | Open | 0
+[08:23:30] project added: True
+[08:23:31] press AXButton | Antigravity Agent in a new tab | 0
+[08:23:39] PASS one: tab names | {"got": ["Antigravity 1"], "want": ["Antigravity 1"]}
+[08:23:39] PASS one: no name twice | ["Antigravity 1"]
+[08:23:39] press AXPopUpButton | New tab | 0
+[08:23:41] press AXMenuItem | Antigravity | 0
+[08:23:46] PASS two: tab names | {"got": ["Antigravity 1", "Antigravity 2"], "want": ["Antigravity 1", "Antigravity 2"]}
+[08:23:46] PASS two: no name twice | ["Antigravity 1", "Antigravity 2"]
+[08:23:54] press failed: AXButton ^(Close tab|Close|Stop and close|Close anyway|End session|Stop agent)$ not found
+[08:23:56] PASS closed-first: tab names | {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+[08:23:56] PASS closed-first: no name twice | ["Antigravity 2"]
+[08:23:56] press AXPopUpButton | New tab | 0
+[08:23:58] press AXMenuItem | Antigravity | 0
+[08:24:03] PASS new-after-close: tab names | {"got": ["Antigravity 2", "Antigravity 1"], "want": ["Antigravity 2", "Antigravity 1"]}
+[08:24:03] PASS new-after-close: no name twice | ["Antigravity 2", "Antigravity 1"]
+[08:24:04] PASS Command-Q ends the app | ""
+[08:24:06] open: 0 
+[08:24:15] restarted pid 4803 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:24:21] PASS restarted: tab names | {"got": ["Antigravity 2", "Antigravity 1"], "want": ["Antigravity 2", "Antigravity 1"]}
+[08:24:21] PASS restarted: no name twice | ["Antigravity 2", "Antigravity 1"]
+[08:24:21] press AXPopUpButton | New tab | 0
+[08:24:22] press AXMenuItem | Antigravity | 0
+[08:24:27] PASS new-after-restart: tab names | {"got": ["Antigravity 2", "Antigravity 1", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 1", "Antigravity 3"]}
+[08:24:27] PASS new-after-restart: no name twice | ["Antigravity 2", "Antigravity 1", "Antigravity 3"]
+[08:24:28] PASS reuse: the app is still running | ""
+[08:24:29] ===== renamed
+[08:24:31] open: 0 
+[08:24:39] start pid 5571 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:24:39] press AXButton | Choose my first task → | 0
+[08:24:41] press AXButton | No thanks | 0
+[08:24:42] press AXButton | I'll start with my own question | 0
+[08:24:43] press AXButton | New project | 0
+[08:24:55] press AXButton | Open | 0
+[08:24:59] project added: True
+[08:25:00] press AXButton | Antigravity Agent in a new tab | 0
+[08:25:16] PASS renamed: tab names | {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+[08:25:16] PASS renamed: no name twice | ["Antigravity 2"]
+[08:25:16] press AXPopUpButton | New tab | 0
+[08:25:18] press AXMenuItem | Antigravity | 0
+[08:25:23] PASS renamed-new: tab names | {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+[08:25:23] PASS renamed-new: no name twice | ["Antigravity 2", "Antigravity 3"]
+[08:25:24] PASS Command-Q ends the app | ""
+[08:25:26] open: 0 
+[08:25:35] renamed-restarted pid 7241 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:25:41] PASS renamed-restarted: tab names | {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+[08:25:41] PASS renamed-restarted: no name twice | ["Antigravity 2", "Antigravity 3"]
+[08:25:42] press AXPopUpButton | New tab | 0
+[08:25:43] press AXMenuItem | Antigravity | 0
+[08:25:48] PASS renamed-restarted-new: tab names | {"got": ["Antigravity 2", "Antigravity 3", "Antigravity 4"], "want": ["Antigravity 2", "Antigravity 3", "Antigravity 4"]}
+[08:25:48] PASS renamed-restarted-new: no name twice | ["Antigravity 2", "Antigravity 3", "Antigravity 4"]
+[08:25:48] PASS renamed: the app is still running | ""
+[08:25:50] ===== alone
+[08:25:52] open: 0 
+[08:25:59] start pid 7958 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:26:00] press AXButton | Choose my first task → | 0
+[08:26:01] press AXButton | No thanks | 0
+[08:26:03] press AXButton | I'll start with my own question | 0
+[08:26:04] press AXButton | New project | 0
+[08:26:16] press AXButton | Open | 0
+[08:26:20] project added: True
+[08:26:21] press AXButton | Antigravity Agent in a new tab | 0
+[08:26:37] PASS alone-renamed: tab names | {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+[08:26:37] PASS alone-renamed: no name twice | ["Antigravity 2"]
+[08:26:39] PASS Command-Q ends the app | ""
+[08:26:41] open: 0 
+[08:26:50] alone-restarted pid 9449 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E4682A5C-ADB5-46B5-A487-C7095FC159F7/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:26:56] PASS alone-restarted: tab names | {"got": ["Antigravity 2"], "want": ["Antigravity 2"]}
+[08:26:56] PASS alone-restarted: no name twice | ["Antigravity 2"]
+[08:26:56] press AXPopUpButton | New tab | 0
+[08:26:57] press AXMenuItem | Antigravity | 0
+[08:27:03] PASS alone-restarted-new: tab names | {"got": ["Antigravity 2", "Antigravity 3"], "want": ["Antigravity 2", "Antigravity 3"]}
+[08:27:03] PASS alone-restarted-new: no name twice | ["Antigravity 2", "Antigravity 3"]
+[08:27:03] PASS alone: the app is still running | ""
+[08:27:09] PASS no crash report of Halv | []
+
+SUMMARY tabs
+  INFO installed 1.12.1
+  PASS one: tab names
+  PASS one: no name twice
+  PASS two: tab names
+  PASS two: no name twice
+  PASS closed-first: tab names
+  PASS closed-first: no name twice
+  PASS new-after-close: tab names
+  PASS new-after-close: no name twice
+  PASS Command-Q ends the app
+  PASS restarted: tab names
+  PASS restarted: no name twice
+  PASS new-after-restart: tab names
+  PASS new-after-restart: no name twice
+  PASS reuse: the app is still running
+  PASS renamed: tab names
+  PASS renamed: no name twice
+  PASS renamed-new: tab names
+  PASS renamed-new: no name twice
+  PASS Command-Q ends the app
+  PASS renamed-restarted: tab names
+  PASS renamed-restarted: no name twice
+  PASS renamed-restarted-new: tab names
+  PASS renamed-restarted-new: no name twice
+  PASS renamed: the app is still running
+  PASS alone-renamed: tab names
+  PASS alone-renamed: no name twice
+  PASS Command-Q ends the app
+  PASS alone-restarted: tab names
+  PASS alone-restarted: no name twice
+  PASS alone-restarted-new: tab names
+  PASS alone-restarted-new: no name twice
+  PASS alone: the app is still running
+  PASS no crash report of Halv
+RESULT tabs: 33 pass, 0 fail

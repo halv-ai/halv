@@ -1,0 +1,252 @@
+{"cls": "", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "Halv", "value": "", "help": "", "d": 0, "enabled": 1, "role": "AXWindow", "subrole": "AXStandardWindow"}
+{"cls": "", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 1, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "Halv", "title": "", "value": "", "help": "", "d": 4, "enabled": 1, "role": "AXWebArea", "subrole": ""}
+{"cls": "flex h-screen flex-col overflow-hidden bg-surface-base text-content-primary", "w": 1024, "h": 681, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkMain"}
+{"cls": "w-20 flex-none pointer-events-none", "w": 0, "h": 0, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXEmptyGroup"}
+{"cls": "pointer-events-none text-xs font-semibold text-content-secondary", "w": 25, "h": 15, "x": 80, "focused": 0, "y": 33, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 25, "h": 14, "x": 80, "focused": 0, "y": 33, "desc": "", "title": "", "value": "Halv", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "chat-console-skip", "w": 1, "h": 1, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "Skip to composer", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "absolute inset-y-0 left-0 z-panel flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-[calc(260rem/14)] md:shadow-none", "w": 260, "h": 627, "x": 0, "focused": 0, "y": 56, "desc": "Conversation navigation", "title": "Conversation navigation", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkComplementary"}
+{"cls": "sidebar-control sidebar-new-chat", "w": 210, "h": 29, "x": 7, "focused": 0, "y": 63, "desc": "", "title": "New chat", "value": "", "help": "New chat · ⌘N", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "sidebar-control sidebar-icon-button", "w": 28, "h": 29, "x": 224, "focused": 0, "y": 63, "desc": "Collapse sidebar", "title": "Collapse sidebar", "value": "", "help": "Collapse sidebar", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "sidebar-control sidebar-new-chat sidebar-new-project mt-1 w-full", "w": 245, "h": 28, "x": 7, "focused": 0, "y": 95, "desc": "", "title": "New project", "value": "", "help": "New project", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "sidebar-search mt-2", "w": 245, "h": 28, "x": 7, "focused": 0, "y": 130, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "text-body text-content-primary placeholder:text-content-muted", "w": 245, "h": 28, "x": 7, "focused": 0, "y": 130, "desc": "Search conversations", "title": "Search conversations", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXTextField", "subrole": "AXSearchField"}
+{"cls": "", "w": 153, "h": 16, "x": 36, "focused": 0, "y": 136, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 43, "h": 16, "x": 36, "focused": 0, "y": 136, "desc": "", "title": "", "value": "Search", "help": "", "d": 10, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXGroup", "subrole": "AXEmptyGroup"}
+{"cls": "min-h-0 flex-1 overflow-y-auto px-2 pb-3 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:border-0 [&::-webkit-scrollbar-thumb]:bg-accent/50", "w": 259, "h": 522, "x": 0, "focused": 0, "y": 161, "desc": "Conversations", "title": "Conversations", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkNavigation"}
+{"cls": "sidebar-section-title", "w": 245, "h": 29, "x": 7, "focused": 0, "y": 169, "desc": "", "title": "Projects", "value": "2", "help": "", "d": 8, "enabled": 1, "role": "AXHeading", "subrole": ""}
+{"cls": "", "w": 46, "h": 14, "x": 13, "focused": 0, "y": 176, "desc": "", "title": "", "value": "Projects", "help": "", "d": 9, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "project-tree-root", "w": 0, "h": 0, "x": 0, "focused": 0, "y": 25, "desc": "Projects", "title": "Projects", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXOutline", "subrole": ""}
+{"cls": "project-tree-empty-title", "w": 219, "h": 20, "x": 20, "focused": 0, "y": 218, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 97, "h": 17, "x": 20, "focused": 0, "y": 219, "desc": "", "title": "", "value": "No projects yet", "help": "", "d": 9, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "project-tree-empty-body", "w": 219, "h": 35, "x": 20, "focused": 0, "y": 241, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 209, "h": 33, "x": 20, "focused": 0, "y": 242, "desc": "", "title": "", "value": "Add a folder or clone a repository. Its worktrees and agents show here.", "help": "", "d": 9, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "project-tree-empty-action", "w": 91, "h": 31, "x": 20, "focused": 0, "y": 287, "desc": "", "title": "Add folder...", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "project-tree-empty-action", "w": 138, "h": 31, "x": 20, "focused": 0, "y": 323, "desc": "", "title": "Clone from GitHub...", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl", "w": 764, "h": 41, "x": 260, "focused": 0, "y": 56, "desc": "Tab bar", "title": "Tab bar", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkRegion"}
+{"cls": "chat-console-trail", "w": 559, "h": 24, "x": 270, "focused": 0, "y": 64, "desc": "Conversation", "title": "Conversation", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 66, "h": 24, "x": 270, "focused": 0, "y": 64, "desc": "", "title": "No project", "value": "", "help": "Choose project", "d": 8, "enabled": 1, "role": "AXPopUpButton", "subrole": ""}
+{"cls": "", "w": 57, "h": 18, "x": 353, "focused": 0, "y": 67, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 57, "h": 15, "x": 353, "focused": 0, "y": 68, "desc": "", "title": "", "value": "New chat", "help": "", "d": 9, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "workspace-panel-toggle", "w": 33, "h": 33, "x": 836, "focused": 0, "y": 60, "desc": "Review changes", "title": "Review changes", "value": "0", "help": "Review changes", "d": 7, "enabled": 0, "role": "AXCheckBox", "subrole": "AXToggle"}
+{"cls": "workspace-command-button hidden shrink-0 sm:flex", "w": 105, "h": 28, "x": 875, "focused": 0, "y": 62, "desc": "Commands", "title": "Commands", "value": "", "help": "Open command palette · ⌘K", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "group/header-menu relative", "w": 27, "h": 26, "x": 987, "focused": 0, "y": 63, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": "AXDetails"}
+{"cls": "relative flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary", "w": 27, "h": 26, "x": 987, "focused": 0, "y": 63, "desc": "Workspace and application menu", "title": "Workspace and application menu", "value": "0", "help": "Workspace and application menu", "d": 8, "enabled": 1, "role": "AXDisclosureTriangle", "subrole": "AXSummary"}
+{"cls": "conversation-mode-stack", "w": 764, "h": 433, "x": 260, "focused": 0, "y": 96, "desc": "Conversation", "title": "Conversation", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkRegion"}
+{"cls": "text-mark font-semibold leading-none text-accent opacity-90", "w": 44, "h": 67, "x": 620, "focused": 0, "y": 219, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 44, "h": 67, "x": 620, "focused": 0, "y": 219, "desc": "", "title": "", "value": "½", "help": "", "d": 8, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "mt-5 text-lg font-semibold text-content-primary", "w": 145, "h": 25, "x": 569, "focused": 0, "y": 297, "desc": "", "title": "Start a conversation", "value": "2", "help": "", "d": 7, "enabled": 1, "role": "AXHeading", "subrole": ""}
+{"cls": "", "w": 146, "h": 19, "x": 569, "focused": 0, "y": 300, "desc": "", "title": "", "value": "Start a conversation", "help": "", "d": 8, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "mt-2 max-w-md text-sm leading-6 text-content-secondary", "w": 261, "h": 22, "x": 512, "focused": 0, "y": 328, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 260, "h": 16, "x": 512, "focused": 0, "y": 331, "desc": "", "title": "", "value": "Ask anything, or pin a standing goal with /goal", "help": "", "d": 8, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "rounded-full border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:border-accent/45 hover:bg-surface-raised hover:text-content-primary", "w": 124, "h": 34, "x": 437, "focused": 0, "y": 367, "desc": "", "title": "Explain this repo", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "rounded-full border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:border-accent/45 hover:bg-surface-raised hover:text-content-primary", "w": 142, "h": 34, "x": 567, "focused": 0, "y": 367, "desc": "", "title": "Review my changes", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "rounded-full border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:border-accent/45 hover:bg-surface-raised hover:text-content-primary", "w": 131, "h": 34, "x": 716, "focused": 0, "y": 367, "desc": "", "title": "Fix the failing test", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "flex-none", "w": 0, "h": 0, "x": 0, "focused": 0, "y": 25, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": "AXEmptyGroup"}
+{"cls": "terminal-diff-surface", "w": 0, "h": 0, "x": 0, "focused": 0, "y": 25, "desc": "Terminal panel", "title": "Terminal panel", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXEmptyGroup"}
+{"cls": "chat-composer", "w": 764, "h": 154, "x": 260, "focused": 0, "y": 528, "desc": "Message composer", "title": "Message composer", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "chat-composer__chip chat-composer__project", "w": 106, "h": 28, "x": 285, "focused": 0, "y": 545, "desc": "Project: none. Choose project", "title": "Project: none. Choose project", "value": "", "help": "Choose a project for repository tools", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "chat-composer__chip", "w": 70, "h": 28, "x": 398, "focused": 0, "y": 545, "desc": "Attach PNG, JPEG, or WebP images", "title": "Attach PNG, JPEG, or WebP images", "value": "", "help": "Attach PNG, JPEG, or WebP images", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "chat-composer__chip", "w": 75, "h": 28, "x": 475, "focused": 0, "y": 545, "desc": "Start dictation", "title": "Start dictation", "value": "0", "help": "Dictate prompt · ⌃⇧D", "d": 7, "enabled": 1, "role": "AXCheckBox", "subrole": "AXToggle"}
+{"cls": "chat-composer__chip", "w": 52, "h": 28, "x": 557, "focused": 0, "y": 545, "desc": "Stash draft", "title": "Stash draft", "value": "", "help": "Stash draft · ⌃⇧S", "d": 7, "enabled": 0, "role": "AXButton", "subrole": ""}
+{"cls": "chat-composer__input focus-inset max-h-48", "w": 730, "h": 52, "x": 277, "focused": 0, "y": 577, "desc": "Message", "title": "Message", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXTextArea", "subrole": ""}
+{"cls": "", "w": 702, "h": 22, "x": 291, "focused": 0, "y": 584, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 288, "h": 18, "x": 291, "focused": 0, "y": 586, "desc": "", "title": "", "value": "Choose a project before using Agent tools", "help": "", "d": 9, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "chat-composer__segments", "w": 94, "h": 28, "x": 285, "focused": 0, "y": 633, "desc": "Chat mode", "title": "Chat mode", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXRadioGroup", "subrole": ""}
+{"cls": "", "w": 41, "h": 24, "x": 287, "focused": 0, "y": 635, "desc": "Chat", "title": "Chat", "value": "0", "help": "", "d": 8, "enabled": 1, "role": "AXRadioButton", "subrole": ""}
+{"cls": "", "w": 50, "h": 24, "x": 327, "focused": 0, "y": 635, "desc": "Agent", "title": "Agent", "value": "1", "help": "Choose a project before enabling Agent tools.", "d": 8, "enabled": 0, "role": "AXRadioButton", "subrole": ""}
+{"cls": "relative", "w": 79, "h": 28, "x": 384, "focused": 0, "y": 633, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "chat-composer__control font-semibold border-accent/25 bg-accent/10 text-accent", "w": 79, "h": 28, "x": 384, "focused": 0, "y": 633, "desc": "Agent access: Ask first", "title": "Agent access: Ask first", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXPopUpButton", "subrole": ""}
+{"cls": "chat-composer__model", "w": 116, "h": 28, "x": 468, "focused": 0, "y": 633, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "chat-composer__control w-full border-line-strong text-content-secondary hover:bg-surface-sunken hover:text-content-primary", "w": 116, "h": 28, "x": 468, "focused": 0, "y": 633, "desc": "Response options: Fable 5.1 · high", "title": "Response options: Fable 5.1 · high", "value": "", "help": "Fable 5.1 · high", "d": 8, "enabled": 1, "role": "AXPopUpButton", "subrole": ""}
+{"cls": "", "w": 62, "h": 14, "x": 774, "focused": 0, "y": 647, "desc": "", "title": "", "value": "Enter: Send", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 133, "h": 13, "x": 774, "focused": 0, "y": 639, "desc": "", "title": "", "value": "Shift+Enter for a new line", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 111, "h": 13, "x": 854, "focused": 0, "y": 639, "desc": "", "title": "", "value": "Type / for commands", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "chat-composer__control chat-composer__primary font-semibold border-transparent bg-accent text-accent-contrast hover:bg-accent-strong", "w": 70, "h": 28, "x": 929, "focused": 0, "y": 633, "desc": "Send message", "title": "Send message", "value": "", "help": "", "d": 7, "enabled": 0, "role": "AXButton", "subrole": ""}
+{"cls": "sr-only", "w": 1, "h": 1, "x": 276, "focused": 0, "y": 668, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 262, "h": 17, "x": 276, "focused": 0, "y": 670, "desc": "", "title": "", "value": "Type a message or attach an image first.", "help": "", "d": 8, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "flex h-6 min-h-[24px] w-full flex-none select-none items-center gap-4 whitespace-nowrap border-t border-surface-border/25 bg-surface-sunken px-3 text-xs text-content-secondary", "w": 1024, "h": 24, "x": 0, "focused": 0, "y": 682, "desc": "Status bar", "title": "Status bar", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXLandmarkRegion"}
+{"cls": "inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 transition-colors hover:bg-surface-raised", "w": 36, "h": 19, "x": 10, "focused": 0, "y": 685, "desc": "Claude usage: —", "title": "Claude usage: —", "value": "", "help": "Claude · System default · qa@halv-qa.invalid", "d": 7, "enabled": 1, "role": "AXPopUpButton", "subrole": ""}
+{"cls": "flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-raised hover:text-content-primary disabled:opacity-40 text-content-muted", "w": 19, "h": 19, "x": 55, "focused": 0, "y": 685, "desc": "Refresh usage", "title": "Refresh usage", "value": "", "help": "Refresh usage", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 text-content-primary transition-colors hover:bg-surface-raised", "w": 112, "h": 19, "x": 83, "focused": 0, "y": 685, "desc": "", "title": "Tracking savings", "value": "", "help": "Savings start with your first reply", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 font-mono text-meta tabular-nums transition-colors hover:bg-surface-raised text-content-secondary", "w": 157, "h": 19, "x": 857, "focused": 0, "y": 685, "desc": "Memory 109 MB, 0 terminals", "title": "Memory 109 MB, 0 terminals", "value": "", "help": "Memory of Halv and its terminals. Click for details.", "d": 7, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "sr-only", "w": 1, "h": 1, "x": -1, "focused": 0, "y": 24, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXGroup", "subrole": "AXEmptyGroup"}
+{"cls": "", "w": 16, "h": 16, "x": 6, "focused": 0, "y": 31, "desc": "", "title": "", "value": "", "help": "", "d": 1, "enabled": 0, "role": "AXButton", "subrole": "AXCloseButton"}
+{"cls": "", "w": 16, "h": 16, "x": 46, "focused": 0, "y": 31, "desc": "", "title": "", "value": "", "help": "", "d": 1, "enabled": 1, "role": "AXButton", "subrole": "AXZoomButton"}
+{"cls": "", "w": 14, "h": 16, "x": 47, "focused": 0, "y": 31, "desc": "", "title": "", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 14, "h": 16, "x": 47, "focused": 0, "y": 31, "desc": "", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 26, "focused": 0, "y": 31, "desc": "", "title": "", "value": "", "help": "", "d": 1, "enabled": 1, "role": "AXButton", "subrole": "AXMinimizeButton"}
+{"cls": "", "w": 800, "h": 448, "x": 112, "focused": 0, "y": 141, "desc": "open", "title": "", "value": "", "help": "", "d": 1, "enabled": 1, "role": "AXSheet", "subrole": ""}
+{"cls": "", "w": 800, "h": 448, "x": 112, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXSplitGroup", "subrole": ""}
+{"cls": "", "w": 143, "h": 448, "x": 112, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 130, "h": 500, "x": 111, "focused": 0, "y": 140, "desc": "sidebar", "title": "", "value": "", "help": "", "d": 4, "enabled": 1, "role": "AXOutline", "subrole": ""}
+{"cls": "", "w": 128, "h": 19, "x": 112, "focused": 0, "y": 154, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 19, "x": 122, "focused": 1, "y": 154, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 110, "h": 21, "x": 127, "focused": 0, "y": 153, "desc": "", "title": "", "value": "Favorites", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 173, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 173, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 178, "desc": "", "title": "", "value": "Recents", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 17, "h": 11, "x": 130, "focused": 0, "y": 182, "desc": "clock", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 201, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 201, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 206, "desc": "", "title": "", "value": "Applications", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 18, "h": 11, "x": 129, "focused": 0, "y": 210, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 229, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 229, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 234, "desc": "", "title": "", "value": "Desktop", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 21, "h": 11, "x": 128, "focused": 0, "y": 238, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 257, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 257, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 262, "desc": "", "title": "", "value": "Documents", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 17, "h": 11, "x": 130, "focused": 0, "y": 266, "desc": "document", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 285, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 285, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 290, "desc": "", "title": "", "value": "Downloads", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 17, "h": 11, "x": 130, "focused": 0, "y": 294, "desc": "Arrow Down Circle", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 19, "x": 112, "focused": 0, "y": 326, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 19, "x": 122, "focused": 1, "y": 326, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 110, "h": 21, "x": 127, "focused": 0, "y": 325, "desc": "", "title": "", "value": "Locations", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 345, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 345, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 350, "desc": "", "title": "", "value": "iCloud Drive", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 20, "h": 11, "x": 128, "focused": 0, "y": 354, "desc": "iCloud", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 19, "x": 112, "focused": 0, "y": 386, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 19, "x": 122, "focused": 1, "y": 386, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 110, "h": 21, "x": 127, "focused": 0, "y": 385, "desc": "", "title": "", "value": "Tags", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 405, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 405, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 410, "desc": "", "title": "", "value": "Red", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 414, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 433, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 433, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 438, "desc": "", "title": "", "value": "Orange", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 442, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 461, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 461, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 466, "desc": "", "title": "", "value": "Yellow", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 470, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 489, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 489, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 494, "desc": "", "title": "", "value": "Green", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 498, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 517, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 517, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 522, "desc": "", "title": "", "value": "Blue", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 526, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 545, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 545, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 550, "desc": "", "title": "", "value": "Purple", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 554, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 573, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 573, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 578, "desc": "", "title": "", "value": "Gray", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 14, "h": 11, "x": 131, "focused": 0, "y": 582, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 128, "h": 28, "x": 112, "focused": 0, "y": 601, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXRow", "subrole": "AXOutlineRow"}
+{"cls": "", "w": 108, "h": 28, "x": 122, "focused": 1, "y": 601, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXCell", "subrole": ""}
+{"cls": "", "w": 72, "h": 18, "x": 151, "focused": 0, "y": 606, "desc": "", "title": "", "value": "All Tags…", "help": "", "d": 7, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 18, "h": 11, "x": 129, "focused": 0, "y": 610, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 108, "h": 498, "x": 122, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXColumn", "subrole": ""}
+{"cls": "", "w": 17, "h": 450, "x": 239, "focused": 0, "y": 140, "desc": "", "title": "", "value": "0", "help": "", "d": 4, "enabled": 1, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 15, "h": 399, "x": 240, "focused": 0, "y": 143, "desc": "", "title": "", "value": "0", "help": "", "d": 5, "enabled": 1, "role": "AXValueIndicator", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": 240, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXButton", "subrole": "AXIncrementArrow"}
+{"cls": "", "w": 0, "h": 0, "x": 240, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXButton", "subrole": "AXDecrementArrow"}
+{"cls": "", "w": 15, "h": 46, "x": 240, "focused": 0, "y": 543, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXButton", "subrole": "AXIncrementPage"}
+{"cls": "", "w": 15, "h": 2, "x": 240, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXButton", "subrole": "AXDecrementPage"}
+{"cls": "", "w": 1, "h": 448, "x": 255, "focused": 0, "y": 141, "desc": "", "title": "", "value": "143", "help": "", "d": 3, "enabled": 0, "role": "AXSplitter", "subrole": ""}
+{"cls": "", "w": 656, "h": 448, "x": 256, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXSplitGroup", "subrole": ""}
+{"cls": "", "w": 658, "h": 450, "x": 255, "focused": 0, "y": 140, "desc": "column view", "title": "", "value": "", "help": "", "d": 4, "enabled": 1, "role": "AXBrowser", "subrole": ""}
+{"cls": "", "w": 656, "h": 448, "x": 256, "focused": 0, "y": 141, "desc": "", "title": "", "value": "", "help": "", "d": 5, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": -558, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": -559, "focused": 0, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -542, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -542, "focused": 0, "y": 256, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -543, "focused": 0, "y": 255, "desc": "", "title": "", "value": "Applications", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -542, "focused": 1, "y": 255, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -542, "focused": 0, "y": 278, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -543, "focused": 0, "y": 277, "desc": "", "title": "", "value": "Library", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -542, "focused": 1, "y": 277, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -542, "focused": 0, "y": 300, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -543, "focused": 0, "y": 299, "desc": "", "title": "", "value": "private", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -542, "focused": 1, "y": 299, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -542, "focused": 0, "y": 322, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -543, "focused": 0, "y": 321, "desc": "", "title": "", "value": "System", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -542, "focused": 1, "y": 321, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -542, "focused": 0, "y": 344, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -543, "focused": 0, "y": 343, "desc": "", "title": "", "value": "Users", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": -329, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": -313, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": -314, "focused": 0, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -297, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -297, "focused": 0, "y": 256, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -298, "focused": 0, "y": 255, "desc": "", "title": "", "value": "etc", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -297, "focused": 1, "y": 255, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -297, "focused": 0, "y": 278, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 2, "h": 2, "x": -298, "focused": 0, "y": 277, "desc": "", "title": "", "value": "tftpboot", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -297, "focused": 1, "y": 277, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": -297, "focused": 0, "y": 280, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 56, "h": 18, "x": -277, "focused": 0, "y": 279, "desc": "", "title": "", "value": "tmp", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -297, "focused": 1, "y": 299, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": -297, "focused": 0, "y": 302, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 56, "h": 18, "x": -277, "focused": 0, "y": 301, "desc": "", "title": "", "value": "var", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": -84, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": -68, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": -69, "focused": 0, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -52, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": -52, "focused": 0, "y": 256, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 169, "h": 18, "x": -32, "focused": 0, "y": 235, "desc": "", "title": "", "value": "com.apple.launchd.wEPGPvpmZe", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -52, "focused": 1, "y": 255, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": -52, "focused": 0, "y": 258, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 169, "h": 18, "x": -32, "focused": 0, "y": 257, "desc": "", "title": "", "value": "qa", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": -52, "focused": 1, "y": 277, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": -52, "focused": 0, "y": 280, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 169, "h": 18, "x": -32, "focused": 0, "y": 279, "desc": "", "title": "", "value": "tmp-mount-KzOnhM", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": 161, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": 177, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": 176, "focused": 0, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 193, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 193, "focused": 0, "y": 236, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 14, "h": 18, "x": 213, "focused": 0, "y": 235, "desc": "", "title": "", "value": "h", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": 406, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": 422, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": 421, "focused": 1, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 438, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 438, "focused": 0, "y": 236, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 39, "h": 18, "x": 458, "focused": 0, "y": 235, "desc": "", "title": "", "value": "alpha", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 438, "focused": 1, "y": 255, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 438, "focused": 0, "y": 258, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 114, "h": 18, "x": 458, "focused": 0, "y": 257, "desc": "", "title": "", "value": "claude-fixture.log", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 438, "focused": 1, "y": 277, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 438, "focused": 0, "y": 280, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 49, "h": 18, "x": 458, "focused": 0, "y": 279, "desc": "", "title": "", "value": "Library", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 438, "focused": 1, "y": 299, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 438, "focused": 0, "y": 302, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 30, "h": 18, "x": 458, "focused": 0, "y": 301, "desc": "", "title": "", "value": "tmp", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": 651, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 245, "h": 285, "x": 667, "focused": 0, "y": 228, "desc": "", "title": "", "value": "", "help": "", "d": 6, "enabled": 1, "role": "AXScrollArea", "subrole": ""}
+{"cls": "", "w": 232, "h": 287, "x": 666, "focused": 0, "y": 227, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXList", "subrole": ""}
+{"cls": "", "w": 192, "h": 23, "x": 683, "focused": 1, "y": 233, "desc": "", "title": "", "value": "", "help": "", "d": 8, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 16, "h": 16, "x": 683, "focused": 0, "y": 236, "desc": "", "title": "", "value": "", "help": "", "d": 9, "enabled": 1, "role": "AXImage", "subrole": ""}
+{"cls": "", "w": 83, "h": 18, "x": 703, "focused": 0, "y": 235, "desc": "", "title": "", "value": "README.md", "help": "", "d": 9, "enabled": 1, "role": "AXTextField", "subrole": ""}
+{"cls": "", "w": 17, "h": 272, "x": 896, "focused": 0, "y": 227, "desc": "", "title": "", "value": "0", "help": "", "d": 7, "enabled": 0, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 658, "h": 17, "x": 255, "focused": 0, "y": 512, "desc": "", "title": "", "value": "1", "help": "", "d": 6, "enabled": 1, "role": "AXScrollBar", "subrole": ""}
+{"cls": "", "w": 290, "h": 15, "x": 620, "focused": 0, "y": 513, "desc": "", "title": "", "value": "1", "help": "", "d": 7, "enabled": 1, "role": "AXValueIndicator", "subrole": ""}
+{"cls": "", "w": 0, "h": 0, "x": 256, "focused": 0, "y": 513, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": "AXIncrementArrow"}
+{"cls": "", "w": 0, "h": 0, "x": 256, "focused": 0, "y": 513, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": "AXDecrementArrow"}
+{"cls": "", "w": 2, "h": 15, "x": 910, "focused": 0, "y": 513, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": "AXIncrementPage"}
+{"cls": "", "w": 363, "h": 15, "x": 256, "focused": 0, "y": 513, "desc": "", "title": "", "value": "", "help": "", "d": 7, "enabled": 1, "role": "AXButton", "subrole": "AXDecrementPage"}
+{"cls": "", "w": 129, "h": 16, "x": 520, "focused": 0, "y": 150, "desc": "", "title": "", "value": "Choose a project folder", "help": "", "d": 2, "enabled": 1, "role": "AXStaticText", "subrole": ""}
+{"cls": "", "w": 49, "h": 22, "x": 275, "focused": 0, "y": 185, "desc": "", "title": "", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXGroup", "subrole": ""}
+{"cls": "", "w": 27, "h": 24, "x": 273, "focused": 0, "y": 184, "desc": "back", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXButton", "subrole": "AXSegment"}
+{"cls": "", "w": 26, "h": 24, "x": 300, "focused": 0, "y": 184, "desc": "forward", "title": "", "value": "", "help": "", "d": 3, "enabled": 0, "role": "AXButton", "subrole": "AXSegment"}
+{"cls": "", "w": 49, "h": 22, "x": 330, "focused": 0, "y": 185, "desc": "column view", "title": "", "value": "", "help": "Show as Icons, List, or Columns, and hide/show the sidebar", "d": 2, "enabled": 1, "role": "AXMenuButton", "subrole": ""}
+{"cls": "", "w": 48, "h": 22, "x": 385, "focused": 0, "y": 185, "desc": "", "title": "", "value": "", "help": "Change the item grouping (hold down Option to change the sort)", "d": 2, "enabled": 1, "role": "AXMenuButton", "subrole": ""}
+{"cls": "", "w": 209, "h": 22, "x": 480, "focused": 0, "y": 185, "desc": "", "title": "Where:", "value": "alpha", "help": "", "d": 2, "enabled": 1, "role": "AXPopUpButton", "subrole": ""}
+{"cls": "", "w": 158, "h": 24, "x": 735, "focused": 0, "y": 184, "desc": "", "title": "", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXTextField", "subrole": "AXSearchField"}
+{"cls": "", "w": 25, "h": 22, "x": 737, "focused": 0, "y": 185, "desc": "search", "title": "", "value": "", "help": "", "d": 3, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "", "w": 91, "h": 22, "x": 275, "focused": 0, "y": 548, "desc": "", "title": "New Folder", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "", "w": 74, "h": 22, "x": 739, "focused": 0, "y": 548, "desc": "", "title": "Cancel", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXButton", "subrole": ""}
+{"cls": "", "w": 74, "h": 22, "x": 819, "focused": 0, "y": 548, "desc": "", "title": "Open", "value": "", "help": "", "d": 2, "enabled": 1, "role": "AXButton", "subrole": ""}

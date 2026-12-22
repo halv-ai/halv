@@ -1,0 +1,62 @@
+[08:17:15] INFO sha256 | "6d609601eea9ef8b55ae41a65952bf4223924866c4b82f88939b392c49269048  /Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg"
+[08:17:15] PASS DMG: codesign | "/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: valid on disk\n/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: satisfies its Designated Requirement"
+[08:17:16] PASS DMG: stapled ticket | "Processing: /Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg\nThe validate action worked!"
+[08:17:16] PASS DMG: Gatekeeper | "/Users/runner/work/_temp/new/dmg/Halv_1.12.1_aarch64.dmg: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Pedro Villaca (5M27ARB5C9)"
+[08:17:28] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a320c;Safari;8D3B0E52-0000-4000-8000-001797927436"}
+[08:17:28] PASS the package is version 1.12.1 | "1.12.1"
+[08:17:32] PASS app: codesign | "--prepared:/Applications/Halv.app/Contents/MacOS/halv-supervisor\n--validated:/Applications/Halv.app/Contents/MacOS/halv-supervisor\n--prepared:/Applications/Halv.app/Contents/MacOS/crux\n--validated:/Applications/Halv.app/Contents/MacOS/crux\n--prepared:/Applications/Halv.app/Contents/MacOS/rtk\n--validated:/Applications/Halv.app/Contents/MacOS/rtk\n/Applications/Halv.app: valid on disk\n/Applications/Halv.app: satisfies its Designated Requirement"
+[08:17:34] PASS app: Gatekeeper | "/Applications/Halv.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Pedro Villaca (5M27ARB5C9)"
+[08:17:34] PASS app: stapled ticket | "Processing: /Applications/Halv.app\nThe validate action worked!"
+[08:17:34] PASS app: team 5M27ARB5C9 | "Executable=/Applications/Halv.app/Contents/MacOS/halv\nIdentifier=ai.halv.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=370487 flags=0x10000(runtime) hashes=11567+7 location=embedded\nSignature size=8976\nAuthority=Developer ID Application: Pedro Villaca (5M27ARB5C9)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 22, 2026 at 7:03:56 AM\nNotarization Ticket=stapled\nInfo.plist entries=17\nTeamIdentifier=5M27ARB5C9\nRuntime Version=15.5.0\nSealed Resources version=2 rules=13 files=7045\nInternal requirements count=1 size=172"
+[08:18:36] open: 124 timeout
+[08:18:37] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[08:18:48] start pid 1992 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/D7BBAC32-6850-477F-BE99-6FCC1295DCA3/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[08:18:48] PASS the first launch opens after the Gatekeeper prompt | {"prompt": true, "path": "/private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/D7BBAC32-6850-477F-BE99-6FCC1295DCA3/d/Halv.app/Contents/MacOS/halv"}
+[08:18:48] press AXButton | Choose my first task → | 0
+[08:18:50] press AXButton | No thanks | 0
+[08:18:51] press AXButton | I'll start with my own question | 0
+[08:18:52] press AXButton | New project | 0
+[08:19:04] press AXButton | Open | 0
+[08:19:08] project added: True
+[08:19:08] press AXButton | Text conversation Choose the agent and model as you write | 0
+[08:19:20] PASS the first Send gets its answer on the screen | ""
+[08:19:20] PASS first Send: the app is still running | ""
+[08:19:20] press AXPopUpButton | New tab | 0
+[08:19:21] press AXMenuItem | New Terminal ⌘T | 0
+[08:19:31] PASS a terminal opens in a tab | ["QA2965-FIRST", "Terminal 1"]
+[08:19:36] PASS the terminal runs a command | ""
+[08:20:22] PASS the same process still runs 45 s later | [1992, 1992]
+[08:20:33] press failed: AXButton ^System not found
+[08:20:33] FAIL Settings shows version 1.12.1 | null
+[08:20:36] PASS Command-Q ends the app | ""
+[08:20:38] open: 0 
+[08:20:46] second start pid 6227 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/D7BBAC32-6850-477F-BE99-6FCC1295DCA3/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[08:20:52] PASS a second start keeps the history | ""
+[08:20:52] PASS second start: the app is still running | ""
+[08:20:54] PASS Command-Q ends the app | ""
+[08:20:59] PASS no crash report of Halv | []
+
+SUMMARY fresh
+  INFO sha256
+  PASS DMG: codesign
+  PASS DMG: stapled ticket
+  PASS DMG: Gatekeeper
+  INFO installed 1.12.1
+  PASS the package is version 1.12.1
+  PASS app: codesign
+  PASS app: Gatekeeper
+  PASS app: stapled ticket
+  PASS app: team 5M27ARB5C9
+  PASS the first launch opens after the Gatekeeper prompt
+  PASS the first Send gets its answer on the screen
+  PASS first Send: the app is still running
+  PASS a terminal opens in a tab
+  PASS the terminal runs a command
+  PASS the same process still runs 45 s later
+  FAIL Settings shows version 1.12.1
+  PASS Command-Q ends the app
+  PASS a second start keeps the history
+  PASS second start: the app is still running
+  PASS Command-Q ends the app
+  PASS no crash report of Halv
+RESULT fresh: 19 pass, 1 fail
