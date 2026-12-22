@@ -63,7 +63,6 @@ tauri = { version = "2.13.0", features = ["image-png", "tray-icon", "macos-priva
 # 2.6.3 or later: 2.6.0 to 2.6.2 do not build on Linux with rust-ini 0.21.3.
 tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-dialog = "2.9.0"
-tauri-plugin-notification = "2.8.0"
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.0"
@@ -83,15 +82,33 @@ tokio = { version = "1", features = ["test-util"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[target.'cfg(any(target_os = "macos", windows, target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+# On macOS both crates use NSUserNotificationCenter, and macOS refuses it in a
+# process that also uses UNUserNotificationCenter. The macOS app sends its
+# banners in src/notification_center.rs, so keep these crates out of it.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-notification = "2.8.0"
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 notify-rust = "4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The notification state (src/notification_permission.rs) needs a block for
-# the UserNotifications completion handler. Both crates already build in the
-# lock file, so this adds no new package.
+# The notification center (src/notification_center.rs). Tauri already has
+# these crates in the lock file, so this adds no new package.
 block2 = "0.6"
 objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDate", "NSDictionary", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationSettings",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 
 # Sends a halv:// link from a second launch to the running app (ADR 0021).
 # macOS gives links to the running app without it. The 2.5 line works with

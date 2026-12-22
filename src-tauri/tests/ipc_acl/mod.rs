@@ -76,6 +76,10 @@ fn snapshot_diff(actual: &BTreeSet<String>) -> String {
     let expected: BTreeSet<_> = SNAPSHOT
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        // The macOS app does not contain the notification plugin.
+        .filter(|line| {
+            !(cfg!(target_os = "macos") && line.starts_with("main plugin:notification|"))
+        })
         .map(str::to_owned)
         .collect();
     actual

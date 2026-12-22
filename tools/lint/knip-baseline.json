@@ -464,11 +464,6 @@
         "nativeDropPositionIsPhysical": 1
       }
     },
-    "src/notifications.ts": {
-      "knip/exports": {
-        "readNotificationPermission": 1
-      }
-    },
     "src/paneRegions.ts": {
       "knip/exports": {
         "PANE_REGION_SELECTOR": 1,

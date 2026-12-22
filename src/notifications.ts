@@ -4,6 +4,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { isMacPlatform } from "./shortcuts.ts";
 import type { AppPreferences, NotificationPermissionState } from "./types";
 
 let preferencesPromise: Promise<AppPreferences | null> | null = null;
@@ -71,15 +72,15 @@ export function notificationPermissionAction(
 
 /**
  * The time between a click on "Send test notification" and the banner.
- * macOS shows no banner while Halv is the frontmost app, and the user clicks
+ * No macOS banner shows while Halv is the frontmost app, and the user clicks
  * the button inside Halv. The delay lets the user put another app in front.
  */
 export const TEST_NOTIFICATION_DELAY_MS = 5_000;
 
 /**
- * Sends the Settings test banner after TEST_NOTIFICATION_DELAY_MS. Halv does
- * not override shouldPresentNotification, because the "background" setting
- * depends on macOS hiding banners while Halv is in front.
+ * Sends the Settings test banner after TEST_NOTIFICATION_DELAY_MS. Halv shows
+ * no banner while it is in front, because the "background" setting promises
+ * that (src-tauri/src/notification_center.rs).
  */
 export async function sendTestNotificationLater({
   send,
@@ -92,40 +93,34 @@ export async function sendTestNotificationLater({
   await send();
 }
 
-export type DeliveryGateDependencies = {
-  read(): Promise<NotificationPermissionState>;
-  request(): Promise<NotificationPermissionState>;
-  /** The answer of the notification plugin, for a state that is unknown. */
-  fallback(): Promise<boolean>;
+export type ChatBanner = {
+  title: string;
+  body: string;
+  kind: NotificationKind;
+};
+
+export type ChatBannerSenders = {
+  /** Sends the banner through Rust, which also asks macOS for permission. */
+  native: (banner: ChatBanner) => Promise<void>;
+  pluginAllows: () => Promise<boolean>;
+  plugin: (banner: ChatBanner) => void;
 };
 
 /**
- * True when a banner can reach the user. The plugin reports "granted" on
- * desktop even when macOS blocks Halv, so the real macOS state decides.
- * "bannersOff" still sends, because Notification Center keeps the entry.
+ * Sends a chat banner. The macOS app does not contain the notification
+ * plugin, because the plugin uses an API that macOS refuses next to the one
+ * that Halv uses.
  */
-export async function allowsDelivery({
-  read,
-  request,
-  fallback,
-}: DeliveryGateDependencies) {
-  let state: NotificationPermissionState;
-  try {
-    state = await read();
-  } catch {
-    state = "unknown";
+export async function sendChatBanner(
+  banner: ChatBanner,
+  isMac: boolean,
+  { native, pluginAllows, plugin }: ChatBannerSenders,
+) {
+  if (isMac) {
+    await native(banner);
+    return;
   }
-  if (state === "notDetermined") {
-    try {
-      state = await request();
-    } catch {
-      state = "unknown";
-    }
-  }
-  if (state === "unknown" || state === "notDetermined") {
-    return fallback();
-  }
-  return state !== "denied";
+  if (await pluginAllows()) plugin(banner);
 }
 
 let pluginPermissionRequested = false;
@@ -151,18 +146,13 @@ async function pluginAllows() {
   }
 }
 
-/** Reads the macOS state of Halv notifications. */
-export function readNotificationPermission() {
-  return ipc.notification.permissionState();
-}
-
-function canNotify() {
-  return allowsDelivery({
-    read: readNotificationPermission,
-    request: () => ipc.notification.requestPermission(),
-    fallback: pluginAllows,
-  });
-}
+const chatBannerSenders: ChatBannerSenders = {
+  // An empty pane id makes a banner that only brings Halv forward.
+  native: (banner) =>
+    ipc.terminal.notify({ ...banner, sessionId: "", trace: "chat" }),
+  pluginAllows,
+  plugin: ({ title, body }) => sendNotification({ title, body }),
+};
 
 export async function notify(
   title: string,
@@ -174,10 +164,7 @@ export async function notify(
     if (!notificationEnabled(preferences, kind, document.hasFocus())) {
       return;
     }
-    if (!(await canNotify())) {
-      return;
-    }
-    sendNotification({ title, body });
+    await sendChatBanner({ title, body, kind }, isMacPlatform(), chatBannerSenders);
   } catch {
     // Notifications are best effort; browser dev mode and denied OS APIs should not interrupt chat.
   }

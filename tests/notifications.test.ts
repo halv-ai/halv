@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  allowsDelivery,
   notificationEnabled,
   notificationPermissionAction,
+  sendChatBanner,
   sendTestNotificationLater,
   TEST_NOTIFICATION_DELAY_MS,
-  type NotificationPermissionState,
 } from "../src/notifications.ts";
 import type { AppPreferences } from "../src/types.ts";
 
@@ -56,61 +56,54 @@ test("an error banner ignores the permission and question toggles", () => {
   assert.equal(notificationEnabled(value, "error", false), true);
 });
 
-function gate(
-  state: NotificationPermissionState | Error,
-  requested: NotificationPermissionState = "granted",
-  fallback = true,
-) {
+function chatBannerCalls(isMac: boolean, allowed = true) {
   const calls: string[] = [];
-  const allowed = allowsDelivery({
-    read: async () => {
-      calls.push("read");
-      if (state instanceof Error) throw state;
-      return state;
+  const done = sendChatBanner(
+    { title: "Halv finished", body: "Fix the tab order", kind: "completion" },
+    isMac,
+    {
+      native: ({ title, kind }) => {
+        calls.push(`native ${title} ${kind}`);
+        return Promise.resolve();
+      },
+      pluginAllows: () => {
+        calls.push("pluginAllows");
+        return Promise.resolve(allowed);
+      },
+      plugin: ({ title }) => {
+        calls.push(`plugin ${title}`);
+      },
     },
-    request: async () => {
-      calls.push("request");
-      return requested;
-    },
-    fallback: async () => {
-      calls.push("fallback");
-      return fallback;
-    },
-  });
-  return { allowed, calls };
+  );
+  return done.then(() => calls);
 }
 
-test("a denied macOS state blocks a banner without asking again", async () => {
-  const { allowed, calls } = gate("denied");
-  assert.equal(await allowed, false);
-  assert.deepEqual(calls, ["read"]);
+test("a chat banner on macOS never reaches the plugin", async () => {
+  assert.deepEqual(await chatBannerCalls(true), ["native Halv finished completion"]);
 });
 
-test("a granted macOS state allows a banner", async () => {
-  const { allowed, calls } = gate("granted");
-  assert.equal(await allowed, true);
-  assert.deepEqual(calls, ["read"]);
+test("a chat banner on Windows and Linux follows the plugin permission", async () => {
+  assert.deepEqual(await chatBannerCalls(false), ["pluginAllows", "plugin Halv finished"]);
+  assert.deepEqual(await chatBannerCalls(false, false), ["pluginAllows"]);
 });
 
-test("banners off in macOS still allow the call, because the history keeps them", async () => {
-  assert.equal(await gate("bannersOff").allowed, true);
-});
-
-test("an undecided macOS state asks once and follows the answer", async () => {
-  const granted = gate("notDetermined", "granted");
-  assert.equal(await granted.allowed, true);
-  assert.deepEqual(granted.calls, ["read", "request"]);
-  const denied = gate("notDetermined", "denied");
-  assert.equal(await denied.allowed, false);
-});
-
-test("an unknown or unreadable state falls back to the plugin answer", async () => {
-  const unknown = gate("unknown", "granted", false);
-  assert.equal(await unknown.allowed, false);
-  assert.deepEqual(unknown.calls, ["read", "fallback"]);
-  const failed = gate(new Error("no ipc"), "granted", true);
-  assert.equal(await failed.allowed, true);
-  assert.deepEqual(failed.calls, ["read", "fallback"]);
+test("the macOS app contains no crate of the old notification API", () => {
+  // macOS refuses the old API in a process that also uses the new one, and no
+  // banner shows. A crate in another table would reach the macOS app.
+  const manifest = readFileSync("src-tauri/Cargo.toml", "utf8");
+  const tables = manifest.split(/^(?=\[)/m);
+  for (const crate of ["notify-rust", "tauri-plugin-notification"]) {
+    const users = tables.filter((table) => new RegExp(`^${crate}\\b`, "m").test(table));
+    assert.equal(users.length, 1, crate);
+    const [header] = users[0].split("\n");
+    assert.match(header, /^\[target\./, crate);
+    assert.ok(
+      !header.includes("macos") || header.includes('not(target_os = "macos")'),
+      `${crate} is in ${header}`,
+    );
+  }
+  const main = readFileSync("src-tauri/capabilities/default.json", "utf8");
+  assert.doesNotMatch(main, /"notification:/);
 });
 
 test("the settings notice names the fix for each macOS state", () => {
@@ -122,8 +115,7 @@ test("the settings notice names the fix for each macOS state", () => {
 });
 
 test("the settings test banner waits so the user can put another app in front", async () => {
-  // macOS shows no banner while Halv is the frontmost app. The legacy
-  // notification center delegate has no shouldPresentNotification override.
+  // No banner shows while Halv is the frontmost app.
   const events: string[] = [];
   let releaseWait: () => void = () => {};
   const waits: number[] = [];
