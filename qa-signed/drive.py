@@ -144,12 +144,12 @@ def onboard():
                 press("AXButton", pick, 3); time.sleep(2.5); front(); key(KG, "cmd,shift"); time.sleep(1.5); qax("text", H + "/alpha"); time.sleep(1); key(RETURN); time.sleep(2); snap("folder-panel")
                 if not press("AXButton", "^Open$", 4): key(RETURN)
                 time.sleep(3); folder = bool(db("select 1 from projects where root_path like '%/alpha'")); log("project added:", folder); continue
-            if folder and (find("AXButton", "^New tab$", t) or find("AXButton", "Text conversation", t) or find("AXTextArea", "^Message$", t)): return
+            if folder and (find("AXPopUpButton", "^New tab$", t) or find("AXButton", "Text conversation", t) or find("AXTextArea", "^Message$", t)): return
             time.sleep(2)
     raise AssertionError("the first screens did not reach the workspace")
 def open_item(rx):
     """From the launcher of an empty workspace, or from the New tab menu."""
-    if tabs() or not press("AXButton", rx, 2): must("AXButton", "^New tab$"); must("AXMenuItem", rx)
+    if tabs() or not press("AXButton", rx, 2): must("AXPopUpButton", "^New tab$"); must("AXMenuItem", rx)
     time.sleep(2.5)
 def tabs(t=None): return [r for r in (tree() if t is None else t) if "workspace-tab" in r["cls"].split() and r["w"] > 0]
 def titles(t=None): return [(r["title"] or r["desc"]) for r in tabs(t)]
