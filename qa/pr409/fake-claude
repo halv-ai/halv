@@ -1,0 +1,88 @@
+#!/usr/bin/python3 -I
+# QA fixture of the Claude Code CLI (no network, no credentials).
+# Per user line: wait ~/.fake-claude-delay s; if ~/.fake-claude-fail exists -> error result.
+# If ~/.fake-claude-hold exists (seconds): stream "partial" text first, then hold that long
+# before the result, answering an interrupt control_request like the CLI (ends the turn).
+import sys, os, json, time, uuid, select
+HOME = os.environ.get("HOME", "/tmp")
+LOG = os.path.join(HOME, "claude-fixture.log")
+def note(s):
+    with open(LOG, "a") as f: f.write("%s.%03d %s\n" % (time.strftime("%H:%M:%S"), int(time.time()*1000)%1000, s))
+def rd(name, default=None):
+    try: return open(os.path.join(HOME, name)).read().strip()
+    except Exception: return default
+a = sys.argv[1:]
+note("argv=" + json.dumps(a)[:400])
+if a[:1] == ["--version"]: print("2.1.100 (Claude Code)"); sys.exit(0)
+if a[:2] == ["auth", "status"]: print("Logged in (Halv QA fixture)"); sys.exit(0)
+if a[:2] == ["auth", "login"]: sys.exit(1)
+if "--print" not in a and "-p" not in a: print("QA fixture: interactive not supported"); sys.exit(0)
+if "stream-json" not in a: print("Halv QA fixture"); sys.exit(0)
+sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4())
+model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
+def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+sd = float(rd(".fake-startup-delay", "0") or 0)
+if sd and "--no-session-persistence" not in a: note("startup delay %s" % sd); time.sleep(sd)
+out({"type": "system", "subtype": "init", "session_id": sid, "model": model, "permissionMode": "default", "cwd": os.getcwd(), "tools": []})
+buf = ""
+def lines(timeout):
+    """yield complete stdin lines arriving within timeout (None timeout = block)."""
+    global buf
+    end = None if timeout is None else time.time() + timeout
+    while True:
+        if "\n" in buf:
+            l, buf = buf.split("\n", 1); yield l; continue
+        wait = None if end is None else max(0, end - time.time())
+        if end is not None and wait == 0: return
+        r, _, _ = select.select([sys.stdin], [], [], wait)
+        if not r: return
+        chunk = os.read(sys.stdin.fileno(), 65536).decode()
+        if not chunk: note("stdin closed"); sys.exit(0)
+        buf += chunk
+def ctl(m):
+    note("control_request " + json.dumps(m)[:200])
+    out({"type": "control_response", "response": {"subtype": "success", "request_id": m.get("request_id"), "response": {}}})
+    return (m.get("request") or {}).get("subtype")
+def result_ok(n, d):
+    out({"type": "result", "subtype": "success", "is_error": False, "result": "QA fixture answer #%d" % n, "session_id": sid, "num_turns": 1, "duration_ms": int(d * 1000), "total_cost_usd": 0.0, "usage": {"input_tokens": 10, "output_tokens": 5}})
+n = 0
+for line in lines(None):
+    line = line.strip()
+    if not line: continue
+    try: m = json.loads(line)
+    except Exception: continue
+    if m.get("type") == "control_request": ctl(m); continue
+    if m.get("type") != "user": continue
+    n += 1
+    c = m.get("message", {}).get("content")
+    text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
+    note("prompt #%d [%s] %s" % (n, sid, text[:120]))
+    if "--replay-user-messages" in a: out(dict(m, session_id=sid))
+    d = float(rd(".fake-claude-delay", "0") or 0)
+    interrupted = False
+    for l in lines(d):
+        try: mm = json.loads(l)
+        except Exception: continue
+        if mm.get("type") == "control_request" and ctl(mm) == "interrupt": interrupted = True; break
+    if not interrupted and os.path.exists(os.path.join(HOME, ".fake-claude-fail")):
+        note("fail #%d" % n)
+        out({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "QA fixture: simulated failure", "session_id": sid})
+        continue
+    hold = rd(".fake-claude-hold")
+    if not interrupted and hold:
+        out({"type": "assistant", "session_id": sid, "message": {"id": "msg_" + uuid.uuid4().hex[:12], "role": "assistant", "model": model, "content": [{"type": "text", "text": "QA partial answer #%d, still writing" % n}], "usage": {"input_tokens": 10, "output_tokens": 5}}})
+        note("partial #%d sent, holding %s s" % (n, hold))
+        for l in lines(float(hold)):
+            try: mm = json.loads(l)
+            except Exception: continue
+            if mm.get("type") == "control_request" and ctl(mm) == "interrupt": interrupted = True; break
+        if not interrupted:
+            out({"type": "assistant", "session_id": sid, "message": {"id": "msg_" + uuid.uuid4().hex[:12], "role": "assistant", "model": model, "content": [{"type": "text", "text": " ...and done."}], "usage": {"input_tokens": 10, "output_tokens": 5}}})
+            result_ok(n, d); continue
+    if interrupted:
+        note("interrupted #%d" % n)
+        out({"type": "result", "subtype": "error_during_execution", "is_error": False, "result": "", "session_id": sid, "num_turns": 1, "duration_ms": 1, "total_cost_usd": 0.0, "usage": {"input_tokens": 10, "output_tokens": 0}})
+        continue
+    out({"type": "assistant", "session_id": sid, "message": {"id": "msg_" + uuid.uuid4().hex[:12], "role": "assistant", "model": model, "content": [{"type": "text", "text": "QA fixture answer #%d to: %s" % (n, text[:80])}], "usage": {"input_tokens": 10, "output_tokens": 5}}})
+    result_ok(n, d)
+note("stdin closed")
