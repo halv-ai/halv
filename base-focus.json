@@ -1,0 +1,130 @@
+[
+  {
+    "step": "start",
+    "focus": "\u2022pnpm test0s\u203a",
+    "visible": true,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      474.875,
+      506.375
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "press-1",
+    "focus": "\u2713pnpm lint0.90s\u203a",
+    "visible": true,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      434.375,
+      465.875
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "press-2",
+    "focus": "Actions \u21b5",
+    "visible": true,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      396.625,
+      420.625
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "press-3",
+    "focus": "Copy",
+    "visible": true,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      168.34375,
+      192.1875
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "press-4",
+    "focus": "Actions \u21b5",
+    "visible": true,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      225.046875,
+      249.046875
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "press-5",
+    "focus": "Copy",
+    "visible": true,
+    "top": 9064,
+    "fromEnd": 422,
+    "control": [
+      360,
+      383.84375
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "held",
+    "focus": "Copy",
+    "visible": false,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      -62,
+      -38.15625
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  },
+  {
+    "step": "released",
+    "focus": "Copy",
+    "visible": false,
+    "top": 9486,
+    "fromEnd": 0,
+    "control": [
+      -62,
+      -38.15625
+    ],
+    "viewport": [
+      121.5,
+      622
+    ],
+    "jump": false
+  }
+]

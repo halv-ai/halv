@@ -1,0 +1,113 @@
+[
+  {
+    "callId": "jcop@2561",
+    "phase": "before",
+    "timestamp": 109889.98
+  },
+  {
+    "callId": "jcop@2561",
+    "phase": "after",
+    "timestamp": 110179.358,
+    "buttonLabelsCopied": [],
+    "hitAtClickPoint": [
+      "BUTTON",
+      "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary",
+      "Copy"
+    ],
+    "image": "click-2561-after.png"
+  },
+  {
+    "type": "before",
+    "callId": "jcop@2563",
+    "startTime": 110181.115,
+    "class": "Page",
+    "method": "mouseClick",
+    "params": {
+      "x": 1129.25,
+      "y": 361.046875
+    }
+  },
+  {
+    "type": "input",
+    "callId": "jcop@2563",
+    "point": {
+      "x": 1129.25,
+      "y": 361.046875
+    }
+  },
+  {
+    "callId": "jcop@2563",
+    "phase": "action",
+    "timestamp": 110563.919,
+    "buttonLabelsCopied": [],
+    "hitAtClickPoint": [
+      "BUTTON",
+      "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary",
+      "Copy"
+    ],
+    "image": "click-2563-action.png"
+  },
+  {
+    "callId": "jcop@2563",
+    "phase": "after",
+    "timestamp": 110904.368,
+    "buttonLabelsCopied": [
+      "Copied"
+    ],
+    "hitAtClickPoint": [
+      "CODE",
+      "hljs block bg-transparent",
+      "const result = await invoke(\"chat_send\", payl"
+    ],
+    "image": "click-2563-after.png"
+  },
+  {
+    "type": "before",
+    "callId": "jcop@2565",
+    "startTime": 110907.884,
+    "title": "Expect \"toBeAttached\"",
+    "class": "Frame",
+    "method": "expect",
+    "params": {
+      "expression": "to.be.attached",
+      "isNot": false,
+      "selector": "internal:role=button[name=\"Copied\"s]",
+      "expectedValue": {
+        "value": {
+          "v": "undefined"
+        },
+        "handles": []
+      },
+      "timeout": 20000
+    }
+  },
+  {
+    "callId": "jcop@2565",
+    "phase": "before",
+    "timestamp": 112521.536,
+    "buttonLabelsCopied": [],
+    "hitAtClickPoint": [
+      "DIV",
+      "mx-auto flex max-w-4xl flex-col gap-2.5 ",
+      "You31m agoActions \u21b5Show me a concise Vite mul"
+    ],
+    "image": "click-2565-before.png"
+  },
+  {
+    "type": "log",
+    "callId": "jcop@2565",
+    "time": 112523.511,
+    "message": "Expect \"toBeAttached\" getByRole('button', { name: 'Copied', exact: true }) with timeout 20000ms"
+  },
+  {
+    "type": "log",
+    "callId": "jcop@2565",
+    "time": 112523.537,
+    "message": "waiting for getByRole('button', { name: 'Copied', exact: true })"
+  },
+  {
+    "callId": "jcop@2565",
+    "phase": "after",
+    "timestamp": 132553.428
+  }
+]

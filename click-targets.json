@@ -1,0 +1,662 @@
+[
+  {
+    "run": "click2854.visual-Copy-more-10a05--turn-error-keep-the-follow",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 486.015625,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.78125,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.46875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 486.015625,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.78125,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.46875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 486,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.78125,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.46875,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "run": "click2854.visual-Copy-more-10a05--turn-error-keep-the-follow-repeat1",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 485.328125,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.71875,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.5625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.40625,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 485.328125,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.71875,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.5625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.40625,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 485,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            25.71875,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            249.5625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            473.40625,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "run": "click2854.visual-Copy-more-10a05--turn-error-keep-the-follow-repeat2",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 486.015625,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            26.40625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            250.25,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            474.09375,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 486.015625,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            26.40625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            250.25,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            474.09375,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 486,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            26.40625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            250.25,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            474.09375,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "run": "click2854.visual-Copy-more-e75cb-e-turn-done-keep-the-follow",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 360.796875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 360.796875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 360,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "run": "click2854.visual-Copy-more-e75cb-e-turn-done-keep-the-follow-repeat1",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 360.796875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 360.796875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 360,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -9.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1108,
+            348.875,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "run": "click2854.visual-Copy-more-e75cb-e-turn-done-keep-the-follow-repeat2",
+    "events": [
+      {
+        "name": "pointerdown",
+        "x": 1129.25,
+        "y": 361.046875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -40.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1100.390625,
+            272.625,
+            43.109375,
+            20.34375
+          ],
+          [
+            1108,
+            349.125,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "pointerup",
+        "x": 1129.25,
+        "y": 361.046875,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -40.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1100.390625,
+            272.625,
+            43.109375,
+            20.34375
+          ],
+          [
+            1108,
+            349.125,
+            42.5,
+            23.84375
+          ]
+        ]
+      },
+      {
+        "name": "click",
+        "x": 1129,
+        "y": 361,
+        "target": "BUTTON",
+        "cls": "rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary tr",
+        "text": "Copy",
+        "button": "Copy",
+        "path": [
+          "BUTTON",
+          "DIV",
+          "DIV",
+          "PRE",
+          "DIV",
+          "DIV"
+        ],
+        "buttons": [
+          [
+            1108,
+            -40.65625,
+            42.5,
+            23.84375
+          ],
+          [
+            1100.390625,
+            272.625,
+            43.109375,
+            20.34375
+          ],
+          [
+            1108,
+            349.125,
+            42.5,
+            23.84375
+          ]
+        ]
+      }
+    ]
+  }
+]
