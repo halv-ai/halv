@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 
 type HarnessWindow = Window & {
@@ -154,6 +154,41 @@ test("F6 after a click in the terminal marks the element that takes focus", asyn
   await page.keyboard.press("Shift+F6");
   await expectMarkedFocus("tabs:Tab bar");
   await expect(marked).toHaveCSS("outline-offset", "-2px");
+});
+
+// Reproduces the WebKitGTK condition in every engine: no rule of the app
+// matches :focus-visible, so only the mark can draw the ring. The browser's own
+// ring has the style "auto", not "solid".
+test("F6 shows the ring when :focus-visible does not match", async ({ page }) => {
+  let replaced = 0;
+  await page.route(/\.css(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    replaced += body.split(":focus-visible").length - 1;
+    await route.fulfill({ response, body: body.replace(/:focus-visible/g, ".never-focus-visible") });
+  });
+  await openWithNav(page);
+  expect(replaced).toBeGreaterThan(0);
+  const expectRing = async (region: string, ring: Locator) => {
+    await expect.poll(() => focusedRegion(page)).toBe(region);
+    await expect(ring).toHaveCSS("outline-style", "solid");
+    await expect(ring).toHaveCSS("outline-width", "2px");
+    await expect(ring).toHaveCSS("outline-offset", "-2px");
+  };
+  const focused = page.locator(":focus");
+  const terminal = page.locator('[data-pane-region="main"]');
+
+  await terminal.click({ position: { x: 200, y: 200 } });
+  await page.keyboard.press("F6");
+  await expectRing("side:Task routing", focused);
+  await page.keyboard.press("F6");
+  await expectRing("side:Diff rail", focused);
+  await page.keyboard.press("F6");
+  await expectRing("sidebar:Conversation navigation", focused.locator(":scope > .project-tree-row"));
+  await page.keyboard.press("F6");
+  await expectRing("tabs:Tab bar", focused);
+  await page.keyboard.press("F6");
+  await expectRing("main:Terminal", terminal);
 });
 
 test("a mouse press after F6 removes the mark", async ({ page }) => {
