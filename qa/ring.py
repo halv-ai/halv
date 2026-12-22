@@ -5,7 +5,7 @@ from px import frac, whole, none
 NOW = """const e=document.activeElement,reg=e.closest('[data-pane-region]'),xt=!!e.closest('.xterm');
   const d=xt?reg:e.matches('.project-tree-item')?e.querySelector(':scope > .project-tree-row'):e,r=d.getBoundingClientRect(),s=getComputedStyle(d);
   const id=x=>(x.getAttribute('aria-label')||x.dataset?.paneRegion||(x.innerText||'').slice(0,30)||x.className||x.tagName).toString().replace(/\\n/g,' ');
-  const rings=[...document.querySelectorAll('body *')].filter(x=>{if(x.matches('.terminal-pane')||x.closest('.xterm'))return false;const c=getComputedStyle(x);return c.outlineStyle==='solid'&&parseFloat(c.outlineWidth)>0&&x.getBoundingClientRect().width>0}).map(id);
+  const rings=[...document.querySelectorAll('body *')].filter(x=>{if(x.matches('.terminal-pane')||x.closest('.xterm'))return false;const c=getComputedStyle(x);const l=getComputedStyle(x,'::after'),layer=x.matches('[data-pane-region]')&&l.content!=='none'&&l.borderTopStyle==='solid'&&parseFloat(l.borderTopWidth)>0;return (layer||c.outlineStyle==='solid'&&parseFloat(c.outlineWidth)>0)&&x.getBoundingClientRect().width>0}).map(id);
   const v=getComputedStyle(d).getPropertyValue('--focus-ring').trim()||getComputedStyle(d).getPropertyValue('--accent').trim();
   return {active:e.tagName+' '+id(e),region:reg?.dataset.paneRegion??null,sideKind:e.className?.toString().slice(0,40),terminal:xt,box:[r.x,r.y,r.width,r.height],style:s.outlineStyle+' '+s.outlineWidth+' '+s.outlineOffset,
     color:v.split(/[ ,]+/).map(Number),rings,marks:document.querySelectorAll('[data-pane-keyboard-focus]').length,hasFocus:document.hasFocus(),theme:document.documentElement.dataset.theme}"""
@@ -44,11 +44,12 @@ def to(a, want):
     raise AssertionError("F6 does not reach " + want)
 
 
-FIX = "[data-pane-region][data-pane-keyboard-focus]:is(:focus,:has(.xterm :focus)){outline:none!important}[data-pane-region][data-pane-keyboard-focus]:is(:focus,:has(.xterm :focus))::after{content:'';position:absolute;inset:0;z-index:50;pointer-events:none;border:2px solid rgb(var(--accent))}"
-def probe(a, label, want, back):
-    """Not the PR: the same region with its ring drawn above its children, to check the cause."""
-    back(); f = to(a, want); f = look(a, label + "-as-in-the-pr"); a.js("const s=new CSSStyleSheet();s.replaceSync(arguments[0]);document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]", FIX); time.sleep(.6)
-    g = look(a, label + "-with-ring-above"); say("PROBE", label, "as in the PR:", f["px"], "ring above the children:", g["px"]); a.js("document.adoptedStyleSheets=[...document.adoptedStyleSheets].slice(0,-1)"); time.sleep(.4)
+def through(a, label, want, back):
+    """The ring is on, and the page still gives the content under the pointer, not the region that owns the layer."""
+    back(); to(a, want); f = look(a, label + "-hit")
+    hits = a.js("""const e=document.activeElement.closest('[data-pane-region]'),r=e.getBoundingClientRect(),n=x=>x?x.tagName+'.'+x.className.toString().slice(0,40):null;
+      return [[.5,.5],[.3,.3],[.5,.9]].map(([x,y])=>{const h=document.elementFromPoint(r.x+r.width*x,r.y+r.height*y);return [n(h),h!==e&&e.contains(h)]})""")
+    check(label + ": the ring layer gives the pointer to the content", whole(f["px"]) and all(ok for _, ok in hits), {"px": f["px"], "hits": hits})
 def tab_ring(a, t):
     css = "[data-pane-region=tabs] [role=tab][aria-selected=true]"
     for k in ("F6", "shift+F6"):
@@ -119,9 +120,10 @@ def rings():
     a.click("//*[@data-launcher-item='antigravity' or @data-launcher-item='agent:antigravity']", 40)
     a.until(lambda: os.path.isdir(a.home + "/.qa/pane-1"), 40, "terminal pane"); time.sleep(4); size(a, 1200, 800); rest(a); routes(a)
     a.until(lambda: a.find("//button[contains(@class,'task-board-edge-button')]"), 20, "collapsed Task routing"); a.shot("start"); say("user agent", a.js("return navigator.userAgent"), "boxes", a.js(BOXES))
-    for t in ("light", "dark"): theme(a, t); terminal_part(a, t); tab_ring(a, t); probe(a, t + "-term-probe", "terminal", lambda: term_click(a))
+    for t in ("light", "dark"): theme(a, t); terminal_part(a, t); tab_ring(a, t); through(a, t + "-term", "terminal", lambda: term_click(a))
     new_tab(a, "text"); a.click(BOX); a.keys(BOX, "QA443-HTML show a preview"); a.press([ENTER]); a.until(lambda: a.find("//iframe[@title='HTML preview']"), 60, "HTML preview"); time.sleep(4)
-    for t in ("dark", "light"): theme(a, t); chat_part(a, t); probe(a, t + "-chat-probe", "main", lambda: (go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"), rest(a)))
+    for b in a.find("//*[contains(@class,'header-hint')]//button") or []: a.click("//*[contains(@class,'header-hint')]//button"); break
+    for t in ("dark", "light"): go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"); theme(a, t); chat_part(a, t); through(a, t + "-chat", "main", lambda: (go(a, *middle(a, "textarea[aria-label=Message]"), "click", "1"), rest(a)))
     text = open(a.out + "/app.log", errors="replace").read(); check("no panic in the app log", "panicked" not in text); a.kill()
 
 

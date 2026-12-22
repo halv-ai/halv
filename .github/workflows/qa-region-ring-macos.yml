@@ -3,18 +3,18 @@ name: QA of the focus ring in the real macOS app
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr443-ring-macos]
+    branches: [qa/region-focus-ring]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr443-ring-macos
+  group: qa-region-ring-macos
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
+  HEAD_UNDER_TEST: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: pkg
         with:
           path: ${{ runner.temp }}/pkg
@@ -72,6 +72,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkg"
           codesign --force --deep --sign - src-tauri/target/debug/bundle/macos/Halv.app
           ditto -c -k --keepParent src-tauri/target/debug/bundle/macos/Halv.app "$RUNNER_TEMP/pkg/halv.zip"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-ring-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Block the production services and compile the test tools
         run: |
           set -euo pipefail
@@ -98,7 +103,7 @@ jobs:
           retention-days: 30
 
   visual-webkit:
-    name: Visual spec (macos-15, webkit)
+    name: Visual spec (macos-15, webkit and chromium)
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -106,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
+          ref: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -116,8 +121,10 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install webkit
-      - run: pnpm exec playwright test tests/visual/pane-keyboard-nav.visual.spec.ts --browser=webkit
+      - run: pnpm exec playwright install webkit chromium
+      - run: pnpm exec playwright test tests/visual/pane-keyboard-nav.visual.spec.ts tests/visual/focus-foundation.visual.spec.ts --browser=webkit --output=test-results/webkit
+      - run: pnpm exec playwright test tests/visual/pane-keyboard-nav.visual.spec.ts tests/visual/focus-foundation.visual.spec.ts --browser=chromium --output=test-results/chromium
+        if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

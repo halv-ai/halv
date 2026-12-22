@@ -3,18 +3,18 @@ name: QA of the focus ring in the real Linux app
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr443-ring-linux]
+    branches: [qa/region-focus-ring]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr443-ring-linux
+  group: qa-region-ring-linux
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
+  HEAD_UNDER_TEST: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -28,7 +28,7 @@ jobs:
       matrix:
         include:
           - build: after
-            sha: 968baf1c539c3d7c1e513d193dab87ac56eeeef0
+            sha: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
