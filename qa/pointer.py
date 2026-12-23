@@ -20,10 +20,18 @@ class H(http.server.BaseHTTPRequestHandler):
 def part(fn, *args):
     """One part fails, the next parts still run."""
     label = fn.__name__ + " " + " ".join(str(x) for x in args[1:]); say("-----", label)
-    try: fn(*args)
+    try: calibrate(args[0]); fn(*args)
     except Exception: say("ERROR", label, traceback.format_exc()); RESULTS.append((label + " did not finish", False)); args[0].shot("error-" + re.sub(r"\W+", "-", label)[:40])
+OFF = [0, 0]
 def point(a, x, y):
-    g = dict(l.split("=") for l in sh("xdotool", "getwindowgeometry", "--shell", str(int(window(a), 16))).split() if "=" in l); return str(int(int(g["X"]) + x)), str(int(int(g["Y"]) + y))
+    g = dict(l.split("=") for l in sh("xdotool", "getwindowgeometry", "--shell", str(int(window(a), 16))).split() if "=" in l); return str(int(int(g["X"]) + x - OFF[0])), str(int(int(g["Y"]) + y - OFF[1]))
+def go(a, x, y, *press):
+    sh("xdotool", "windowactivate", "--sync", str(int(window(a), 16))); sh("xdotool", "mousemove", *point(a, x, y), *press); time.sleep(.6)
+def calibrate(a):
+    """The title bar of the window manager moves the page. The page itself says where the pointer is."""
+    OFF[:] = [0, 0]; a.js("window.__at=null;window.__atOn||(window.__atOn=1,addEventListener('pointermove',e=>{window.__at=[e.clientX,e.clientY]},true))"); sh("xdotool", "windowactivate", "--sync", str(int(window(a), 16)))
+    for x, y in ((500, 400), (520, 420)): move(a, x, y); time.sleep(.4)
+    got = a.js("return window.__at"); OFF[:] = [got[0] - 520, got[1] - 420]; move(a, 500, 400); time.sleep(.4); now = a.js("return window.__at"); check("the pointer lands where the test points", abs(now[0] - 500) <= 1 and abs(now[1] - 400) <= 1, {"offset": list(OFF), "now": now}); rest(a)
 def move(a, x, y): sh("xdotool", "mousemove", *point(a, x, y))
 def ring_on(a, label, want):
     f = to(a, want); f = look(a, label); check(label + ": F6 gives a whole ring", whole(f["px"]) and len(f["rings"]) == 1, {"percent of each side": f["px"], "rings": f["rings"], "active": f["active"]}); return f
@@ -107,7 +115,7 @@ def panel_ring(a, label):
 def browser_open(a, port):
     go(a, *middle(a, MSG), "click", "1"); rest(a); real(a, "ctrl+shift+b"); a.until(lambda: a.find("//section[@aria-label='Shared browser']"), 20, "browser panel"); time.sleep(1); a.shot("browser-first"); boxes(a, "blank page"); a.until(lambda: not a.js("return document.body.innerText.includes('Starting dedicated browser')"), 60, "dedicated browser"); time.sleep(2); a.shot("browser-started"); boxes(a, "started browser")
     css = "input[aria-label='Browser address']"; go(a, *middle(a, css), "click", "1"); real(a, "ctrl+a"); sh("xdotool", "type", "--delay", "15", "http://127.0.0.1:%d/" % port); real(a, "Return"); a.until(lambda: a.find("//section[@aria-label='Shared browser']//img"), 60, "page in the panel"); time.sleep(3); rest(a); a.shot("browser-page"); boxes(a, "page 1200x800")
-    size(a, 900, 640); boxes(a, "page 900x640"); a.shot("browser-900"); size(a, 1200, 800)
+    size(a, 900, 640); boxes(a, "page 900x640"); a.shot("browser-900"); size(a, 1200, 800); calibrate(a)
 def browser(a, t):
     fresh_panel(a); b, c = panel_ring(a, t + "-browser-ring"); hits = a.js("const p=document.querySelector(arguments[0]);return [...p.querySelectorAll('button,input,img')].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+Math.min(r.height/2,100));return [e.getAttribute('aria-label')||e.innerText||e.tagName,e===h||e.contains(h)]})", PANEL)
     check(t + ": the pointer reaches every control of the panel with the ring on", hits and all(ok for _, ok in hits), hits)
@@ -137,7 +145,8 @@ def chat_tab(a): fresh_chat(a); go(a, *middle(a, MSG), "click", "1"); rest(a); t
 FORCE = """const s=[...document.styleSheets].find(s=>{try{return s.cssRules.length>0}catch{return false}});if(arguments[0])s.insertRule("[data-pane-region=main]::after{content:'';position:absolute;inset:0;z-index:var(--layer-raised-content);border:2px solid rgb(var(--focus-ring, var(--accent)));pointer-events:none}",s.cssRules.length);else s.deleteRule(s.cssRules.length-1);return s.cssRules.length"""
 def above(a, label, css, crosses=True):
     """The worst case: the ring stays on while the layer is open. The pixels of the layer must be the same with and without the ring."""
-    b = a.js("const e=[...document.querySelectorAll(arguments[0])].filter(e=>e.getBoundingClientRect().width>20).pop();if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]", css)
+    b = a.js("""const box=e=>e.getBoundingClientRect(),open=e=>{const r=box(e);if(r.width<=20)return false;return [.2,.5,.8].some(k=>e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height*k)))};
+      let e=[...document.querySelectorAll(arguments[0])].filter(open).pop();if(!e)return null;if(box(e).width>=innerWidth)e=[...e.children].filter(open).pop();const r=box(e);return [r.x,r.y,r.width,r.height]""", css)
     if not b: return check(label + ": the layer is open", False, css)
     f = a.js(NOW); say("focus while open", label, f["active"], f["rings"]); a.js("document.documentElement.style.setProperty('caret-color','transparent')"); a.shot(label); p = "%s/%02d-%s.png" % (a.out, a.shots, label); a.js(FORCE, True); time.sleep(.4); a.shot(label + "-forced"); q = "%s/%02d-%s-forced.png" % (a.out, a.shots, label); r = region_box(a); a.js(FORCE, False)
     x, y, w, h = b; edge = 14; box = (round(x + 2), round(y + 2), round(x + w - 2), round(y + h - 2)); A, B = Image.open(p).convert("RGB"), Image.open(q).convert("RGB"); d = ImageChops.difference(A.crop(box), B.crop(box)).convert("L").point(lambda v: 255 if v > 24 else 0); n = d.histogram()[255]
