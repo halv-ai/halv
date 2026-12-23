@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   PANE_REGION_ORDER,
   clearPaneRegionTabIndexes,
+  createPaneFocusMemory,
   isPaneRegionKind,
   nextPaneRegionIndex,
   orderPaneRegions,
@@ -230,4 +231,51 @@ test("turning the feature off takes back the tabindex it gave to regions (#1932)
   clearPaneRegionTabIndexes(root as unknown as ParentNode);
   assert.equal(given.values.size, 0);
   assert.equal(own.values.get("tabindex"), "-1");
+});
+
+test("a region gives focus back to its last element, but never to a frame", (t) => {
+  class FakeElement {
+    isConnected = true;
+    classList = { contains: () => false };
+    tagName: string;
+    region: FakeElement | null;
+    constructor(tagName: string, region: FakeElement | null = null) {
+      this.tagName = tagName;
+      this.region = region;
+    }
+    closest(selector: string) {
+      return selector === "[data-pane-region]" ? this.region ?? this : null;
+    }
+    contains(element: FakeElement) {
+      return element === this || element.region === this;
+    }
+    getAttribute(name: string) {
+      return name === "data-pane-region" && !this.region ? "main" : null;
+    }
+    getBoundingClientRect() {
+      return { width: 100, height: 100 };
+    }
+    querySelectorAll() {
+      return [];
+    }
+  }
+  const globals = globalThis as Record<string, unknown>;
+  const saved = { HTMLElement: globals.HTMLElement, window: globals.window };
+  t.after(() => Object.assign(globals, saved));
+  globals.HTMLElement = FakeElement;
+  globals.window = { getComputedStyle: () => ({ visibility: "visible", display: "block" }) };
+
+  const chat = new FakeElement("DIV");
+  const button = new FakeElement("BUTTON", chat);
+  const preview = new FakeElement("IFRAME", chat);
+  const memory = createPaneFocusMemory();
+  const remember = (element: FakeElement) => memory.remember(element as unknown as EventTarget);
+  const target = () => memory.targetFor(chat as unknown as HTMLElement) as unknown as FakeElement;
+
+  remember(button);
+  assert.equal(target(), button);
+  remember(preview);
+  assert.equal(target(), chat);
+  remember(button);
+  assert.equal(target(), button);
 });

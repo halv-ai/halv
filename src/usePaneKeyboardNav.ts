@@ -98,10 +98,14 @@ export function usePaneKeyboardNav({
       if (inTerminal) clearMark();
       else mark(target);
     };
+    // A click in a frame fires no focusin here. The window loses focus to it.
+    const onWindowBlur = () => memory.remember(document.activeElement);
     document.addEventListener("focusin", onFocusIn, true);
+    window.addEventListener("blur", onWindowBlur);
     document.addEventListener("pointerdown", clearMark, true);
     return () => {
       document.removeEventListener("focusin", onFocusIn, true);
+      window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("pointerdown", clearMark, true);
       clearMark();
       clearPaneRegionTabIndexes();
