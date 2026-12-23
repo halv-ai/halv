@@ -1,0 +1,136 @@
+name: QA of the pointer over the focus ring (Linux app)
+
+# Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/pr449-ring-pointer]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-pr449-pointer-linux
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  HEAD_UNDER_TEST: 4fe574308f32890a681ac2024c0c9da56abd9f90
+  NEW_VERSION: head
+  OLD_VERSION: none
+
+jobs:
+  build:
+    name: Linux (${{ matrix.build }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: after
+            sha: 4fe574308f32890a681ac2024c0c9da56abd9f90
+          - build: before
+            sha: 8f85f65d7304b401828d2e617cf3e00211c80266
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: app
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-pr449-linux-${{ matrix.sha }}
+
+      - name: Install Linux system dependencies
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
+          version: v1
+          execute_install_scripts: true
+
+      - name: Install Rust stable
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Read the Rust cache of main
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          key: ubuntu-22.04
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+
+      - name: Setup pnpm
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build the app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+          pnpm build
+          cd src-tauri
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --features tauri/custom-protocol
+          git status --short
+          mkdir -p "$RUNNER_TEMP/builds"
+          rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/examples target/debug/.fingerprint
+          mv target/debug "$RUNNER_TEMP/builds/${{ matrix.build }}"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-pr449-linux-${{ matrix.sha }}
+
+      - name: Checkout the QA scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: qa-scripts
+          persist-credentials: false
+
+      - name: Install the WebKit driver
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity
+          dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
+
+      - name: Drive the app
+        timeout-minutes: 45
+        env:
+          QA_BUILD: ${{ matrix.build }}
+          QA_SCRIPT: pointer.py
+        run: |
+          mkdir -p "$RUNNER_TEMP/qa-out"
+          export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
+          bash qa-scripts/qa/run.sh
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pointer-linux-${{ matrix.build }}
+          path: ${{ runner.temp }}/qa-out
+          retention-days: 14

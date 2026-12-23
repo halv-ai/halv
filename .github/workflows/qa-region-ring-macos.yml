@@ -1,0 +1,103 @@
+name: QA of the pointer over the focus ring (macOS app)
+
+# Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/pr449-ring-pointer]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-pr449-pointer-macos
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  HEAD_UNDER_TEST: 4fe574308f32890a681ac2024c0c9da56abd9f90
+  NEW_VERSION: head
+  OLD_VERSION: none
+
+jobs:
+  mac:
+    name: macOS app (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15, package: aarch64 }
+    timeout-minutes: 120
+    steps:
+      - name: Check out the driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pkg
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-ring-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+      - name: Check out the tested commit
+        if: steps.pkg.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_UNDER_TEST }}
+          path: app
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build the app of the tested commit
+        if: steps.pkg.outputs.cache-hit != 'true'
+        working-directory: app
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_UNDER_TEST"
+          rustup toolchain install stable --profile minimal && rustup default stable
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          CARGO_TARGET_DIR="$PWD/src-tauri/supervisor/target" node scripts/build-supervisor.mjs
+          node scripts/fetch-crux.mjs
+          pnpm build
+          pnpm tauri build --debug --bundles app --no-sign --config '{"build":{"beforeBuildCommand":"true"},"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          mkdir -p "$RUNNER_TEMP/pkg"
+          codesign --force --deep --sign - src-tauri/target/debug/bundle/macos/Halv.app
+          ditto -c -k --keepParent src-tauri/target/debug/bundle/macos/Halv.app "$RUNNER_TEMP/pkg/halv.zip"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-ring-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+      - name: Block the production services and compile the test tools
+        run: |
+          set -euo pipefail
+          sw_vers
+          node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
+          sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+          mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/fix"
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-mac/qax.m -o "$RUNNER_TEMP/tools/qax"
+          "$RUNNER_TEMP/tools/qax" perms
+          ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
+      - name: Drive the app
+        if: always()
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+        run: |
+          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/fix"
+          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q pillow==11.3.0
+          "$RUNNER_TEMP/venv/bin/python" -u qa-mac/pointer.py pointer "$RUNNER_TEMP/out/fix" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/fix/driver.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pointer-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30

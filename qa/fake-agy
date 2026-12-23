@@ -1,0 +1,23 @@
+#!/usr/bin/python3 -I
+# QA fixture of the Antigravity CLI (no network, no credentials). It prints the
+# status sequences that the test writes to its control file.
+import os, sys, time
+base = os.environ.get("HOME", "/tmp") + "/.qa"
+args = sys.argv[1:]
+mode = "help" if "--help" in args else "version" if "--version" in args else "models" if "models" in args else "terminal"
+with open(base + "/agy.log", "a") as f: print(time.strftime("%T"), mode, os.getpid(), args, file=f)
+if mode == "help": sys.exit(1)
+if mode == "version": print("agy 1.6.1"); sys.exit()
+if mode == "models": print("gemini-3-pro  Gemini 3 Pro"); sys.exit()
+n = 1
+while True:
+    try: os.mkdir("%s/pane-%d" % (base, n)); break
+    except FileExistsError: n += 1
+print("\033]7501;state=idle:app=antigravity\007QA agy pane %d is ready" % n, flush=True)
+cmd = "%s/pane-%d/cmd" % (base, n)
+while True:
+    try:
+        with open(cmd) as f: text = f.read()
+        os.remove(cmd); sys.stdout.write(text); sys.stdout.flush()
+    except FileNotFoundError: pass
+    time.sleep(.05)
