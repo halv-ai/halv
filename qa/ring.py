@@ -132,4 +132,4 @@ def rings():
     text = open(a.out + "/app.log", errors="replace").read(); check("no panic in the app log", "panicked" not in text); a.kill()
 
 
-install(lib.DEFAULT); run(rings); finish()
+if __name__ == "__main__": install(lib.DEFAULT); run(rings); finish()

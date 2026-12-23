@@ -1,20 +1,20 @@
-name: QA of the focus ring in the real Linux app
+name: QA of F6 after a click in the HTML preview in the real Linux app
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/region-focus-ring]
+    branches: [qa/f6-preview-focus]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-region-ring-linux
+  group: qa-f6-preview-linux
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 4fe574308f32890a681ac2024c0c9da56abd9f90
+  HEAD_UNDER_TEST: 9c639ed9c362537aa5c6fb632032ceb372280d88
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -27,8 +27,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - build: before
+            sha: 8f653f6828ed5952af9e69766e415148afdbcd28
           - build: after
-            sha: 4fe574308f32890a681ac2024c0c9da56abd9f90
+            sha: 9c639ed9c362537aa5c6fb632032ceb372280d88
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,7 +104,7 @@ jobs:
         timeout-minutes: 40
         env:
           QA_BUILD: ${{ matrix.build }}
-          QA_SCRIPT: ring.py
+          QA_SCRIPT: f6.py
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
@@ -112,6 +114,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: focus-${{ matrix.build }}
+          name: f6-${{ matrix.build }}
           path: ${{ runner.temp }}/qa-out
           retention-days: 14
