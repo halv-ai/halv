@@ -2283,7 +2283,7 @@ pub async fn chat_send(
                     ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
                 );
             }
-            return run_agent_session_chat_turn(
+            return send_agent_session_chat_turn(
                 &app,
                 chat.inner(),
                 agent_sessions.inner(),
@@ -2297,7 +2297,6 @@ pub async fn chat_send(
                 launch.fresh_session.then_some("claude_session"),
                 agent_session_effort.as_deref(),
                 session_permission,
-                true,
                 &mentions,
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
@@ -2324,7 +2323,7 @@ pub async fn chat_send(
                     ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
                 );
             }
-            return run_agent_session_chat_turn(
+            return send_agent_session_chat_turn(
                 &app,
                 chat.inner(),
                 agent_sessions.inner(),
@@ -2347,7 +2346,6 @@ pub async fn chat_send(
                     | AgentKind::Zai => None,
                 },
                 session_permission,
-                true,
                 &mentions,
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
@@ -2528,8 +2526,34 @@ fn conversation_profile_id(
         .map(|profile| profile.id))
 }
 
+/// What an agent session turn reads before it changes the messages.
+#[derive(Debug)]
+struct AgentTurnInputs<'a> {
+    project: &'a storage::Project,
+    title: String,
+    ponytail_mode: PonytailMode,
+}
+
+fn read_agent_turn_inputs<'a>(
+    storage: &Storage,
+    preferences: &PreferencesManager,
+    project: Option<&'a storage::Project>,
+    conversation_id: &str,
+) -> Result<AgentTurnInputs<'a>, String> {
+    Ok(AgentTurnInputs {
+        project: project.ok_or_else(|| {
+            "Choose a project before sending with an agent session model.".to_string()
+        })?,
+        title: storage
+            .conversation_summary(conversation_id)
+            .map_err(|error| error.to_string())?
+            .title,
+        ponytail_mode: preferences.ponytail()?,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn run_agent_session_chat_turn(
+async fn send_agent_session_chat_turn(
     app: &AppHandle,
     chat: &ChatManager,
     agent_sessions: &AgentSessionManager,
@@ -2543,7 +2567,6 @@ async fn run_agent_session_chat_turn(
     handoff_backend: Option<&'static str>,
     effort: Option<&str>,
     permission_mode: exec::ApprovalPolicy,
-    persist_user_message: bool,
     mentions: &[String],
     conversation_context: Option<&str>,
     has_attachments: bool,
@@ -2558,15 +2581,13 @@ async fn run_agent_session_chat_turn(
                 .into(),
         );
     }
-    let project = project.ok_or_else(|| {
-        "Choose a project before sending with an agent session model.".to_string()
-    })?;
-    let summary = storage
-        .conversation_summary(conversation_id)
-        .map_err(|error| error.to_string())?;
-    let ponytail_mode = app.state::<PreferencesManager>().ponytail()?;
-    let preview_only = preview_only_agent_turn(launch.fresh_session, text);
-    if persist_user_message && handoff_backend.is_none() {
+    let inputs = read_agent_turn_inputs(
+        storage,
+        app.state::<PreferencesManager>().inner(),
+        project,
+        conversation_id,
+    )?;
+    if handoff_backend.is_none() {
         storage
             .insert_queued_message(
                 NewMessage {
@@ -2584,7 +2605,48 @@ async fn run_agent_session_chat_turn(
             )
             .map_err(|error| error.to_string())?;
     }
+    run_agent_session_chat_turn(
+        app,
+        chat,
+        agent_sessions,
+        storage,
+        sidecar,
+        agent_kind,
+        lane,
+        conversation_id,
+        text,
+        model,
+        handoff_backend,
+        effort,
+        permission_mode,
+        conversation_context,
+        inputs,
+        launch,
+    )
+    .await
+}
 
+/// Runs an agent session turn after its user message is in the conversation.
+#[allow(clippy::too_many_arguments)]
+async fn run_agent_session_chat_turn(
+    app: &AppHandle,
+    chat: &ChatManager,
+    agent_sessions: &AgentSessionManager,
+    storage: &Storage,
+    sidecar: &SidecarManager,
+    agent_kind: AgentKind,
+    lane: SessionLane,
+    conversation_id: &str,
+    text: &str,
+    model: &str,
+    handoff_backend: Option<&'static str>,
+    effort: Option<&str>,
+    permission_mode: exec::ApprovalPolicy,
+    conversation_context: Option<&str>,
+    inputs: AgentTurnInputs<'_>,
+    launch: &agent_sessions::ConversationLaunch,
+) -> Result<ChatSendResponse, ChatSendError> {
+    let preview_only = preview_only_agent_turn(launch.fresh_session, text);
     let result = agent_sessions
         .send_conversation_message(
             app.clone(),
@@ -2593,13 +2655,13 @@ async fn run_agent_session_chat_turn(
             agent_kind,
             lane,
             conversation_id,
-            &summary.title,
+            &inputs.title,
             model,
             effort,
-            &project.root_path,
-            Some(project.id),
+            &inputs.project.root_path,
+            Some(inputs.project.id),
             approval_policy_storage_name(permission_mode),
-            ponytail_mode,
+            inputs.ponytail_mode,
             &agent_prompt(text, conversation_context),
             launch,
             preview_only,
@@ -3055,6 +3117,35 @@ pub(crate) fn begin_agent_regenerate(
     Ok(last_user_message)
 }
 
+#[derive(Debug)]
+struct AgentRegenerateTurn<'a> {
+    user_message: StoredMessage,
+    agent_kind: AgentKind,
+    lane: SessionLane,
+    inputs: AgentTurnInputs<'a>,
+}
+
+/// Resolves the lane and reads the inputs of an agent session Retry, then
+/// deletes the reply. After a failed read, the user can still retry.
+fn prepare_agent_regenerate<'a>(
+    storage: &Storage,
+    agent_sessions: &AgentSessionManager,
+    preferences: &PreferencesManager,
+    project: Option<&'a storage::Project>,
+    conversation_id: &str,
+    backend: ConversationAgentBackend,
+) -> Result<AgentRegenerateTurn<'a>, String> {
+    let (agent_kind, lane) = conversation_agent_lane(storage, conversation_id, backend)?;
+    let inputs = read_agent_turn_inputs(storage, preferences, project, conversation_id)?;
+    let user_message = begin_agent_regenerate(storage, agent_sessions, conversation_id)?;
+    Ok(AgentRegenerateTurn {
+        user_message,
+        agent_kind,
+        lane,
+        inputs,
+    })
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_regenerate(
@@ -3102,10 +3193,19 @@ pub async fn chat_regenerate(
         let session_model = backend
             .session_model(stored_model)
             .ok_or_else(|| format!("unsupported {} model `{stored_model}`", backend.label()))?;
-        let last_user_message =
-            begin_agent_regenerate(storage.inner(), agent_sessions.inner(), &conversation_id)?;
-        let (agent_kind, lane) =
-            conversation_agent_lane(storage.inner(), &conversation_id, backend)?;
+        let AgentRegenerateTurn {
+            user_message,
+            agent_kind,
+            lane,
+            inputs,
+        } = prepare_agent_regenerate(
+            storage.inner(),
+            agent_sessions.inner(),
+            app.state::<PreferencesManager>().inner(),
+            runtime.project.as_ref(),
+            &conversation_id,
+            backend,
+        )?;
         return run_agent_session_chat_turn(
             &app,
             chat.inner(),
@@ -3115,7 +3215,7 @@ pub async fn chat_regenerate(
             agent_kind,
             lane,
             &conversation_id,
-            &last_user_message.content,
+            &user_message.content,
             session_model,
             None,
             match agent_kind {
@@ -3133,12 +3233,8 @@ pub async fn chat_regenerate(
             } else {
                 runtime.effective_policy
             },
-            false,
-            last_user_message.mentions.as_deref().unwrap_or(&[]),
             None,
-            false,
-            runtime.project.as_ref(),
-            None,
+            inputs,
             &launch,
         )
         .await
@@ -19728,6 +19824,152 @@ mod tests {
         assert!(retry.inputs.project_context.is_some());
         assert_eq!(messages().len(), 1);
         drop(request);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    fn agent_retry_fixture(prefix: &str) -> (PathBuf, PathBuf, Storage, String) {
+        let (fixture, _root, db_path, storage, conversation) = retry_fixture(prefix);
+        for (role, content) in [("user", "Fix the probe"), ("assistant", "Old reply")] {
+            storage
+                .insert_message(NewMessage {
+                    conversation_id: &conversation,
+                    role,
+                    content,
+                    model: Some(DEFAULT_MODEL),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                })
+                .unwrap();
+        }
+        (fixture, db_path, storage, conversation)
+    }
+
+    fn contents(storage: &Storage, conversation: &str) -> Vec<String> {
+        storage
+            .get_messages(conversation)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.content)
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_retry_without_an_active_profile_keeps_the_reply() {
+        for (backend, provider, message) in [
+            (
+                ConversationAgentBackend::Grok,
+                "xai",
+                "Add an active Grok (xAI) profile before sending.",
+            ),
+            (
+                ConversationAgentBackend::Zai,
+                "zai",
+                "Add an active GLM Coding Plan profile before sending.",
+            ),
+        ] {
+            let (fixture, _db_path, storage, conversation) =
+                agent_retry_fixture("halv-agent-retry-profile");
+            let preferences = TestPreferences::new("agent-retry-profile");
+            let sessions = AgentSessionManager::default();
+            let project = storage.project_for_conversation(&conversation).unwrap();
+            let retry = || {
+                prepare_agent_regenerate(
+                    &storage,
+                    &sessions,
+                    &preferences,
+                    project.as_ref(),
+                    &conversation,
+                    backend,
+                )
+            };
+
+            assert_eq!(retry().unwrap_err(), message);
+            assert_eq!(
+                contents(&storage, &conversation),
+                ["Fix the probe", "Old reply"]
+            );
+
+            storage
+                .insert_credential_profile(&storage::CredentialProfile {
+                    id: "retry-profile".to_string(),
+                    provider: provider.to_string(),
+                    name: "Retry profile".to_string(),
+                    kind: "api_key".to_string(),
+                    priority: 0,
+                    status: "active".to_string(),
+                    last_validated_at: None,
+                    metadata_json: None,
+                    created_at: "2026-12-22T12:00:00Z".to_string(),
+                    updated_at: "2026-12-22T12:00:00Z".to_string(),
+                })
+                .unwrap();
+            assert_eq!(retry().unwrap().user_message.content, "Fix the probe");
+            assert_eq!(contents(&storage, &conversation), ["Fix the probe"]);
+
+            drop(storage);
+            let _ = std::fs::remove_dir_all(fixture);
+        }
+    }
+
+    #[test]
+    fn an_agent_retry_that_cannot_read_its_inputs_keeps_the_reply() {
+        let (fixture, db_path, storage, conversation) =
+            agent_retry_fixture("halv-agent-retry-inputs");
+        let preferences = TestPreferences::new("agent-retry-inputs");
+        let poisoned = TestPreferences::new("agent-retry-inputs-poisoned");
+        poisoned.poison();
+        let sessions = AgentSessionManager::default();
+        let project = storage.project_for_conversation(&conversation).unwrap();
+        let retry = |preferences: &PreferencesManager, project| {
+            prepare_agent_regenerate(
+                &storage,
+                &sessions,
+                preferences,
+                project,
+                &conversation,
+                ConversationAgentBackend::Claude,
+            )
+        };
+        let set_title = |title: &dyn rusqlite::ToSql| {
+            rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .execute(
+                    "UPDATE conversations SET title = ?1 WHERE id = ?2",
+                    rusqlite::params![title, conversation],
+                )
+                .unwrap();
+        };
+        let before = ["Fix the probe", "Old reply"];
+
+        let error = retry(&preferences, None).unwrap_err();
+        assert!(error.contains("Choose a project"), "{error}");
+        assert_eq!(contents(&storage, &conversation), before);
+
+        let error = retry(&poisoned, project.as_ref()).unwrap_err();
+        assert!(error.contains("poisoned"), "{error}");
+        assert_eq!(contents(&storage, &conversation), before);
+
+        // A title that is not text makes the read of the summary fail.
+        set_title(&vec![0xff_u8]);
+        retry(&preferences, project.as_ref()).unwrap_err();
+        assert_eq!(contents(&storage, &conversation), before);
+        set_title(&"Retry title");
+
+        let turn = retry(&preferences, project.as_ref()).unwrap();
+        assert_eq!(turn.inputs.title, "Retry title");
+        assert_eq!(contents(&storage, &conversation), ["Fix the probe"]);
+
+        // An error of the agent itself takes the place of the reply.
+        persist_agent_backend_error(&storage, &conversation, DEFAULT_MODEL, "Agent failed");
+        assert_eq!(
+            contents(&storage, &conversation),
+            ["Fix the probe", "Agent failed"]
+        );
+        retry(&preferences, project.as_ref()).unwrap();
 
         drop(storage);
         let _ = std::fs::remove_dir_all(fixture);
