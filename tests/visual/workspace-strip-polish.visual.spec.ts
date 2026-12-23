@@ -38,6 +38,25 @@ async function startDrag(page: Page, title: string | RegExp) {
   return from;
 }
 
+/** Moves the pointer from where it is to the close button of the tab. */
+async function moveToClose(page: Page, title: string) {
+  const box = (await tabClose(stripTab(page, title)).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+}
+
+async function dragFromClose(page: Page, title: string, to: { x: number; y: number }) {
+  await moveToClose(page, title);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await page.mouse.up();
+}
+
+async function clickClose(page: Page, title: string) {
+  await moveToClose(page, title);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
 test.describe("drag reorder", () => {
   test("a drag shows the insertion bar, the drop moves the tab, and the order survives a reload", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);
@@ -64,6 +83,62 @@ test.describe("drag reorder", () => {
     await page.reload();
     await page.locator('main[data-workspace-tabs="ready"]').waitFor();
     await expect.poll(() => tabTitles(page)).toEqual(["Terminal 2", "Audit agent refactor", "Terminal 1"]);
+  });
+
+  test("after a drag from a close button, the close button of the tab under the pointer works", async ({ page }) => {
+    await openWorkspaceTabsWithShells(page);
+    await openShells(page, 2);
+    const order = ["Audit agent refactor", "Terminal 1", "Terminal 2"];
+    const last = await centerOf(page, "Terminal 2");
+    const middle = await centerOf(page, "Terminal 1");
+    const first = await centerOf(page, "Audit agent refactor");
+
+    await page.mouse.move(last.x, last.y);
+    await dragFromClose(page, "Terminal 2", middle);
+    await expect(tabClose(stripTab(page, "Terminal 1"))).toHaveCSS("opacity", "1");
+
+    // The next press on the close button does not move its tab.
+    await dragFromClose(page, "Terminal 1", first);
+    expect(await tabTitles(page)).toEqual(order);
+
+    await page.mouse.move(last.x, last.y, { steps: 4 });
+    await dragFromClose(page, "Terminal 2", middle);
+    await clickClose(page, "Terminal 1");
+    await expect.poll(() => tabTitles(page)).toEqual(["Audit agent refactor", "Terminal 2"]);
+    await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 2");
+  });
+
+  // The WebKit of these tests moves :hover at the release, but the one of macOS does not. An event that has no
+  // pointer move gives the same state: :hover is on Terminal 2, and the pointer events are on Terminal 1.
+  test("the close button shows on the tab that has the pointer events, not on the tab that has :hover", async ({ page }) => {
+    await openWorkspaceTabsWithShells(page);
+    await openShells(page, 2);
+    const { x, y } = await centerOf(page, "Terminal 2");
+    await page.mouse.move(x, y);
+    await expect(tabClose(stripTab(page, "Terminal 2"))).toHaveCSS("pointer-events", "auto");
+
+    await stripTab(page, "Terminal 1").dispatchEvent("pointerover");
+    await expect(tabClose(stripTab(page, "Terminal 1"))).toHaveCSS("pointer-events", "auto");
+    await expect(tabClose(stripTab(page, "Terminal 1"))).toHaveCSS("opacity", "1");
+    await expect(tabClose(stripTab(page, "Terminal 2"))).toHaveCSS("opacity", "0");
+  });
+
+  test("after a drag moves a tab, the close button of the tab under the pointer works", async ({ page }) => {
+    await openWorkspaceTabsWithShells(page);
+    await openShells(page, 3);
+    // The drop is on the right half of Terminal 1, so that tab stays under the pointer.
+    const { box, y } = await centerOf(page, "Terminal 1");
+    await startDrag(page, "Terminal 3");
+    await page.mouse.move(box.x + box.width * 0.6, y, { steps: 6 });
+    await page.mouse.up();
+    await expect
+      .poll(() => tabTitles(page))
+      .toEqual(["Audit agent refactor", "Terminal 1", "Terminal 3", "Terminal 2"]);
+    await expect(tabClose(stripTab(page, "Terminal 1"))).toHaveCSS("opacity", "1");
+    await expect(tabClose(stripTab(page, "Terminal 2"))).toHaveCSS("opacity", "0");
+
+    await clickClose(page, "Terminal 1");
+    await expect.poll(() => tabTitles(page)).toEqual(["Audit agent refactor", "Terminal 3", "Terminal 2"]);
   });
 
   test("a short press activates; Escape cancels a drag; a drop far from the strip changes nothing", async ({ page }) => {

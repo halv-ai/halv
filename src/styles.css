@@ -5333,7 +5333,7 @@ a.diff-rail-pull-request-title:hover {
   pointer-events: none;
 }
 
-:where(.workspace-tab-item:hover) > .workspace-tab { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-primary)); }
+:where(.workspace-tab-item[data-pointed]) > .workspace-tab { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-primary)); }
 
 .workspace-tab[data-active="true"] {
   border-color: rgb(var(--line-strong) / 0.45);
@@ -5404,18 +5404,18 @@ a.diff-rail-pull-request-title:hover {
   pointer-events: none;
 }
 
-.workspace-tab-item:hover .workspace-tab-close,
+.workspace-tab-item[data-pointed] .workspace-tab-close,
 .workspace-tab-item:focus-within .workspace-tab-close {
   opacity: 1;
   pointer-events: auto;
 }
 
-.workspace-tab-item:hover .workspace-tab[data-closing] + .workspace-tab-close,
+.workspace-tab-item[data-pointed] .workspace-tab[data-closing] + .workspace-tab-close,
 .workspace-tab-item:focus-within .workspace-tab[data-closing] + .workspace-tab-close,
-.workspace-tab-item:hover .workspace-tab[data-dragged] + .workspace-tab-close,
+.workspace-tab-item[data-pointed] .workspace-tab[data-dragged] + .workspace-tab-close,
 .workspace-tab-item:focus-within .workspace-tab[data-dragged] + .workspace-tab-close { opacity: 0.55; }
 
-.workspace-tab-item:hover .workspace-tab-status,
+.workspace-tab-item[data-pointed] .workspace-tab-status,
 .workspace-tab-item:focus-within .workspace-tab-status { visibility: hidden; }
 
 .workspace-tab-close:hover {
