@@ -564,7 +564,7 @@ def pr444():
         return got["copied with no click"] == now[who] and not got["message box focused"] and got["message box"] == draft, got
     def rename_to(who, start, gap, label, draft="", end="enter", rush=False):
         count[0] += 1; new = "name %d" % count[0]; old = now[who]; o0 = order(); at = o0.index(old)
-        if rush: pick(start); park(); front(); qax("dbl", *spot(old, .3), gap); ok, got = True, {"gap ms": gap, "from": start, "typed 0.3 s after the click": True}; time.sleep(.3); qax("text", new)
+        if rush: pick(start); park(); front(); qax("dbl", *spot(old, .3), gap); ok, got = True, {"gap ms": gap, "from": start, "typed after the click, s": rush}; time.sleep(rush); qax("text", new)
         else: ok, got = dbl(who, start, gap, label, draft); qax("text", new)
         time.sleep(.6); t = snap(label + "-typed"); got["message box after typing"] = val(t); got["message box focused after typing"] = foc(t)
         if new in val(t):
@@ -584,19 +584,23 @@ def pr444():
     def from_terminal():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 3)):
             for i in range(n): rename_to(F, S, gap, "1 from a terminal, %s, %d" % (name, i + 1))
-        for i in range(2): rename_to(F, S, 70, "1 from a terminal, typing 0.3 s after, %d" % (i + 1), rush=True)
-    section("1 from a terminal tab", from_terminal)
+        for i in range(2): rename_to(F, S, 70, "1 from a terminal, typing 0.3 s after, %d" % (i + 1), rush=.3)
+    def pace():
+        """How soon after the second click the typing can start."""
+        for wait_ in (.3, .6, 1):
+            for i in range(4): rename_to(F, S if i % 2 == 0 else now[L], 70, "8 typing %.1f s after the double click, %d" % (wait_, i + 1), rush=wait_)
+    if os.environ.get("ROUND") != "2": section("1 from a terminal tab", from_terminal)
     def from_conversation():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 2)):
             for i in range(n): rename_to(F, now[L], gap, "2 from a conversation, %s, %d" % (name, i + 1))
-        for i in range(2): rename_to(F, now[L], 70, "2 from a conversation, typing 0.3 s after, %d" % (i + 1), rush=True)
+        for i in range(2): rename_to(F, now[L], 70, "2 from a conversation, typing 0.3 s after, %d" % (i + 1), rush=.3)
         rename_to(L, now[F], 70, "2 the other conversation, normal")
-    section("2 from a conversation tab", from_conversation)
+    if os.environ.get("ROUND") != "2": section("2 from a conversation tab", from_conversation)
     if QUICK: alive("quick"); quit_(); return
     def single():
         for i, start in enumerate((S, now[L], S, now[L])):
             pick(start); park(); front(); qax("click", *spot(now[F], .3)); time.sleep(1.5); types("3 single click from %s %d" % ("a terminal" if start == S else "a conversation", i + 1))
-    section("3 single click", single)
+    if os.environ.get("ROUND") != "2": section("3 single click", single)
     def ends():
         for end in ("enter", "esc", "transcript", "box"):
             for start in (S, now[L]):
@@ -608,16 +612,15 @@ def pr444():
             who = F; ok, got = dbl(who, start, 70, label); new = "tab %d" % count[0]; count[0] += 1; qax("text", new); time.sleep(.5); front(); qax("click", *spot(now[L], .3)); time.sleep(1.5); t = snap(label + "-end"); got.update({"tabs": order(t), "selected": on(t), "want selected": now[L]})
             if new in order(t): now[who] = new
             check(label, ok and now[who] == new and on(t) == now[L] and title_db(new), got); types(label + ", then type")
-    section("4 Enter, Escape, click outside", ends)
+    if os.environ.get("ROUND") != "2": section("4 Enter, Escape, click outside", ends)
     def row(x): return wait(lambda: next((r for r in tree() if r["role"] == "AXRow" and any(n.startswith(x) for n in names(r))), None), 15, "row of " + x)
     def click_row(x): r = row(x); front(); qax("click", r["x"] + r["w"] * .45, r["y"] + 14); time.sleep(2)
     def lists():
         for i, start in enumerate((S, now[L])): pick(start); park(); click_row(now[F]); check("5 the row opens the conversation %d" % (i + 1), on() == now[F], strip()); types("5 open from the list %d" % (i + 1))
-        pick(S); park(); pointer("mid", rect(now[F]), .3); time.sleep(2); gone = now[F] not in order(); click_row(now[F]); check("5 the row opens a conversation that has no tab", gone and on() == now[F], [gone, strip()]); types("5 open from the list, closed tab")
+        pick(S); park(); pointer("mid", rect(now[F]), .3); time.sleep(2); gone = now[F] not in order(); front(); key(17, "cmd,shift"); time.sleep(3); check("5 Shift+Command+T opens the closed conversation again", gone and on() == now[F], [gone, strip()]); types("5 the conversation that was closed and opened again")
         ok, got = dbl(F, S, 70, "5 rename open, then the list"); qax("text", "row name"); time.sleep(.5); click_row(now[L]); t = snap("5 rename open, then the list-end"); got.update({"tabs": order(t), "selected": on(t)}); ok = ok and "row name" in order(t) and on(t) == now[L] and title_db("row name")
         if "row name" in order(t): now[F] = "row name"
         check("5 a click on the list with the rename field open saves the name and opens the other conversation", ok, got); types("5 rename open, then the list, then type")
-    section("5 the list", lists)
     def drafts():
         d1, d2 = "draft one stays", "draft two stays"
         def on_disk(d): return d in [r[3] for r in rows()["conversations"]]
@@ -626,13 +629,14 @@ def pr444():
             rename_to(F, now[start] if start == L else start, gap, "6 draft %d, %s, gap %d, %s" % (i + 1, "from a terminal" if start == S else "from a conversation", gap, end), draft=d1, end=end)
         pick(now[L]); check("6 the draft of the other conversation is the same", val() == d2, val()); pick(now[F]); check("6 the draft of the renamed conversation is the same", val() == d1, val()); time.sleep(1); check("6 both drafts are on disk", on_disk(d1) and on_disk(d2), [r[1::2] for r in rows()["conversations"]]); snap("6 drafts-end")
     section("6 drafts", drafts)
+    pick(now[F]); fill("", True); pick(now[L]); fill("", True); time.sleep(1); section("5 the list", lists); section("8 how soon", pace)
     def fresh_():
         for i, start in enumerate((S, now[L])):
             pick(start); o0 = order(); r = wait(lambda: find("AXPopUpButton", "^New tab$"), 10, "New tab"); pointer("click", r); time.sleep(.8); snap("7 menu %d" % (i + 1)); it = wait(lambda: find("AXMenuItem", "Text conversation"), 10, "menu item"); pointer("click", it); time.sleep(2.5); o1 = order(); check("5 New tab, Text conversation opens a new tab %d" % (i + 1), len(o1) == len(o0) + 1, [o0, o1]); types("5 new conversation %d" % (i + 1))
         send("QA3169-THIRD"); wait(lambda: len(db("select 1 from messages where role='assistant'")) == 3, 60, "third answer"); time.sleep(2); t = snap("7 third"); check("5 the new conversation sends and stays ready to type", foc(t) and "QA3169-THIRD" in [m[2] for m in rows()["messages"]], {"focused": foc(t), "tabs": order(t)})
         m = rows()["messages"]; x = on(); now["N"] = x; rename_to("N", S, 70, "5 the new conversation renames too"); check("the messages are the same after the last rename", rows()["messages"] == m)
     check("no message was sent by a rename", rows()["messages"] == m0, len(rows()["messages"]))
-    section("5 new conversation", fresh_); want = sorted(order()); alive("pr444"); quit_(); start("second start"); time.sleep(8); t = snap("second-start"); check("the names are the same after a restart", [now[F] in order(t), now[L] in order(t)] == [True, True], {"before": want, "after": order(t)}); quit_()
+    section("5 new conversation", fresh_); want = sorted(order()); alive("pr444"); quit_(); start("second start"); time.sleep(8); t = snap("second-start"); check("the names are the same after a restart", sorted(order(t)) == want, {"before": want, "after": order(t)}); quit_()
 
 
 os.makedirs(O, exist_ok=True)
