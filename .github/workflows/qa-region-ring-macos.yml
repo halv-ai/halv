@@ -4,6 +4,7 @@ name: QA of the pointer over the focus ring (macOS app)
 on:
   push:
     branches: [qa/pr449-ring-pointer]
+    paths: [qa-mac/**]
 
 permissions:
   contents: read

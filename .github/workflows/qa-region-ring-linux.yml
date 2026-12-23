@@ -121,7 +121,7 @@ jobs:
         timeout-minutes: 45
         env:
           QA_BUILD: ${{ matrix.build }}
-          QA_SCRIPT: pointer.py
+          QA_SCRIPT: chat_drag.py
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
