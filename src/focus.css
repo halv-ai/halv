@@ -1,6 +1,6 @@
 /* Use the browser's focus-visible heuristic, including for editable fields.
    The terminal owns its cursor, helper textarea and accessibility layer. */
-body :is(:focus-visible, [data-focus-restored]:focus, [data-pane-keyboard-focus]:focus):not(.project-tree-item, .xterm, .xterm *),
+body :is(:focus-visible, [data-focus-restored]:focus, [data-pane-keyboard-focus]:focus):not(.project-tree-item, .xterm, .xterm *, [data-pane-region="main"], [data-pane-region="terminal"]),
 .project-tree-item:is(:focus-visible, [data-pane-keyboard-focus]:focus) > .project-tree-row {
   outline: 2px solid rgb(var(--focus-ring, var(--accent)));
   outline-offset: 2px;
@@ -33,10 +33,22 @@ body :is(:focus-visible, [data-focus-restored]:focus, [data-pane-keyboard-focus]
   outline-offset: -2px;
 }
 
-/* F6 moved focus into a terminal (#283). xterm draws no focus ring, so its
-   region shows one while the terminal has focus. A click in an iframe fires no
-   focusin here, so the mark can stay after the focus leaves. */
-[data-pane-region][data-pane-keyboard-focus]:has(.xterm :focus) {
-  outline: 2px solid rgb(var(--accent));
-  outline-offset: -2px;
+/* The main region and the terminal panel take focus themselves. Their content
+   fills them and covers an outline, so a layer above it draws the ring (#283).
+   xterm draws no focus ring, so its region shows one while the terminal has
+   focus. Only the F6 mark shows the ring: a click on a focused region leaves
+   :focus-visible on. A click in an iframe fires no focusin here, so the mark
+   can stay after the focus leaves. */
+:is([data-pane-region="main"], [data-pane-region="terminal"]):focus {
+  outline: none;
+}
+
+:is([data-pane-region="main"], [data-pane-region="terminal"])[data-pane-keyboard-focus]:is(:focus, :has(.xterm :focus))::after {
+  position: absolute;
+  inset: 0;
+  z-index: var(--layer-raised-content);
+  box-sizing: border-box;
+  border: 2px solid rgb(var(--focus-ring, var(--accent)));
+  content: "";
+  pointer-events: none;
 }
