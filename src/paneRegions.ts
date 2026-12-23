@@ -114,11 +114,15 @@ function canTakeFocus(element: HTMLElement, region: HTMLElement) {
 export function createPaneFocusMemory() {
   const lastFocus = new WeakMap<HTMLElement, HTMLElement>();
   return {
-    /** Records the element that took focus as the last focus of its region. */
+    /** Records the element that took focus as the last focus of its region.
+     *  The keys pressed inside a frame do not reach the window, so F6 could not
+     *  leave a frame that gets focus back. A frame clears the record instead. */
     remember(target: EventTarget | null) {
       if (!(target instanceof HTMLElement)) return;
       const region = target.closest<HTMLElement>(PANE_REGION_SELECTOR);
-      if (region && target !== region) lastFocus.set(region, target);
+      if (!region || target === region) return;
+      if (target.tagName === "IFRAME") lastFocus.delete(region);
+      else lastFocus.set(region, target);
     },
     /** The element that focus goes to when the region takes it. */
     targetFor(region: HTMLElement): HTMLElement {

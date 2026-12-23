@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import { openVisualState } from "./capture";
 
 const preview = `<style>
@@ -11,7 +11,7 @@ const preview = `<style>
   <path d="M0 120 L55 80 L110 96 L165 40 L220 54 L280 10" fill="none" stroke="#148670" stroke-width="5"/>
 </svg></main>`;
 
-async function openReply(page: Page, html: string, enabled = true) {
+async function openReply(page: Page, html: string, enabled = true, flags = "visualReplies") {
   const fence = "```html\n" + html + "\n```";
   const reply = "Use a root HTML entry in development:\n\n" + fence +
     "\n\n```xml\n<other/>\n```\n\n```html\n<p>unfinished";
@@ -25,7 +25,7 @@ async function openReply(page: Page, html: string, enabled = true) {
       if (id === "markdown-user-1") content = ${JSON.stringify("```html\n<b>User</b>\n```")};
     `) });
   });
-  await openVisualState(page, "chat-active", enabled ? "flags=visualReplies" : "");
+  await openVisualState(page, "chat-active", enabled ? `flags=${flags}` : "");
 }
 
 test("HTML remains source by default", async ({ page }) => {
@@ -125,9 +125,11 @@ test("a preview follows its content as the window narrows and widens", async ({ 
   await followsContentWidth(page);
 });
 
-// The app runs in WKWebView, which keeps the old frame viewport while the
-// frame is measured. The suite runs in Chromium, so open WebKit here.
-test("a preview follows its content width in WebKit too", async ({ playwright, baseURL }) => {
+async function inWebKit(
+  playwright: PlaywrightWorkerArgs["playwright"],
+  baseURL: string | undefined,
+  run: (page: Page) => Promise<void>,
+) {
   const browser = await playwright.webkit.launch();
   try {
     const page = await browser.newPage({
@@ -137,10 +139,67 @@ test("a preview follows its content width in WebKit too", async ({ playwright, b
       locale: "en-US",
       reducedMotion: "reduce",
     });
-    await followsContentWidth(page);
+    await run(page);
   } finally {
     await browser.close();
   }
+}
+
+// The app runs in WKWebView, which keeps the old frame viewport while the
+// frame is measured. The suite runs in Chromium, so open WebKit here.
+test("a preview follows its content width in WebKit too", async ({ playwright, baseURL }) => {
+  await inWebKit(playwright, baseURL, followsContentWidth);
+});
+
+/** The chat itself has focus and shows the F6 ring. */
+async function expectChatRing(page: Page) {
+  const chat = page.locator('[data-pane-region="main"]');
+  await expect(chat).toBeFocused();
+  await expect.poll(() => chat.evaluate((region) => getComputedStyle(region, "::after").borderTopStyle)).toBe("solid");
+}
+
+async function leavesPreviewWithF6(page: Page) {
+  await openReply(page, "<p>Hello</p>", true, "visualReplies,paneKeyboardNav");
+  const composer = page.locator('[data-pane-region="composer"] textarea');
+  const visual = page.getByRole("button", { name: "Visual", exact: true });
+  const frame = page.locator(".markdown-body iframe");
+  const focusedTag = () => page.evaluate(() => document.activeElement?.tagName);
+
+  // Without the preview, the chat gives focus back to its last element.
+  await visual.focus();
+  await composer.click();
+  await page.keyboard.press("Shift+F6");
+  await expect(visual).toBeFocused();
+
+  // A click, and the focus that a closed dialog gives back to the preview.
+  for (const enter of [
+    () => frame.contentFrame().locator("p").click(),
+    () => frame.evaluate((element: HTMLIFrameElement) => element.focus()),
+  ]) {
+    await enter();
+    await expect.poll(focusedTag).toBe("IFRAME");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await page.keyboard.press("Shift+F6");
+    await expectChatRing(page);
+    await page.keyboard.press("F6");
+    await expect(composer).toBeFocused();
+    await page.keyboard.press("Shift+F6");
+    await expectChatRing(page);
+    await page.keyboard.press("Shift+F6");
+    await expect(page.locator('[data-pane-region="tabs"] :focus')).toHaveCount(1);
+    await page.keyboard.press("F6");
+    await expectChatRing(page);
+  }
+}
+
+test("F6 gives focus to the chat, not to its preview, and then leaves the chat", async ({ page }) => {
+  await leavesPreviewWithF6(page);
+  await page.screenshot({ path: test.info().outputPath("chat-after-preview.png") });
+});
+
+test("F6 leaves the chat after a click in the preview in WebKit too", async ({ playwright, baseURL }) => {
+  await inWebKit(playwright, baseURL, leavesPreviewWithF6);
 });
 
 async function probe() {
