@@ -45,7 +45,11 @@ function checkFileManifest(requireMatch) {
 }
 
 try {
-  const result = validateStagedRuntime({ resourceDir });
+  // Tauri sets the target for its build hooks. It differs from the host in a cross build.
+  const result = validateStagedRuntime({
+    resourceDir,
+    target: process.env.TAURI_ENV_TARGET_TRIPLE || undefined,
+  });
   const files = checkFileManifest(process.argv.includes("--files"));
   console.log(
     `verify-headroom-runtime: ${result.manifest.runtimeVersion} for ${result.manifest.target}; ` +
