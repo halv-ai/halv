@@ -16,6 +16,9 @@ if [[ "${#images[@]}" -ne 1 || ! -f "${images[0]}" || ! -s "${images[0]}" ]]; th
 fi
 dmg="${images[0]}"
 
+bash "${BASH_SOURCE[0]%/*}/check-macos-architecture.sh" \
+  "$PWD/src-tauri/target/$HALV_RELEASE_TARGET/release/bundle/macos/Halv.app" "$HALV_RELEASE_TARGET"
+
 # notarytool writes to files. The log only gets {id, status} of a response and
 # a fixed description of a failure, never raw output that can echo the account.
 notary_dir="$(mktemp -d "$RUNNER_TEMP/halv-notary.XXXXXX")"

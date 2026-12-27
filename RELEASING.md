@@ -391,6 +391,13 @@ If GitHub cancels a smoke leg because no runner took it ("The job was not
 acquired by Runner"), re-run only the failed jobs of the run
 (`gh run rerun <run-id> --failed`). The release stays a draft until then.
 
+If the Intel macOS build fails with "PyInstaller cannot cross-freeze", its
+runtime left the cache after the run found it. Re-run all jobs
+(`gh run rerun <run-id>`), not only the failed ones. A re-run of the failed jobs
+keeps the old result of `validate-release` and does not freeze the runtime
+again, so the build fails again. A re-run of all jobs asks for each approval
+again.
+
 If the publish job fails after publication, for example because GitHub did not
 mark the release as the latest one, fix the cause and re-run the failed job.
 For a published release, the job checks the latest mark and the published
@@ -578,7 +585,9 @@ before packaging, then signed and notarized fresh so signing material is never
 stored in the cache. Changing any frozen-runtime input creates a new cache.
 The key of the Intel macOS runtime names `macos-15-intel`, the runner that
 freezes it. The arm64 build runner restores that entry and smoke-tests it with
-Rosetta.
+Rosetta. Before the DMG goes to Apple and the files go to the draft,
+`.github/scripts/check-macos-architecture.sh` checks the architecture of each
+binary in both macOS packages.
 
 Release builds also keep compiled Rust dependencies per target, for the app and
 the supervisor. Only release runs save these entries, on the default branch, so

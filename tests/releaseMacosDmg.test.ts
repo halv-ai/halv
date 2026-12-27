@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -11,16 +11,29 @@ const unix = { skip: process.platform === "win32" };
 const ID = "2efe2717-52ef-43a5-96dc-0797e4ca1041";
 const OTHER_ID = "9b1c3f5e-7a2d-4e8b-b6c0-1d2e3f405162";
 const WAIT = `wait: ${ID}`;
+const RUNTIME_LIBRARY = "Resources/headroom-runtime/_internal/library.so";
 // The script starts its 30-minute limit at this fake time.
 const START = 1_000_000;
 
 function buildDmg({ arch = "aarch64", status = "Accepted", fail = "", notaryExit = 0,
   detachFailures = 0, forceFails = false, submitFailures = 0, waitFailures = 0,
   submitExit = 0, submitId = JSON.stringify(ID), waitId = JSON.stringify(ID),
-  submitSeconds = 0, waitSeconds = 0, waitHang = 0 } = {}) {
+  submitSeconds = 0, waitSeconds = 0, waitHang = 0,
+  binaries = {} as Record<string, string | null> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "halv-dmg-test-"));
   const target = `${arch}-apple-darwin`;
   const bundle = join(root, "src-tauri", "target", target, "release", "bundle", "dmg");
+  const app = join(root, "src-tauri", "target", target, "release", "bundle", "macos", "Halv.app");
+  const native = arch === "aarch64" ? "arm64" : "x86_64";
+  const contents: Record<string, string | null> = {
+    "MacOS/halv": native,
+    "MacOS/halv-supervisor": native,
+    "MacOS/rtk": native,
+    "MacOS/crux": native,
+    [RUNTIME_LIBRARY]: native,
+    "Resources/universal.dylib": "x86_64 arm64",
+    ...binaries,
+  };
   const log = join(root, "commands");
   const clock = join(root, "clock");
   const timeouts = join(root, "timeouts");
@@ -37,6 +50,10 @@ case "$command:$1:\${2:-}" in
   pnpm:tauri:build)
     printf 'tauri: %s\\n' "$*" >> "$LOG"
     printf 'signed image\\n' > "$DMG"
+    ;;
+  lipo:-archs:*)
+    [[ "$(tail -c +5 "$2")" == ' archs '* ]] || exit 1
+    tail -c +12 "$2"
     ;;
   xcrun:notarytool:submit)
     [[ "$3" -ef "$DMG" && -s "$DMG" && " $* " == *' --no-wait '* && " $* " != *' --wait '* ]]
@@ -121,10 +138,20 @@ esac
   try {
     mkdirSync(bundle, { recursive: true });
     mkdirSync(bin);
+    for (const [name, archs] of Object.entries(contents)) {
+      if (archs === null) continue;
+      mkdirSync(dirname(join(app, "Contents", name)), { recursive: true });
+      writeFileSync(join(app, "Contents", name), Buffer.concat([
+        Buffer.from(archs.includes(" ") ? "cafebabe" : "cffaedfe", "hex"),
+        Buffer.from(` archs ${archs}\n`),
+      ]));
+    }
+    writeFileSync(join(app, "Contents", "Info.plist"), "not a binary\n");
+    writeFileSync(join(app, "Contents", "Java.class"), Buffer.from("cafebabe00000041", "hex"));
     writeFileSync(log, "");
     writeFileSync(clock, `${START}\n`);
     writeFileSync(timeouts, "");
-    for (const tool of ["pnpm", "xcrun", "spctl", "syspolicy_check", "hdiutil", "codesign", "sleep", "date"]) {
+    for (const tool of ["pnpm", "lipo", "xcrun", "spctl", "syspolicy_check", "hdiutil", "codesign", "sleep", "date"]) {
       writeFileSync(join(bin, tool), stub, { mode: 0o755 });
     }
     const dmg = `Halv_fixture_${arch === "aarch64" ? "aarch64" : "x64"}.dmg`;
@@ -193,6 +220,31 @@ for (const arch of ["aarch64", "x86_64"]) {
     ]);
   });
 }
+
+for (const [arch, native, foreign] of [["aarch64", "arm64", "x86_64"], ["x86_64", "x86_64", "arm64"]]) {
+  for (const name of ["halv", "halv-supervisor", "rtk", "crux"]) {
+    test(`does not notarize the ${arch} package when ${name} is ${foreign}`, unix, () => {
+      const { result, calls } = buildDmg({ arch, binaries: { [`MacOS/${name}`]: foreign } });
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(result.stderr.includes(`::error::${name} must be ${native}, but it is ${foreign}.`), result.stderr);
+      assert.deepEqual(calls, [`tauri: tauri build --target ${arch}-apple-darwin --bundles app,dmg`]);
+    });
+  }
+
+  test(`does not notarize the ${arch} package when a nested library is ${foreign}`, unix, () => {
+    const { result, calls } = buildDmg({ arch, binaries: { [RUNTIME_LIBRARY]: foreign } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes(`library.so must contain ${native}, but it is ${foreign}.`), result.stderr);
+    assert.equal(calls.length, 1);
+  });
+}
+
+test("does not notarize a package without one of its binaries", unix, () => {
+  const { result, calls } = buildDmg({ binaries: { "MacOS/crux": null } });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /crux must be arm64, but it is missing/);
+  assert.equal(calls.length, 1);
+});
 
 test("rejects a non-Accepted submission even if notarytool exits zero", unix, () => {
   const { result, dmg, calls } = buildDmg({ status: "Invalid" });
