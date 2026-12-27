@@ -243,6 +243,9 @@ Do these checks before each release:
    `halv-ai/headroom` repository, as `scripts/headroom-runtime.lock.json`
    records it. It freezes the fork natively. Then it builds macOS arm64, macOS
    x64, Linux x64, and Windows x64 artifacts from the tagged Halv SHA.
+   The macOS x64 package is built on an arm64 runner. Its runtime is not: when
+   the cache has no Intel runtime, the `freeze-intel-runtime` job freezes it on
+   `macos-15-intel` before the builds start.
    The Linux build creates DEB, RPM, and AppImage packages.
 7. Tauri signs updater artifacts with `TAURI_SIGNING_PRIVATE_KEY`. Do not pass
    Tauri's `--no-sign` flag to a release target: it disables updater signatures
@@ -295,8 +298,8 @@ Do these checks before each release:
 ### Smoke test of the signed macOS package
 
 The `smoke-signed-macos` job runs `scripts/smoke-signed-macos.mjs` (through
-`.github/scripts/smoke-signed-macos-leg.sh`) on the GitHub macOS runners of
-the build: `macos-15` for arm64 and `macos-15-intel` for x64. It has five
+`.github/scripts/smoke-signed-macos-leg.sh`) on a GitHub macOS runner of each
+architecture: `macos-15` for arm64 and `macos-15-intel` for x64. It has five
 legs: two new profiles and one update on arm64, and one new profile and one
 update on x64. It gets no secrets and no environment, and its token can only
 read.
@@ -570,6 +573,9 @@ the builder, staging helper, entry point, and PyInstaller spec; there is no
 partial-key fallback. A restored runtime is still smoke-tested and verified
 before packaging, then signed and notarized fresh so signing material is never
 stored in the cache. Changing any frozen-runtime input creates a new cache.
+The key of the Intel macOS runtime names `macos-15-intel`, the runner that
+freezes it. The arm64 build runner restores that entry and smoke-tests it with
+Rosetta.
 
 Release builds also keep compiled Rust dependencies per target, for the app and
 the supervisor. Only release runs save these entries, on the default branch, so

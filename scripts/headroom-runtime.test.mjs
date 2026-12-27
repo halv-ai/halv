@@ -212,6 +212,39 @@ test("release workflow has one native builder for every supported runtime target
   );
 });
 
+test("the Intel macOS package builds on arm64 with a runtime frozen on Intel", () => {
+  const workflow = readFileSync(join(ROOT, ".github", "workflows", "build.yml"), "utf8");
+  const job = (name) => workflow.split(new RegExp(`^  ${name}:\\n`, "m"))[1].split(/^  [a-z-]+:\n/m)[0];
+  const row = job("build-artifacts")
+    .split("- platform: ")
+    .find((entry) => /^ +target: x86_64-apple-darwin$/m.test(entry));
+  assert.match(row, /^macos-15\n/);
+  assert.match(row, /^ +runtime_platform: macos-15-intel$/m);
+  assert.match(job("build-artifacts"), /sign-headroom-runtime\.mjs --target "\$TARGET"/);
+
+  const freeze = job("freeze-intel-runtime");
+  assert.match(freeze, /- platform: macos-15-intel\n/);
+  for (const step of ["restore-runtime", "build-runtime", "smoke-runtime", "save-runtime"]) {
+    assert.ok(freeze.includes(`- *${step}\n`), `freeze-intel-runtime does not run ${step}`);
+  }
+  assert.match(job("smoke-signed-macos"), /macos-15-intel/);
+});
+
+test("the sidecar scripts take the target of a Tauri build hook, not the host", () => {
+  // fetch-rtk downloads the checksums before it checks its pin, so only the
+  // Crux script can run here without the network.
+  const target = "sparc-unknown-none";
+  const result = spawnSync(process.execPath, [join(ROOT, "scripts", "fetch-crux.mjs")], {
+    encoding: "utf8",
+    env: { ...process.env, TAURI_ENV_TARGET_TRIPLE: target },
+  });
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`no immutable SHA-256 pin is configured for crux-${target}`), result.stderr);
+  for (const script of ["fetch-rtk.mjs", "verify-headroom-runtime.mjs"]) {
+    assert.match(readFileSync(join(ROOT, "scripts", script), "utf8"), /process\.env\.TAURI_ENV_TARGET_TRIPLE/);
+  }
+});
+
 test("release workflow caches only an exact verified unsigned runtime per target", () => {
   const workflow = readFileSync(join(ROOT, ".github", "workflows", "build.yml"), "utf8");
   const restoreIndex = workflow.indexOf("Restore frozen Headroom runtime");
