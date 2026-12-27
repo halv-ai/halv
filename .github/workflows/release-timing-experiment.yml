@@ -13,6 +13,9 @@ permissions:
 
 env:
   TARGET: x86_64-apple-darwin
+  # The runtime that run 52169089147 froze. That run hashed the key after the
+  # freeze, when scripts/headroom-runtime had new files.
+  RUNTIME_KEY: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-cf81e720e87a670c696d0890127c82a195964d355fccacf2717413bc6fd35c46
 
 jobs:
   lookup:
@@ -28,7 +31,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          key: ${{ env.RUNTIME_KEY }}
           lookup-only: true
 
   # The release job, step by step. The save goes to the cache of this branch
@@ -75,7 +78,7 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          key: ${{ env.RUNTIME_KEY }}
 
   lookup-after-freeze:
     name: Find the macOS entry from Linux
@@ -89,7 +92,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          key: ${{ env.RUNTIME_KEY }}
           lookup-only: true
           fail-on-cache-miss: true
 
@@ -146,7 +149,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          key: ${{ env.RUNTIME_KEY }}
           fail-on-cache-miss: true
 
       - name: Show the host and Rosetta
