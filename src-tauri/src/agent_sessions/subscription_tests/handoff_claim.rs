@@ -408,7 +408,7 @@ fn a_handoff_releases_its_conversation_after_an_error_or_a_drop() {
         let mut cx = Context::from_waker(Waker::noop());
         let launch = automatic_launch();
         {
-            let mut handoff = Box::pin(send(
+            let mut handoff = std::pin::pin!(send(
                 &manager,
                 &transport,
                 &storage,

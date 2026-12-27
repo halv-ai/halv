@@ -72,7 +72,7 @@ impl PricedUsage {
     /// The effective prompt price in US dollars per million prompt tokens.
     pub(crate) fn prompt_rate_usd_per_million(&self) -> Option<f64> {
         let tokens = self.usage.prompt_tokens();
-        (tokens > 0).then(|| self.prompt_cost_usd * 1_000_000.0 / tokens as f64)
+        (tokens > 0).then_some(self.prompt_cost_usd * 1_000_000.0 / tokens as f64)
     }
 }
 
