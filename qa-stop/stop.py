@@ -201,7 +201,7 @@ def answered(tok, t): return wait(lambda: any(e["ev"] == "completed" for e in ev
 
 def one(cli, kind, ms, attach=False, again=""):
     """One row: Send, Stop <ms> after Stop shows, 9 s of watching, then the next Send of the user."""
-    base = "QA3734%s%s%04d%s%s" % (cli[1].upper(), kind[0].upper(), ms, "A" if attach else "", again); slow, fast, seed = base + "S", base + "F", base + "P"; label = "%s %s %d ms%s%s" % (NAMES[cli], kind, ms, " + image" if attach else "", " (again)" if again else "")
+    base = "QA3734%s%s%04d%s%s" % (cli[1].upper(), kind[0].upper(), ms, "A" if attach else "", again); slow, fast, seed = base + "S", base + "F", base + "P"; label = "%s %s %d ms%s%s" % (NAMES[cli], kind, ms, " + image" if attach else "", " (%s)" % again if again else "")
     log("=====", label); row = dict(cli=cli, kind=kind, offset=ms, attach=attach, label=label, problems=[]); bad = row["problems"].append
     open_item("Text conversation"); wait(box, 20, "composer"); dismiss()
     if kind == "ongoing":
@@ -210,7 +210,7 @@ def one(cli, kind, ms, attach=False, again=""):
     if attach: row["attached_by"] = paste(O + "/qa-image.png"); row["chips_before"] = chips(tree()); assert row["chips_before"], "the composer took no image"; pointer("click", box())
     assert (box() or {}).get("value") == prompt, "composer text before Send: %r" % (box() or {}).get("value")
     empties = set(empty_convs()); front(); video = None
-    if attach: video = sp.Popen(["screencapture", "-x", "-v", "-V", "9", "%s/%s.mov" % (O, base)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL); time.sleep(2.5)
+    if attach or os.environ.get("VIDEO"): video = sp.Popen(["screencapture", "-x", "-v", "-V", "9", "%s/%s.mov" % (O, base)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL); time.sleep(2.5)
     c, out = cmd(BIN + "/stopclick", str(pid()), str(ms), "3000", t=40); log("stopclick", c, out); k = json.loads(out.splitlines()[-1]) if out else {"error": "no output"}
     row["click"] = k
     if "stop" not in k: row["result"] = "GAP"; bad("the driver did not press Stop: " + str(k.get("error"))); snap(base + "-gap"); return row
@@ -238,11 +238,16 @@ def one(cli, kind, ms, attach=False, again=""):
     if attach and b == prompt and not row["chips"]: bad("the text came back without the image")
     if row["pieces"] and not row["kept_pieces"]: bad("the partial answer was not saved")
     if row["pieces"] and "%s piece 1." % slow not in shown: bad("the partial answer is not on the screen")
+    back = ""
+    if not row["text_is_in"]:
+        try: [(pointer("click", find("AXRow", x)), time.sleep(2)) for x in ("^Hello", seed)]; back = (box() or {}).get("value") or ""; snap(base + "-2b-other-tab-and-back")
+        except Exception as e: row["switch_error"] = str(e)
+        row["composer_after_switch"] = back
     # The next Send: the text that came back as it is, or a new message.
     if attach and row["chips"]: press("AXButton", r"^Remove .*\.png$", 5)
     nxt = slow if b == prompt else fast; row["next"] = "the same text" if nxt == slow else "a new message"; seen0 = len([e for e in ev if e["ev"] == "prompt"])
     if nxt == slow: pointer("click", box()); key(RETURN)
-    else: send("Next message " + fast, clear=bool(b))
+    else: send("Next message " + fast, clear=bool(b or back))
     try: answered(nxt, 30)
     except AssertionError as e: bad("next Send: %s" % e)
     time.sleep(1.5); t = snap(base + "-3-next"); hs = [m for i in convs(base) for m in history(i)]; full = [m for m in hs if m["role"] == "assistant" and "END-" + nxt in m["content"]]; want = 40 if nxt == slow else 4
@@ -251,7 +256,7 @@ def one(cli, kind, ms, attach=False, again=""):
     if not row["next_on_screen"]: bad("next Send: the end of the answer is not on the screen")
     got = [e["token"] for e in events() if e["ev"] == "prompt" and e["token"].startswith(base)]; row["prompts"] = got; count = got.count(slow)
     if count > (1 if nxt == fast or not seen0 else 2) or got.count(nxt) - (seen0 if nxt == slow else 0) != 1: bad("a prompt reached the CLI more than once: %s" % got)
-    row["messages_at_end"] = hs; row["errors"] = [m["content"][:300] for m in hs if m["error"]]; row["result"] = "FAIL" if row["problems"] else "PASS"; return row
+    row["messages_at_end"] = hs; row["drafts_at_end"] = [state(i)["draft"] for i in convs(base)]; row["errors"] = [m["content"][:300] for m in hs if m["error"]]; row["result"] = "FAIL" if row["problems"] else "PASS"; return row
 
 
 def package():
@@ -270,8 +275,8 @@ def run(cli):
     if ONLY: plan = [p for p in plan if "%s-%d%s" % (p[0], p[1], "-image" if p[2] else "") in ONLY.split(",")]
     profile(cli); start(); onboard(); open_item("Text conversation"); wait(box, 30, "composer"); time.sleep(2); t = snap(cli + "-composer"); info(cli + ": model shown", [n for r in t if r["role"] == "AXPopUpButton" for n in names(r)])
     warm = "QA3734%sWARMP" % cli[1].upper(); send("Hello " + warm); answered(warm, 60); time.sleep(3); dismiss(); snap(cli + "-warm-up"); check(cli + ": the first Send gets its whole answer", True)
-    for kind, ms, attach in plan:
-        for again in ("", "R"):
+    for rep, kind, ms, attach in [("" if n == 0 else "BCDEF"[n - 1], *p) for n in range(int(os.environ.get("REPEAT", "1"))) for p in plan]:
+        for again in (rep, rep + "R"):
             try: row = one(cli, kind, ms, attach, again)
             except Exception as e: traceback.print_exc(); row = dict(cli=cli, kind=kind, offset=ms, attach=attach, label="%s %s %d" % (cli, kind, ms), problems=["driver: %s" % e], result="GAP"); snap("%s-%s-%d-error" % (cli, kind, ms))
             table.append(row); json.dump(table, open(O + "/cases.json", "w"), indent=1, ensure_ascii=False)
