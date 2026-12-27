@@ -19,7 +19,7 @@ function buildDmg({ arch = "aarch64", status = "Accepted", fail = "", notaryExit
   detachFailures = 0, forceFails = false, submitFailures = 0, waitFailures = 0,
   submitExit = 0, submitId = JSON.stringify(ID), waitId = JSON.stringify(ID),
   submitSeconds = 0, waitSeconds = 0, waitHang = 0,
-  binaries = {} as Record<string, string | null> } = {}) {
+  binaries = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "halv-dmg-test-"));
   const target = `${arch}-apple-darwin`;
   const bundle = join(root, "src-tauri", "target", target, "release", "bundle", "dmg");
