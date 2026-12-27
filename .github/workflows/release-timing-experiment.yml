@@ -13,9 +13,6 @@ permissions:
 
 env:
   TARGET: x86_64-apple-darwin
-  # The runtime that run 52169089147 froze. That run hashed the key after the
-  # freeze, when scripts/headroom-runtime had new files.
-  RUNTIME_KEY: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-cf81e720e87a670c696d0890127c82a195964d355fccacf2717413bc6fd35c46
 
 jobs:
   lookup:
@@ -31,7 +28,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: ${{ env.RUNTIME_KEY }}
+          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
           lookup-only: true
 
   # The release job, step by step. The save goes to the cache of this branch
@@ -46,6 +43,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: halv-ai/headroom
@@ -78,7 +80,7 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: ${{ env.RUNTIME_KEY }}
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
 
   lookup-after-freeze:
     name: Find the macOS entry from Linux
@@ -92,42 +94,9 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: ${{ env.RUNTIME_KEY }}
+          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
           lookup-only: true
           fail-on-cache-miss: true
-
-  # Stand-ins for the release jobs, with the same conditions.
-  freeze-skipped:
-    if: needs.lookup.outputs.cached == 'never'
-    needs: lookup
-    runs-on: ubuntu-22.04
-    steps:
-      - run: exit 1
-  build-after-skipped-freeze:
-    if: ${{ !cancelled() && needs.lookup.result == 'success' && (needs.freeze-skipped.result == 'success' || needs.freeze-skipped.result == 'skipped') }}
-    needs: [lookup, freeze-skipped]
-    runs-on: ubuntu-22.04
-    steps:
-      - run: echo "The build runs."
-  smoke-after-skipped-freeze:
-    if: ${{ !cancelled() && needs.lookup.result == 'success' && needs.build-after-skipped-freeze.result == 'success' }}
-    needs: [lookup, build-after-skipped-freeze]
-    runs-on: ubuntu-22.04
-    steps:
-      - run: echo "The smoke test runs."
-  freeze-failed:
-    name: Failed freeze (fails on purpose)
-    needs: lookup
-    runs-on: ubuntu-22.04
-    steps:
-      - run: exit 1
-  build-after-failed-freeze:
-    name: Build after a failed freeze (must be skipped)
-    if: ${{ !cancelled() && needs.lookup.result == 'success' && (needs.freeze-failed.result == 'success' || needs.freeze-failed.result == 'skipped') }}
-    needs: [lookup, freeze-failed]
-    runs-on: ubuntu-22.04
-    steps:
-      - run: exit 1
 
   build:
     if: ${{ !cancelled() && needs.lookup.result == 'success' && (needs.freeze.result == 'success' || needs.freeze.result == 'skipped') }}
@@ -138,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-15, macos-15-intel]
+        platform: [macos-15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,7 +118,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: ${{ env.RUNTIME_KEY }}
+          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
           fail-on-cache-miss: true
 
       - name: Show the host and Rosetta
@@ -263,32 +232,3 @@ jobs:
           HALV_APPLY_PATCH_HELPER=1 bundle/Halv.app/Contents/MacOS/halv < /dev/null > app.out 2>&1 || status=$?
           cat app.out
           [[ $status == 1 ]] && grep -Fq 'invalid apply_patch helper request' app.out
-
-  signed-runtime-on-rosetta:
-    # The release job runs the Developer ID signed runtime after the build.
-    # The published Intel package has such a runtime.
-    name: Run the published signed Intel runtime with Rosetta
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Download, check and run it
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir latest \
-            --pattern "Halv_${tag#v}_x64.dmg" --pattern SHA256SUMS
-          (cd latest && grep -E " [ *]?Halv_${tag#v}_x64\.dmg$" SHA256SUMS | shasum -a 256 -c -)
-          mkdir -p mnt
-          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" latest/*.dmg
-          ditto mnt/Halv.app Halv.app
-          hdiutil detach "$PWD/mnt"
-          codesign --verify --deep --strict --verbose=2 Halv.app
-          codesign -dvv Halv.app/Contents/Resources/headroom-runtime/headroom-runtime 2>&1 | grep -E '^(Authority|flags|CodeDirectory|TeamIdentifier)'
-          Halv.app/Contents/MacOS/rtk --version
-          time Halv.app/Contents/Resources/headroom-runtime/headroom-runtime --version
-          python scripts/smoke-headroom-runtime.py Halv.app/Contents/Resources/headroom-runtime
