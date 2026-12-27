@@ -248,7 +248,7 @@ test("publish-release runs on direct needs alone and still requires every one to
   assert.ok(condition.includes("github.event_name == 'repository_dispatch'"));
   const needs = header.slice(header.indexOf("needs:")).match(/^      - (\S+)$/gm).map((l) => l.slice(8));
   assert.deepEqual(needs.sort(), [
-    "app-sbom", "build-artifacts", "frontend-checks", "lint-rust", "prepare-release",
+    "app-sbom", "build-artifacts", "build-intel-macos", "frontend-checks", "lint-rust", "prepare-release",
     "required-test", "smoke-signed-macos", "test", "validate-release",
   ]);
   for (const need of needs) {

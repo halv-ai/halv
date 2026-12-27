@@ -232,17 +232,23 @@ Do these checks before each release:
    ```
 
 5. Approve the pending `release` environment deployments. Each run asks three
-   times: for the draft, for the builds, and for the publication. CI checks the
-   stable release-operator account ID and tests the captured `main` commit. It
-   verifies that all three source versions and the protected tag point to that
-   exact SHA. Then it creates or safely reuses one draft release in
-   `halv-ai/halv`. The draft, the builds, and the smoke test start without
-   waiting for the Test job of the run, which runs at the same time. The
-   publish job needs Test: when it fails, the release stays a draft.
+   times: for the draft, for the builds, and for the publication. When the
+   cache has no Intel runtime, it asks one more time, for `build-intel-macos`.
+   This request comes after `freeze-intel-runtime`, 20 to 30 minutes after the
+   request for the other builds. The macOS x64 build waits until you approve
+   it. CI checks the stable release-operator account ID and tests the captured
+   `main` commit. It verifies that all three source versions and the protected
+   tag point to that exact SHA. Then it creates or safely reuses one draft
+   release in `halv-ai/halv`. The draft, the builds, and the smoke test start
+   without waiting for the Test job of the run, which runs at the same time.
+   The publish job needs Test: when it fails, the release stays a draft.
 6. GitHub Actions checks out the exact Headroom fork commit from the public
    `halv-ai/headroom` repository, as `scripts/headroom-runtime.lock.json`
    records it. It freezes the fork natively. Then it builds macOS arm64, macOS
    x64, Linux x64, and Windows x64 artifacts from the tagged Halv SHA.
+   The `build-intel-macos` job builds the macOS x64 package on an arm64 runner.
+   When the cache has no Intel runtime, `freeze-intel-runtime` freezes it on
+   `macos-15-intel` first. Only the macOS x64 build waits for that job.
    The Linux build creates DEB, RPM, and AppImage packages.
 7. Tauri signs updater artifacts with `TAURI_SIGNING_PRIVATE_KEY`. Do not pass
    Tauri's `--no-sign` flag to a release target: it disables updater signatures
@@ -295,8 +301,8 @@ Do these checks before each release:
 ### Smoke test of the signed macOS package
 
 The `smoke-signed-macos` job runs `scripts/smoke-signed-macos.mjs` (through
-`.github/scripts/smoke-signed-macos-leg.sh`) on the GitHub macOS runners of
-the build: `macos-15` for arm64 and `macos-15-intel` for x64. It has five
+`.github/scripts/smoke-signed-macos-leg.sh`) on a GitHub macOS runner of each
+architecture: `macos-15` for arm64 and `macos-15-intel` for x64. It has five
 legs: two new profiles and one update on arm64, and one new profile and one
 update on x64. It gets no secrets and no environment, and its token can only
 read.
@@ -384,6 +390,13 @@ test reports.
 If GitHub cancels a smoke leg because no runner took it ("The job was not
 acquired by Runner"), re-run only the failed jobs of the run
 (`gh run rerun <run-id> --failed`). The release stays a draft until then.
+
+If the Intel macOS build fails with "PyInstaller cannot cross-freeze", its
+runtime left the cache after the run found it. Re-run all jobs
+(`gh run rerun <run-id>`), not only the failed ones. A re-run of the failed jobs
+keeps the old result of `validate-release` and does not freeze the runtime
+again, so the build fails again. A re-run of all jobs asks for each approval
+again.
 
 If the publish job fails after publication, for example because GitHub did not
 mark the release as the latest one, fix the cause and re-run the failed job.
@@ -570,6 +583,11 @@ the builder, staging helper, entry point, and PyInstaller spec; there is no
 partial-key fallback. A restored runtime is still smoke-tested and verified
 before packaging, then signed and notarized fresh so signing material is never
 stored in the cache. Changing any frozen-runtime input creates a new cache.
+The key of the Intel macOS runtime names `macos-15-intel`, the runner that
+freezes it. The arm64 build runner restores that entry and smoke-tests it with
+Rosetta. Before the DMG goes to Apple and the files go to the draft,
+`.github/scripts/check-macos-architecture.sh` checks the architecture of each
+binary in both macOS packages.
 
 Release builds also keep compiled Rust dependencies per target, for the app and
 the supervisor. Only release runs save these entries, on the default branch, so

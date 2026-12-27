@@ -55,6 +55,10 @@ function resolveTarget(argv) {
     }
     return triple;
   }
+  // Tauri sets this for its build hooks. It differs from the host in a cross build.
+  if (process.env.TAURI_ENV_TARGET_TRIPLE) {
+    return process.env.TAURI_ENV_TARGET_TRIPLE;
+  }
   const key = `${process.platform}-${process.arch}`;
   const triple = TARGET_BY_PLATFORM[key];
   if (!triple) {

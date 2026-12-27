@@ -26,6 +26,8 @@ const manifestDir =
   manifestDirIndex === -1
     ? RUNTIME_MANIFEST_EXPORT_DIR
     : resolve(process.argv[manifestDirIndex + 1] ?? "");
+const targetIndex = process.argv.indexOf("--target");
+const target = targetIndex === -1 ? hostTarget() : process.argv[targetIndex + 1];
 
 function walk(path, insideFramework = false) {
   const files = [];
@@ -131,7 +133,6 @@ function assertUnsignedManifest() {
 // names. The pre-sign copy comes from the runtime folder, so a runtime from
 // the CI cache gives the same release asset as a new build.
 function writeSignedManifest(signing) {
-  const target = hostTarget();
   const manifest = createRuntimeFilesManifest(RESOURCE_DIR, {
     target,
     stage: "post-sign",
@@ -168,7 +169,7 @@ function writeSignedManifest(signing) {
 
 try {
   assertManifestDirOutsideRuntime(manifestDir, RESOURCE_DIR);
-  validateStagedRuntime();
+  validateStagedRuntime({ target });
   assertUnsignedManifest();
   if (process.platform !== "darwin") {
     console.log("sign-headroom-runtime: not macOS; nothing to sign");
