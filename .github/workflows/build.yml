@@ -1546,15 +1546,13 @@ jobs:
           UV_PYTHON_DOWNLOADS: automatic
         run: uv python install 3.12.7
 
-      - &setup-pnpm
-        name: Setup pnpm
+      - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.0.9
           run_install: false
 
-      - &setup-node
-        name: Setup Node
+      - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -2199,7 +2197,7 @@ jobs:
   freeze-intel-runtime:
     # PyInstaller cannot cross-freeze, so the Intel runtime needs an Intel
     # runner. This job runs only when the runtime is not in the cache. It has
-    # the same steps and the same cache key as the build job.
+    # the runtime steps and the cache key of the build job.
     name: Freeze the Headroom runtime (${{ matrix.target }})
     if: github.event_name == 'repository_dispatch' && needs.validate-release.outputs.intel_runtime_cached != 'true'
     needs: validate-release
@@ -2220,8 +2218,12 @@ jobs:
       - *install-rust
       - *setup-uv
       - *install-python
-      - *setup-pnpm
-      - *setup-node
+      # No pnpm cache here: this job installs no packages, and setup-node fails
+      # at the end of the job when the pnpm store to save does not exist.
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       - *build-runtime
       - *smoke-runtime
       - *save-runtime

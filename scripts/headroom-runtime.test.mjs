@@ -230,6 +230,9 @@ test("the Intel macOS package builds on arm64 with a runtime frozen on Intel", (
   for (const step of ["restore-runtime", "build-runtime", "smoke-runtime", "save-runtime"]) {
     assert.ok(freeze.includes(`- *${step}\n`), `freeze-intel-runtime does not run ${step}`);
   }
+  // Without pnpm install there is no store, and setup-node fails to cache it.
+  assert.match(freeze, /uses: actions\/setup-node@/);
+  assert.doesNotMatch(freeze, /cache: pnpm|\*setup-node|pnpm install/);
   for (const name of ["smoke-signed-macos", "publish-release"]) {
     assert.match(job(name), /needs\.build-intel-macos\.result == 'success'/);
   }
