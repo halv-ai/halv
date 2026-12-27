@@ -215,17 +215,23 @@ test("release workflow has one native builder for every supported runtime target
 test("the Intel macOS package builds on arm64 with a runtime frozen on Intel", () => {
   const workflow = readFileSync(join(ROOT, ".github", "workflows", "build.yml"), "utf8");
   const job = (name) => workflow.split(new RegExp(`^  ${name}:\\n`, "m"))[1].split(/^  [a-z-]+:\n/m)[0];
-  const row = job("build-artifacts")
-    .split("- platform: ")
-    .find((entry) => /^ +target: x86_64-apple-darwin$/m.test(entry));
-  assert.match(row, /^macos-15\n/);
-  assert.match(row, /^ +runtime_platform: macos-15-intel$/m);
+  const build = job("build-intel-macos");
+  assert.match(build, /- platform: macos-15\n +runtime_platform: macos-15-intel\n +target: x86_64-apple-darwin\n/);
+  assert.match(build, /^ +- freeze-intel-runtime$/m);
+  assert.match(build, /^    steps: \*build-steps$/m);
+  // The other builds do not wait for the Intel runner.
+  const [header] = job("build-artifacts").split("    steps: &build-steps\n");
+  assert.doesNotMatch(header, /freeze-intel-runtime|x86_64-apple-darwin/);
+  assert.match(job("build-artifacts"), /^    steps: &build-steps$/m);
   assert.match(job("build-artifacts"), /sign-headroom-runtime\.mjs --target "\$TARGET"/);
 
   const freeze = job("freeze-intel-runtime");
   assert.match(freeze, /- platform: macos-15-intel\n/);
   for (const step of ["restore-runtime", "build-runtime", "smoke-runtime", "save-runtime"]) {
     assert.ok(freeze.includes(`- *${step}\n`), `freeze-intel-runtime does not run ${step}`);
+  }
+  for (const name of ["smoke-signed-macos", "publish-release"]) {
+    assert.match(job(name), /needs\.build-intel-macos\.result == 'success'/);
   }
   assert.match(job("smoke-signed-macos"), /macos-15-intel/);
 });

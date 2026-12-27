@@ -1435,11 +1435,8 @@ jobs:
 
   build-artifacts:
     name: Build ${{ matrix.target }}
-    # freeze-intel-runtime is skipped when the Intel runtime is in the cache.
-    # !cancelled() replaces the implicit success(), which would skip this job.
-    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.prepare-release.result == 'success' && needs.validate-release.result == 'success' && (needs.freeze-intel-runtime.result == 'success' || needs.freeze-intel-runtime.result == 'skipped') }}
+    if: github.event_name == 'repository_dispatch'
     needs:
-      - freeze-intel-runtime
       - prepare-release
       - validate-release
     runs-on: ${{ matrix.platform }}
@@ -1451,22 +1448,16 @@ jobs:
       matrix:
         include:
           - platform: macos-15
+            runtime_platform: macos-15
             target: aarch64-apple-darwin
             tauri_args: --target aarch64-apple-darwin --bundles app,dmg
-          # Cross-compiled, because arm64 runners build the Rust code faster.
-          # The Headroom runtime comes from an Intel runner through the cache
-          # (see freeze-intel-runtime), and Rosetta runs it here.
-          - platform: macos-15
-            runtime_platform: macos-15-intel
-            target: x86_64-apple-darwin
-            tauri_args: --target x86_64-apple-darwin --bundles app,dmg
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             tauri_args: --target x86_64-unknown-linux-gnu --bundles appimage,deb,rpm
           - platform: windows-2025
             target: x86_64-pc-windows-msvc
             tauri_args: --target x86_64-pc-windows-msvc --bundles msi
-    steps:
+    steps: &build-steps
       - &checkout-release
         name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2235,6 +2226,33 @@ jobs:
       - *smoke-runtime
       - *save-runtime
 
+  build-intel-macos:
+    # The Intel package has a job of its own, with the steps of
+    # build-artifacts, so that only this build waits for the frozen runtime.
+    name: Build ${{ matrix.target }}
+    # freeze-intel-runtime is skipped when the Intel runtime is in the cache.
+    # !cancelled() replaces the implicit success(), which would skip this job.
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.prepare-release.result == 'success' && needs.validate-release.result == 'success' && (needs.freeze-intel-runtime.result == 'success' || needs.freeze-intel-runtime.result == 'skipped') }}
+    needs:
+      - freeze-intel-runtime
+      - prepare-release
+      - validate-release
+    runs-on: ${{ matrix.platform }}
+    environment: release
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          # Cross-compiled, because arm64 runners build the Rust code faster.
+          # The Headroom runtime comes from an Intel runner through the cache
+          # (see freeze-intel-runtime), and Rosetta runs it here.
+          - platform: macos-15
+            runtime_platform: macos-15-intel
+            target: x86_64-apple-darwin
+            tauri_args: --target x86_64-apple-darwin --bundles app,dmg
+    steps: *build-steps
+
   smoke-signed-macos:
     # Installs the signed DMG of this run like a user and makes the first
     # agent Send on a new profile, and updates a profile of the latest
@@ -2248,11 +2266,12 @@ jobs:
     name: Smoke-test signed macOS package (${{ matrix.target }}, ${{ matrix.scenario }} ${{ matrix.profile }})
     # Each need is checked by name: the implicit success() would also skip this
     # job when freeze-intel-runtime was skipped.
-    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv' && needs.validate-release.result == 'success' && needs.prepare-release.result == 'success' && needs.build-artifacts.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv' && needs.validate-release.result == 'success' && needs.prepare-release.result == 'success' && needs.build-artifacts.result == 'success' && needs.build-intel-macos.result == 'success' }}
     needs:
       - validate-release
       - prepare-release
       - build-artifacts
+      - build-intel-macos
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
     permissions:
@@ -2373,11 +2392,12 @@ jobs:
     # is true here even when every direct need succeeded (reproduced on a
     # branch), so it cannot be used. !cancelled() replaces the implicit
     # success(), which would skip on skipped ancestors of required-test.
-    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.app-sbom.result == 'success' && needs.build-artifacts.result == 'success' && needs.prepare-release.result == 'success' && needs.frontend-checks.result == 'success' && needs.lint-rust.result == 'success' && needs.required-test.result == 'success' && needs.smoke-signed-macos.result == 'success' && needs.test.result == 'success' && needs.validate-release.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.app-sbom.result == 'success' && needs.build-artifacts.result == 'success' && needs.build-intel-macos.result == 'success' && needs.prepare-release.result == 'success' && needs.frontend-checks.result == 'success' && needs.lint-rust.result == 'success' && needs.required-test.result == 'success' && needs.smoke-signed-macos.result == 'success' && needs.test.result == 'success' && needs.validate-release.result == 'success' }}
     runs-on: ubuntu-22.04
     needs:
       - app-sbom
       - build-artifacts
+      - build-intel-macos
       - prepare-release
       - frontend-checks
       - lint-rust

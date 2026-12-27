@@ -243,9 +243,9 @@ Do these checks before each release:
    `halv-ai/headroom` repository, as `scripts/headroom-runtime.lock.json`
    records it. It freezes the fork natively. Then it builds macOS arm64, macOS
    x64, Linux x64, and Windows x64 artifacts from the tagged Halv SHA.
-   The macOS x64 package is built on an arm64 runner. Its runtime is not: when
-   the cache has no Intel runtime, the `freeze-intel-runtime` job freezes it on
-   `macos-15-intel` before the builds start.
+   The `build-intel-macos` job builds the macOS x64 package on an arm64 runner.
+   When the cache has no Intel runtime, `freeze-intel-runtime` freezes it on
+   `macos-15-intel` first. Only the macOS x64 build waits for that job.
    The Linux build creates DEB, RPM, and AppImage packages.
 7. Tauri signs updater artifacts with `TAURI_SIGNING_PRIVATE_KEY`. Do not pass
    Tauri's `--no-sign` flag to a release target: it disables updater signatures
