@@ -1264,6 +1264,7 @@ jobs:
     outputs:
       release_sha: ${{ steps.release.outputs.release_sha }}
       tag_name: ${{ steps.release.outputs.tag_name }}
+      intel_runtime_cached: ${{ steps.intel-runtime.outputs.cache-hit }}
     steps:
       - name: Checkout default-branch commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1306,6 +1307,16 @@ jobs:
 
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      # Only looks for the entry that the Intel build restores. Without it,
+      # freeze-intel-runtime makes the runtime on an Intel runner first.
+      - name: Look for the frozen Intel Headroom runtime
+        id: intel-runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: headroom-runtime-v1-macos-15-intel-x86_64-apple-darwin-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          lookup-only: true
 
   prepare-release:
     name: Authorize and prepare draft release
@@ -1424,8 +1435,11 @@ jobs:
 
   build-artifacts:
     name: Build ${{ matrix.target }}
-    if: github.event_name == 'repository_dispatch'
+    # freeze-intel-runtime is skipped when the Intel runtime is in the cache.
+    # !cancelled() replaces the implicit success(), which would skip this job.
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.prepare-release.result == 'success' && needs.validate-release.result == 'success' && (needs.freeze-intel-runtime.result == 'success' || needs.freeze-intel-runtime.result == 'skipped') }}
     needs:
+      - freeze-intel-runtime
       - prepare-release
       - validate-release
     runs-on: ${{ matrix.platform }}
@@ -1439,7 +1453,11 @@ jobs:
           - platform: macos-15
             target: aarch64-apple-darwin
             tauri_args: --target aarch64-apple-darwin --bundles app,dmg
-          - platform: macos-15-intel
+          # Cross-compiled, because arm64 runners build the Rust code faster.
+          # The Headroom runtime comes from an Intel runner through the cache
+          # (see freeze-intel-runtime), and Rosetta runs it here.
+          - platform: macos-15
+            runtime_platform: macos-15-intel
             target: x86_64-apple-darwin
             tauri_args: --target x86_64-apple-darwin --bundles app,dmg
           - platform: ubuntu-22.04
@@ -1449,20 +1467,23 @@ jobs:
             target: x86_64-pc-windows-msvc
             tauri_args: --target x86_64-pc-windows-msvc --bundles msi
     steps:
-      - name: Checkout
+      - &checkout-release
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release.outputs.release_sha }}
           persist-credentials: false
 
-      - name: Restore frozen Headroom runtime
+      - &restore-runtime
+        name: Restore frozen Headroom runtime
         id: headroom-runtime-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/resources/headroom-runtime
-          key: headroom-runtime-v1-${{ matrix.platform }}-${{ matrix.target }}-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          key: headroom-runtime-v1-${{ matrix.runtime_platform || matrix.platform }}-${{ matrix.target }}-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
 
-      - name: Preserve LF in immutable Headroom checkout
+      - &preserve-lf
+        name: Preserve LF in immutable Headroom checkout
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
@@ -1470,7 +1491,8 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-      - name: Checkout immutable Headroom fork
+      - &checkout-headroom
+        name: Checkout immutable Headroom fork
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1494,10 +1516,12 @@ jobs:
             rpm \
             cpio
 
-      - name: Install Rust stable
+      - &install-rust
+        name: Install Rust stable
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          rustup target add ${{ matrix.target }}
 
       # Only release runs (repository_dispatch from the owner, on the default
       # branch) read or write these entries, so a pull request cannot seed
@@ -1515,27 +1539,31 @@ jobs:
           cache-bin: false
           save-if: ${{ github.event_name == 'repository_dispatch' }}
 
-      - name: Setup uv for frozen Headroom
+      - &setup-uv
+        name: Setup uv for frozen Headroom
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           enable-cache: true
 
-      - name: Install uv-managed Python for frozen Headroom
+      - &install-python
+        name: Install uv-managed Python for frozen Headroom
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         env:
           UV_PYTHON_PREFERENCE: only-managed
           UV_PYTHON_DOWNLOADS: automatic
         run: uv python install 3.12.7
 
-      - name: Setup pnpm
+      - &setup-pnpm
+        name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.0.9
           run_install: false
 
-      - name: Setup Node
+      - &setup-node
+        name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -1544,7 +1572,8 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build frozen Headroom runtime from the pinned fork
+      - &build-runtime
+        name: Build frozen Headroom runtime from the pinned fork
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         env:
           UV_PYTHON_PREFERENCE: only-managed
@@ -1555,12 +1584,14 @@ jobs:
           --target ${{ matrix.target }}
           --ephemeral
 
-      - name: Smoke-test frozen first-request Responses compression
+      - &smoke-runtime
+        name: Smoke-test frozen first-request Responses compression
         run: >-
           python scripts/smoke-headroom-runtime.py
           src-tauri/resources/headroom-runtime
 
-      - name: Save verified unsigned Headroom runtime
+      - &save-runtime
+        name: Save verified unsigned Headroom runtime
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1610,6 +1641,7 @@ jobs:
         if: startsWith(matrix.platform, 'macos')
         shell: bash
         env:
+          TARGET: ${{ matrix.target }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -1647,7 +1679,7 @@ jobs:
             exit 1
           fi
 
-          HALV_SIGN_HEADROOM=1 node scripts/sign-headroom-runtime.mjs
+          HALV_SIGN_HEADROOM=1 node scripts/sign-headroom-runtime.mjs --target "$TARGET"
           echo "HALV_SIGNING_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
 
       - name: Write Headroom runtime file manifests
@@ -2173,6 +2205,36 @@ jobs:
         shell: bash
         run: .github/scripts/prune-release-rust-cache.sh src-tauri/target src-tauri/supervisor/target
 
+  freeze-intel-runtime:
+    # PyInstaller cannot cross-freeze, so the Intel runtime needs an Intel
+    # runner. This job runs only when the runtime is not in the cache. It has
+    # the same steps and the same cache key as the build job.
+    name: Freeze the Headroom runtime (${{ matrix.target }})
+    if: github.event_name == 'repository_dispatch' && needs.validate-release.outputs.intel_runtime_cached != 'true'
+    needs: validate-release
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - platform: macos-15-intel
+            runtime_platform: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - *checkout-release
+      - *restore-runtime
+      - *preserve-lf
+      - *checkout-headroom
+      - *install-rust
+      - *setup-uv
+      - *install-python
+      - *setup-pnpm
+      - *setup-node
+      - *build-runtime
+      - *smoke-runtime
+      - *save-runtime
+
   smoke-signed-macos:
     # Installs the signed DMG of this run like a user and makes the first
     # agent Send on a new profile, and updates a profile of the latest
@@ -2184,7 +2246,9 @@ jobs:
     # app out of App Translocation), so this job does not replace the test of
     # the signed draft on a real Mac.
     name: Smoke-test signed macOS package (${{ matrix.target }}, ${{ matrix.scenario }} ${{ matrix.profile }})
-    if: github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv'
+    # Each need is checked by name: the implicit success() would also skip this
+    # job when freeze-intel-runtime was skipped.
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv' && needs.validate-release.result == 'success' && needs.prepare-release.result == 'success' && needs.build-artifacts.result == 'success' }}
     needs:
       - validate-release
       - prepare-release
