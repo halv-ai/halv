@@ -14,7 +14,6 @@ jobs:
     timeout-minutes: 75
     env:
       NEW_VERSION: 1.12.1
-      ONLY: "new-0,ongoing-400,new-0-image"
       DMG_SHA256: 6d609601eea9ef8b55ae41a65952bf4223924866c4b82f88939b392c49269048
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

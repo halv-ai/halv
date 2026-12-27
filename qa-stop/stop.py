@@ -210,13 +210,15 @@ def one(cli, kind, ms, attach=False, again=""):
     if attach: row["attached_by"] = paste(O + "/qa-image.png"); row["chips_before"] = chips(tree()); assert row["chips_before"], "the composer took no image"; pointer("click", box())
     assert (box() or {}).get("value") == prompt, "composer text before Send: %r" % (box() or {}).get("value")
     empties = set(empty_convs()); front(); video = None
-    if attach: video = sp.Popen(["screencapture", "-x", "-v", "-V", "9", "%s/%s.mov" % (O, base)]); time.sleep(2.5)
+    if attach: video = sp.Popen(["screencapture", "-x", "-v", "-V", "9", "%s/%s.mov" % (O, base)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL); time.sleep(2.5)
     c, out = cmd(BIN + "/stopclick", str(pid()), str(ms), "3000", t=40); log("stopclick", c, out); k = json.loads(out.splitlines()[-1]) if out else {"error": "no output"}
     row["click"] = k
     if "stop" not in k: row["result"] = "GAP"; bad("the driver did not press Stop: " + str(k.get("error"))); snap(base + "-gap"); return row
-    row["send_to_stop_shown"] = round(k["seen"] - k["send"]); row["real_delay"] = round(k["stop"] - k["seen"]); row["read_window"] = round(k["seen"] - k["not_yet"])
+    row["send_to_stop_shown"] = round(k["seen"] - k["send"]); row["real_delay"] = round(k["stop"] - k["seen"]); row["send_to_stop"] = round(k["stop"] - k["send"]); row["read_window"] = round(k["seen"] - k["not_yet"])
     snap(base + "-1-after-stop"); time.sleep(max(0, 9 - (time.time() - k["stop"] / 1000))); t = snap(base + "-2-settled")
-    if video: video.wait(timeout=30)
+    if video:
+        try: video.wait(timeout=15)
+        except sp.TimeoutExpired: row["video"] = "the recorder did not end"; video.kill(); video.wait()
     b, ev, ids = (box(t) or {}).get("value") or "", events(slow), convs(base); at = lambda e: round(e["t"] - k["stop"])
     row["prompt_at_cli"] = next((at(e) for e in ev if e["ev"] == "prompt"), None); row["interrupt_at_cli"] = next((at(e) for e in ev if e["ev"] == "control"), None)
     row["pieces"] = sum(e["ev"] == "piece" for e in ev); row["pieces_after_stop"] = sum(e["ev"] == "piece" and at(e) > 0 for e in ev); row["cli_end"] = next((e["ev"] for e in ev if e["ev"] in ("completed", "interrupted")), None)
@@ -290,7 +292,7 @@ try:
 except Exception as e: traceback.print_exc(); check("the package part finished", False, str(e)); snap("error")
 time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
 json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str)
-print("\n%-34s %-5s %9s %7s %7s %8s %9s %6s %5s %s" % ("case", "", "Stop seen", "delay", "window", "prompt", "interrupt", "pieces", "kept", "text / problems"))
-for r in table: print("%-34s %-5s %9s %7s %7s %8s %9s %6s %5s %s" % (r["label"], r["result"], *[r.get(k) for k in ("send_to_stop_shown", "real_delay", "read_window", "prompt_at_cli", "interrupt_at_cli", "pieces", "kept_pieces")], r.get("text_is_in")), r["problems"] or "")
+print("\n%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % ("case", "", "Stop seen", "delay", "Send-Stop", "window", "prompt", "interrupt", "pieces", "kept", "text / problems"))
+for r in table: print("%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % (r["label"], r["result"], *[r.get(k) for k in ("send_to_stop_shown", "real_delay", "send_to_stop", "read_window", "prompt_at_cli", "interrupt_at_cli", "pieces", "kept_pieces")], r.get("text_is_in")), r["problems"] or "")
 for r in results: print({True: "PASS", False: "FAIL", None: "INFO"}[r["ok"]], r["check"])
 sys.exit(1 if any(r["ok"] is False for r in results) or any(r["result"] != "PASS" for r in table) else 0)
