@@ -234,7 +234,7 @@ Do these checks before each release:
 5. Approve the pending `release` environment deployments. Each run asks three
    times: for the draft, for the builds, and for the publication. When the
    cache has no Intel runtime, it asks one more time, for `build-intel-macos`.
-   This request comes after `freeze-intel-runtime`, about 20 minutes after the
+   This request comes after `freeze-intel-runtime`, 20 to 30 minutes after the
    request for the other builds. The macOS x64 build waits until you approve
    it. CI checks the stable release-operator account ID and tests the captured
    `main` commit. It verifies that all three source versions and the protected
