@@ -1826,6 +1826,8 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
   const savedTexts = (database: ReturnType<typeof sqliteProfile>) =>
     database().rows.flatMap((row) => parseHeldQueue("a", row.queue).map((item) => item.text));
   const image = (id: string) => ({ id, name: id, mediaType: "image/png", sizeBytes: 1, data: "AA==" });
+  const storeFirst = (live: ReturnType<typeof queueFixture>) =>
+    live.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date(Date.now() + 1000).toISOString() }]);
 
   test("messages queued during FIRST come back held after a restart, and the next send releases them in order", async (t) => {
     const { database, live } = await ordinaryQueue(t);
@@ -1917,25 +1919,29 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     });
   }
 
-  test("FIRST fails while LATER is saved after NEXT, and nothing goes out when that save ends", async (t) => {
-    const { database, live, sent } = await ordinaryQueue(t, ["NEXT"]);
-    const gate = deferred<void>();
-    const write = live.storage.setHeldQueue;
-    live.storage.setHeldQueue = async (change) => {
-      await gate.promise;
-      return write(change);
-    };
-    live.setDraft("LATER");
-    live.submitComposer();
-    await setImmediate();
-    live.calls[0].result.reject(new Error("connection dropped"));
-    await setImmediate();
-    gate.resolve();
-    await live.heldQueueWriter.flush("a");
-    await setImmediate();
-    assert.deepEqual(sent(), ["FIRST"]);
-    assert.deepEqual(savedTexts(database), ["NEXT", "LATER"]);
-  });
+  for (const stored of [true, false]) {
+    test(`FIRST fails ${stored ? "after" : "before"} storage has it while LATER is saved after NEXT, and nothing goes out when that save ends`, async (t) => {
+      const { database, live, sent } = await ordinaryQueue(t, ["NEXT"]);
+      const gate = deferred<void>();
+      const write = live.storage.setHeldQueue;
+      live.storage.setHeldQueue = async (change) => {
+        await gate.promise;
+        return write(change);
+      };
+      live.setDraft("LATER");
+      live.submitComposer();
+      await setImmediate();
+      if (stored) storeFirst(live);
+      live.calls[0].result.reject(new Error("connection dropped"));
+      await setImmediate();
+      gate.resolve();
+      await live.heldQueueWriter.flush("a");
+      await setImmediate();
+      assert.deepEqual(sent(), ["FIRST"]);
+      assert.deepEqual(savedTexts(database), stored ? ["NEXT", "LATER"] : ["FIRST", "NEXT", "LATER"]);
+      assert.equal(live.heldQueues.has("a"), !stored);
+    });
+  }
 
   test("a message that storage refuses to confirm holds its queue, and the next send releases it in order", async (t) => {
     const { live, finish, send, sent } = await ordinaryQueue(t);
@@ -2081,16 +2087,19 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     assert.equal(live.scope.draftRef.current, "LATER");
   });
 
-  test("an ordinary queue behind a failed turn does not go out when the user chooses a model", async (t) => {
-    const { live, sent } = await ordinaryQueue(t);
-    live.calls[0].result.reject(new Error("connection dropped"));
-    await setImmediate();
-    live.applyModelChoice("fixture");
-    await setImmediate();
-    await setImmediate();
-    assert.deepEqual(sent(), ["FIRST"]);
-    assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["NEXT", "LATER"]);
-  });
+  for (const stored of [true, false]) {
+    test(`an ordinary queue behind a turn that failed ${stored ? "after" : "before"} storage had its message does not go out when the user chooses a model`, async (t) => {
+      const { live, sent } = await ordinaryQueue(t);
+      if (stored) storeFirst(live);
+      live.calls[0].result.reject(new Error("connection dropped"));
+      await setImmediate();
+      live.applyModelChoice("fixture");
+      await setImmediate();
+      await setImmediate();
+      assert.deepEqual(sent(), ["FIRST"]);
+      assert.deepEqual(live.queuedRef.current.map((item) => item.text), stored ? ["NEXT", "LATER"] : ["FIRST", "NEXT", "LATER"]);
+    });
+  }
 
   test("a turn that fails after the route was free keeps its queue when the user chooses a model", async (t) => {
     const { live, finish, send, sent } = await ordinaryQueue(t, []);
