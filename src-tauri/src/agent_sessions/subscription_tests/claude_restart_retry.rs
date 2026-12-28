@@ -230,7 +230,7 @@ fn claude_uncertain_restart_write_requires_manual_retry() {
     }
 
     // Retry reads the saved user message and keeps the existing Claude route.
-    let prompt = chat::begin_agent_regenerate(&storage, &manager, &target).unwrap();
+    let (prompt, _) = chat::begin_agent_regenerate(&storage, &manager, &target).unwrap();
     assert_eq!(prompt.id, saved_prompt.id);
     let summary = storage.conversation_summary(&target).unwrap();
     assert_eq!(summary.agent_backend.as_deref(), Some("claude_session"));

@@ -372,7 +372,7 @@ fn a_running_handoff_holds_its_conversation_until_the_reply_commits() {
     assert!(chat::apply_subscription_pin(&summary, None, &mut retry).unwrap());
     assert_eq!(retry.account_id.as_deref(), Some("destination"));
     assert!(retry.subscription_only);
-    let retried = chat::begin_agent_regenerate(&storage, &manager, &conversation).unwrap();
+    let (retried, _) = chat::begin_agent_regenerate(&storage, &manager, &conversation).unwrap();
     assert_eq!(retried.content, HANDOFF_PROMPT);
     assert_eq!(stored(&storage, &conversation), committed[..3].to_vec());
     let mut retry_send = std::pin::pin!(send(
