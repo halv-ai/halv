@@ -369,6 +369,75 @@ test("held-activation-key judges each function on its own", async () => {
   assert.equal((await heldActivationMessages(code)).length, 1);
 });
 
+const shortcutMessages = (code) => ruleMessages(code, "shortcut-resolver");
+
+test("shortcut-resolver flags a key compared with a modifier", async () => {
+  for (const code of [
+    // The copies that review found in the composer and the terminal.
+    `function onKey(event) { if (event.key === "Tab" && event.shiftKey && !event.ctrlKey && !event.metaKey) togglePlan(); }`,
+    `function onKey(event) {
+      if (event.type === "keydown" && event.metaKey && !event.ctrlKey && event.key.toLowerCase() === "d") {
+        split(event.shiftKey ? "horizontal" : "vertical");
+      }
+    }`,
+    `function onKey(event) { if ((event.metaKey || event.ctrlKey) && event.key === "k") open(); }`,
+    `function onKey(event) { if (event.code === "KeyK" && event.altKey) open(); }`,
+    `function onKey(event) { if (isTabKey(event) && event.shiftKey) back(); }`,
+    `function onKey(event) { if (event.ctrlKey && ["a", "c"].includes(event.key)) return; run(event); }`,
+    `const RESERVED = new Set(["a", "c"]); const reserved = (event) => event.ctrlKey && RESERVED.has(event.key);`,
+    `function onKey(event) { if (event.metaKey) { if (event.key === "d") split(); } }`,
+    `function onKey(event) { if (event.key === "d") { if (event.metaKey) split(); } }`,
+    `function onKey(event) { if (!event.metaKey) return; if (event.key === "d") split(); }`,
+    `function onKey(event) { if (event.key !== "d" || !event.metaKey) return; split(); }`,
+    `function onKey(event) { if (event.key !== "d") return; if (!event.metaKey) return; split(); }`,
+    `function onKey(event) { switch (event.key) { case "d": if (event.metaKey) split(); break; } }`,
+    `function onKey(event) { const mod = event.metaKey || event.ctrlKey; const isK = event.key === "k"; if (mod && isK) open(); }`,
+    `function onKey({ key, metaKey }) { if (metaKey && key === "d") split(); }`,
+    `function onKey(event) { const { key, shiftKey } = event; if (shiftKey && key === "Tab") back(); }`,
+    `function onKey(event) { if (event.shiftKey === true && event.key === "Enter") back(); }`,
+    `function onKey(event) { if (event.getModifierState("Meta") && event.key === "d") split(); }`,
+    `function onKey(event) { return event.metaKey ? event.key === "d" : false; }`,
+    `const isSplit = (event) => event.metaKey && event.key === "d";`,
+  ]) {
+    const messages = await shortcutMessages(code);
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /src\/shortcuts\.ts/, "the message names the table");
+    assert.match(messages[0], /eventMatchesAction\(event, id, overrides\)/, "the message names the API to use");
+  }
+});
+
+test("shortcut-resolver flags a chord written in the component", async () => {
+  for (const code of [
+    `if (shortcutMatchesEvent(event, "mod+d")) split();`,
+    `const CHORD = "shift+tab"; function onKey(event) { if (shortcutMatchesEvent(event, CHORD)) togglePlan(); }`,
+    `const digit = shortcutDigitForEvent(event, "mod+digit");`,
+  ]) {
+    const messages = await shortcutMessages(code);
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /eventMatchesAction\(event, id, overrides\)/);
+  }
+});
+
+test("shortcut-resolver accepts the resolver and plain editing keys", async () => {
+  for (const code of [
+    `function onKey(event) { if (eventMatchesAction(event, "composer.toggle_plan", overrides)) togglePlan(); }`,
+    `function onKey(event) { if (shortcutMatchesEvent(event, shortcutForAction(id, overrides))) run(); }`,
+    `function onKey(event) { if (event.key === "Enter") submit(); }`,
+    `function onKey(event) { if (event.key === "Escape") close(); if (event.key === "ArrowDown") next(); }`,
+    `function onKey(event) { switch (event.key) { case "ArrowUp": previous(); break; case "ArrowDown": next(); break; } }`,
+    `function onKey(event) { if (event.key === "Enter" && !event.shiftKey) send(); }`,
+    `function onKey(event) { if (event.key === "Enter") { if (event.shiftKey) return; send(); } }`,
+    `function onKey(event) { if (event.metaKey || event.ctrlKey || event.altKey) return; if (event.key === "ArrowUp") recall(); }`,
+    `function onKey(event) { const modified = event.metaKey || event.altKey; if (event.key === "ArrowUp" && !modified) recall(); }`,
+    `function onKey(event) { if (event.key === "Tab") focus(event.shiftKey ? last : first); }`,
+    `function onKeyUp(event) { if (event.key === "Control" && !event.ctrlKey) commit(); }`,
+    `function onClick(event) { if (event.metaKey) open(); }`,
+    `function pick(entry) { return entry.key === "d" && entry.enabled; }`,
+  ]) {
+    assert.deepEqual(await shortcutMessages(code), [], code);
+  }
+});
+
 test("dialog-key-guard requires the dialog API even without an activation key check", async () => {
   for (const code of [
     `<div role="dialog" onKeyDown={e => { if (e.key === "Escape") close(); }} />;`,

@@ -309,6 +309,28 @@ export const shortcutDefinitions: ShortcutDefinition[] = [
   },
 ];
 
+export type FixedShortcutDefinition = Pick<
+  ShortcutDefinition,
+  "id" | "defaultBinding" | "defaultBindingOther"
+>;
+
+/** Chords that belong to one component. The shortcuts panel does not list
+ *  them. They resolve like every other action, so the component asks
+ *  `eventMatchesAction` and keeps no key rule of its own. */
+export const fixedShortcutDefinitions: readonly FixedShortcutDefinition[] = [
+  { id: "composer.toggle_plan", defaultBinding: "shift+tab" },
+  // Ctrl+D is end of input in a terminal, so there is no chord elsewhere.
+  { id: "terminal.split_vertical", defaultBinding: "mod+d", defaultBindingOther: "disabled" },
+  {
+    id: "terminal.split_horizontal",
+    defaultBinding: "mod+shift+d",
+    defaultBindingOther: "disabled",
+  },
+  { id: "task_find.next_match", defaultBinding: "enter" },
+  { id: "task_find.previous_match", defaultBinding: "shift+enter" },
+  { id: "project_tree.context_menu", defaultBinding: "shift+f10" },
+];
+
 export type KeyboardShortcutOverrides = Record<string, string>;
 
 /** The actions of the features whose flag is on. */
@@ -320,8 +342,11 @@ export function shortcutDefinitionsForFlags(
   );
 }
 
-const definitionById = new Map(
-  shortcutDefinitions.map((definition) => [definition.id, definition]),
+const definitionById = new Map<string, FixedShortcutDefinition>(
+  [...shortcutDefinitions, ...fixedShortcutDefinitions].map((definition) => [
+    definition.id,
+    definition,
+  ]),
 );
 
 export function isMacPlatform(platform?: string) {
@@ -517,7 +542,7 @@ export function normalizeShortcutKey(key: string, code = "", physicalFallback = 
   return key.toLowerCase();
 }
 
-type KeyboardEventLike = Pick<
+export type KeyboardEventLike = Pick<
   KeyboardEvent,
   "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
 > & { getModifierState?: (key: "AltGraph") => boolean };
@@ -594,6 +619,17 @@ export function shortcutMatchesEvent(
     event.altKey === expectedAlt &&
     event.shiftKey === expectedShift
   );
+}
+
+/** True when the event is the chord that the action has now. Components call
+ *  this. They do not compare a key with a modifier themselves. */
+export function eventMatchesAction(
+  event: KeyboardEventLike,
+  id: string,
+  overrides: KeyboardShortcutOverrides,
+  platform?: string,
+) {
+  return shortcutMatchesEvent(event, effectiveShortcut(id, overrides, platform), platform);
 }
 
 /** True when the chord of the event belongs to one of the actions. */

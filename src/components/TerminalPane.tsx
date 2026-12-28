@@ -50,12 +50,8 @@ import type {
   TerminalSession,
   TerminalSupervisorReconnect,
 } from "../types";
-import {
-  isAssignedRecentTabChord,
-  shortcutForAction,
-  shortcutMatchesEvent,
-  type KeyboardShortcutOverrides,
-} from "../shortcuts";
+import type { KeyboardShortcutOverrides } from "../shortcuts";
+import { terminalKeyAction } from "../surfaceKeys";
 import { useT, type Translate } from "../i18n/runtime";
 import { useExclusiveDetailsMenu } from "./detailsMenu";
 import { AgentStateGlyph } from "./AgentStateGlyph";
@@ -474,62 +470,16 @@ export function TerminalPane({
     });
     let compositionGuard: ReturnType<typeof createTerminalCompositionGuard> | undefined;
     terminal.attachCustomKeyEventHandler((event) => {
-      if (
-        event.type === "keydown" &&
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "d"
-      ) {
-        event.preventDefault();
-        callbacksRef.current.onSplit?.(
-          event.shiftKey ? "horizontal" : "vertical",
-          "duplicate",
-        );
-        return false;
-      }
-      if (
-        event.type === "keydown" &&
-        shortcutMatchesEvent(
-          event,
-          shortcutForAction(
-            "workspace.previous_terminal_tab",
-            shortcutOverridesRef.current,
-          ),
-        )
-      ) {
-        event.preventDefault();
-        callbacksRef.current.onCycleTab(-1);
-        return false;
-      }
-      if (
-        event.type === "keydown" &&
-        shortcutMatchesEvent(
-          event,
-          shortcutForAction("workspace.next_terminal_tab", shortcutOverridesRef.current),
-        )
-      ) {
-        event.preventDefault();
-        callbacksRef.current.onCycleTab(1);
-        return false;
-      }
-      if (
-        event.type === "keydown" &&
-        shortcutMatchesEvent(
-          event,
-          shortcutForAction("workspace.clear_terminal", shortcutOverridesRef.current),
-        )
-      ) {
-        // The command menu shares this chord. The focused terminal keeps it.
-        event.preventDefault();
-        terminal.clear();
-        return false;
-      }
-      if (
-        event.type === "keydown" &&
-        isAssignedRecentTabChord(event, shortcutOverridesRef.current)
-      ) {
-        // Not prevented, because the app listener skips prevented events.
+      const action =
+        event.type === "keydown"
+          ? terminalKeyAction(event, shortcutOverridesRef.current)
+          : null;
+      if (action) {
+        // The app listener skips prevented events.
+        if (action.type !== "leave-to-app") event.preventDefault();
+        if (action.type === "split") callbacksRef.current.onSplit?.(action.direction, "duplicate");
+        if (action.type === "cycle") callbacksRef.current.onCycleTab(action.offset);
+        if (action.type === "clear") terminal.clear();
         return false;
       }
       return compositionGuard?.accept(event) ?? true;

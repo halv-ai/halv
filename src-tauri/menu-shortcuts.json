@@ -1,0 +1,40 @@
+{
+  "application.settings": {
+    "default": "mod+comma",
+    "ignored": [
+      "f1",
+      "f2",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+      "f8",
+      "f9",
+      "f10",
+      "f11",
+      "f12",
+      "ctrl+a",
+      "ctrl+c",
+      "ctrl+d",
+      "ctrl+e",
+      "ctrl+l",
+      "ctrl+r",
+      "ctrl+u",
+      "ctrl+w",
+      "ctrl+z",
+      "shift+f1",
+      "shift+f2",
+      "shift+f3",
+      "shift+f4",
+      "shift+f5",
+      "shift+f6",
+      "shift+f7",
+      "shift+f8",
+      "shift+f9",
+      "shift+f10",
+      "shift+f11",
+      "shift+f12"
+    ]
+  }
+}

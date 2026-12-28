@@ -1,5 +1,9 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
+use serde::Deserialize;
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     AppHandle, Emitter, Manager, Runtime,
@@ -10,7 +14,6 @@ pub const OPEN_SETTINGS_EVENT: &str = "halv://menu/settings";
 
 const CHECK_FOR_UPDATES_MENU_ID: &str = "app.check-for-updates";
 const SETTINGS_MENU_ID: &str = "app.settings";
-const SETTINGS_ACCELERATOR: &str = "CmdOrCtrl+Comma";
 /// The id of the Settings action in the saved keyboard shortcuts.
 const SETTINGS_SHORTCUT_ID: &str = "application.settings";
 const QUIT_AND_STOP_AGENTS_MENU_ID: &str = "app.quit-and-stop-agents";
@@ -33,11 +36,26 @@ enum AppMenuAction {
     CloseWindow,
 }
 
-/// The custom items of the app menu: id and accelerator. `build` reads the
-/// accelerators from here, so the menu test checks the real values.
-const CUSTOM_ITEMS: [(&str, Option<&str>); 5] = [
+/// A menu action in the shortcut table.
+#[derive(Deserialize)]
+struct MenuShortcut {
+    default: String,
+    /// The saved chords that do not apply, so the action keeps its default.
+    ignored: BTreeSet<String>,
+}
+
+/// `pnpm shortcuts:menu` writes this file from the resolver in
+/// src/shortcuts.ts. A rule about which chord applies belongs there.
+static MENU_SHORTCUTS: LazyLock<BTreeMap<String, MenuShortcut>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../menu-shortcuts.json"))
+        .expect("menu-shortcuts.json is a valid shortcut table")
+});
+
+/// The custom items of the app menu with a fixed accelerator: id and
+/// accelerator. `build` reads the accelerators from here, so the menu test
+/// checks the real values. The Settings item follows the shortcut table.
+const CUSTOM_ITEMS: [(&str, Option<&str>); 4] = [
     (CHECK_FOR_UPDATES_MENU_ID, None),
-    (SETTINGS_MENU_ID, Some(SETTINGS_ACCELERATOR)),
     (QUIT_AND_STOP_AGENTS_MENU_ID, None),
     (QUIT_MENU_ID, Some(QUIT_ACCELERATOR)),
     (CLOSE_WINDOW_MENU_ID, Some(CLOSE_WINDOW_ACCELERATOR)),
@@ -64,7 +82,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // The default macOS app submenu starts with About, followed by a separator.
     app_submenu.insert(&check_for_updates, 1)?;
     // Settings then gets a group of its own, as in other macOS apps.
-    let settings = settings_item(app, accelerator_of(SETTINGS_MENU_ID))?;
+    let settings = settings_item(app, settings_accelerator(None).as_deref())?;
     app_submenu.insert(&settings, 3)?;
     app_submenu.insert(&PredefinedMenuItem::separator(app)?, 4)?;
     let quit_and_stop_agents = MenuItem::with_id(
@@ -182,26 +200,21 @@ pub fn apply_saved_shortcuts<R: Runtime>(
     submenu.insert(&settings, index)
 }
 
-/// The menu accelerator of a saved shortcut. The rules are those of
-/// `effectiveShortcut` in src/shortcuts.ts. Only a chord with Cmd goes on the
-/// menu: the menu also takes a key that a terminal has, and the other chords
-/// stay with the shell.
+/// The menu accelerator of the Settings action with this saved shortcut.
 fn settings_accelerator(saved: Option<&str>) -> Option<String> {
-    let Some(saved) = saved else {
-        return Some(SETTINGS_ACCELERATOR.to_string());
-    };
-    if saved == "disabled" {
-        return None;
-    }
-    let mut tokens = saved.split('+').collect::<Vec<_>>();
+    let shortcut = MENU_SHORTCUTS.get(SETTINGS_SHORTCUT_ID)?;
+    menu_accelerator(match saved {
+        Some(saved) if !shortcut.ignored.contains(saved) => saved,
+        _ => &shortcut.default,
+    })
+}
+
+/// The menu spelling of a chord. Only a chord with Cmd goes on the menu: the
+/// menu also takes a key that a terminal has, and the other chords stay with
+/// the shell.
+fn menu_accelerator(chord: &str) -> Option<String> {
+    let mut tokens = chord.split('+').collect::<Vec<_>>();
     let key = tokens.pop()?;
-    // The page ignores these chords and keeps the default.
-    let bare = tokens.iter().all(|token| *token == "shift");
-    let reserved =
-        tokens == ["ctrl"] && matches!(key, "a" | "c" | "d" | "e" | "l" | "r" | "u" | "w" | "z");
-    if reserved || bare {
-        return Some(SETTINGS_ACCELERATOR.to_string());
-    }
     if !tokens.contains(&"mod") {
         return None;
     }
@@ -338,35 +351,14 @@ mod tests {
 
     #[test]
     fn the_settings_item_follows_the_saved_shortcut() {
-        let default = Some(SETTINGS_ACCELERATOR);
         for (saved, accelerator) in [
-            (None, default),
-            (Some("mod+comma"), Some("CmdOrCtrl+COMMA")),
-            (Some("mod+shift+s"), Some("CmdOrCtrl+Shift+S")),
+            (None, Some("CmdOrCtrl+COMMA")),
             (Some("mod+ctrl+alt+9"), Some("CmdOrCtrl+Ctrl+Alt+9")),
             (Some("mod+plus"), Some("CmdOrCtrl+Shift+Equal")),
-            (Some("mod+f10"), Some("CmdOrCtrl+F10")),
-            (Some("mod+arrowup"), Some("CmdOrCtrl+ARROWUP")),
-            (Some("disabled"), None),
             // The page alone handles a chord without Cmd.
-            (Some("alt+s"), None),
-            (Some("ctrl+s"), None),
             (Some("ctrl+comma"), None),
             (Some("ctrl+shift+comma"), None),
             (Some("ctrl+alt+s"), None),
-            (Some("ctrl+shift+c"), None),
-            // The page keeps the default for these.
-            (Some("ctrl+a"), default),
-            (Some("ctrl+c"), default),
-            (Some("ctrl+d"), default),
-            (Some("ctrl+e"), default),
-            (Some("ctrl+l"), default),
-            (Some("ctrl+r"), default),
-            (Some("ctrl+u"), default),
-            (Some("ctrl+w"), default),
-            (Some("ctrl+z"), default),
-            (Some("shift+f5"), default),
-            (Some("f5"), default),
             // A key that the menu library cannot show.
             (Some("mod+;"), None),
             (Some("mod+f13"), None),
@@ -375,6 +367,32 @@ mod tests {
                 settings_accelerator(saved).as_deref(),
                 accelerator,
                 "{saved:?}"
+            );
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RemapCase {
+        saved: String,
+        settings_menu_item: Option<String>,
+    }
+
+    // tests/shortcutSurfaces.test.ts runs the same cases on the composer and
+    // the terminal.
+    #[test]
+    fn the_settings_item_agrees_with_the_composer_and_the_terminal() {
+        let cases: Vec<RemapCase> = serde_json::from_str(include_str!(
+            "../../tests/fixtures/shortcut-remap-cases.json"
+        ))
+        .expect("the remap cases are valid");
+        assert!(!cases.is_empty());
+        for case in cases {
+            assert_eq!(
+                settings_accelerator(Some(&case.saved)),
+                case.settings_menu_item,
+                "{}",
+                case.saved
             );
         }
     }
@@ -400,10 +418,12 @@ mod tests {
         ];
         let custom = CUSTOM_ITEMS
             .iter()
-            .filter_map(|(_, accelerator)| *accelerator)
+            .filter_map(|(_, accelerator)| accelerator.map(str::to_string))
+            .chain(settings_accelerator(None))
             .collect::<Vec<_>>();
+        let kept_predefined = kept_predefined.map(str::to_string);
         for accelerator in kept_predefined.iter().chain(custom.iter()) {
-            assert_ne!(*accelerator, "CmdOrCtrl+W", "an item takes Cmd+W");
+            assert_ne!(accelerator, "CmdOrCtrl+W", "an item takes Cmd+W");
         }
         assert_eq!(
             accelerator_of(CLOSE_WINDOW_MENU_ID),

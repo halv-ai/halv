@@ -69,6 +69,13 @@ export default tseslint.config(
     },
   },
   {
+    // The resolver itself compares keys with modifiers.
+    files: ["src/**/*.tsx", "src/**/*.ts"],
+    ignores: ["src/shortcuts.ts"],
+    plugins: { halv: halvRules },
+    rules: { "halv/shortcut-resolver": "error" },
+  },
+  {
     files: ["**/*.{js,mjs,cjs}"],
     extends: [tseslint.configs.disableTypeChecked],
   },

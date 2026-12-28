@@ -41,6 +41,7 @@
     "shots": "node --experimental-strip-types scripts/export-shots.ts",
     "verify:headroom-runtime": "node scripts/verify-headroom-runtime.mjs",
     "verify:runtime-manifest": "node scripts/verify-runtime-manifest.mjs",
+    "shortcuts:menu": "node --experimental-strip-types scripts/menu-shortcuts.ts",
     "tauri": "tauri"
   },
   "dependencies": {

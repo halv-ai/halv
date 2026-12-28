@@ -76,6 +76,7 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
     focusSignal: 0,
     dictationSignal: 0,
     dictationShortcut: "",
+    shortcutOverrides: {},
     mentionSeedPaths: [],
     mentionSeedSignal: 0,
     currentConversationId: null,

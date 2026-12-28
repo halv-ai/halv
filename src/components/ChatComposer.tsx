@@ -64,6 +64,8 @@ import {
   type PromptHistoryEntry,
   type PromptRecall,
 } from "../promptHistory";
+import type { KeyboardShortcutOverrides } from "../shortcuts";
+import { composerKeyAction } from "../surfaceKeys";
 import { themePreferences, type ThemePreference } from "../theme";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -131,6 +133,7 @@ type ChatComposerProps = {
   focusSignal: number;
   dictationSignal: number;
   dictationShortcut: string;
+  shortcutOverrides: KeyboardShortcutOverrides;
   /**
    * The draft stash this composer reads (#833); see `draftStashScope`.
    * Without one the stash controls stay hidden.
@@ -493,6 +496,7 @@ export function ChatComposer({
   focusSignal,
   dictationSignal,
   dictationShortcut,
+  shortcutOverrides,
   stashScope = null,
   stashSignal = 0,
   stashRequestText = "",
@@ -1749,12 +1753,8 @@ export function ChatComposer({
       return;
     }
     if (
-      event.key === "Tab" &&
-      event.shiftKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !event.nativeEvent.isComposing
+      !event.nativeEvent.isComposing &&
+      composerKeyAction(event, shortcutOverrides) === "toggle-plan"
     ) {
       event.preventDefault();
       if (!sendPending && !shellMode) {

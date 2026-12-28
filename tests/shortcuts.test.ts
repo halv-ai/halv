@@ -16,6 +16,7 @@ import {
   shortcutMatchesEvent,
   shortcutsOverlap,
 } from "../src/shortcuts.ts";
+import { terminalKeyAction } from "../src/surfaceKeys.ts";
 
 function keyEvent(
   key: string,
@@ -257,6 +258,9 @@ test("a digit chord conflicts with the tab number shortcut", () => {
 test("the command menu and the terminal share the clear chord on purpose", () => {
   assert.equal(effectiveShortcut("workspace.clear_terminal", {}), "mod+k");
   assert.equal(shortcutConflict("workspace.clear_terminal", "mod+k", {}), null);
+  assert.deepEqual(terminalKeyAction(keyEvent("k", { metaKey: true }), {}, "MacIntel"), {
+    type: "clear",
+  });
   // The focused terminal stops the chord, so the command menu does not open too.
   const source = readFileSync(
     new URL("../src/components/TerminalPane.tsx", import.meta.url),
@@ -264,7 +268,7 @@ test("the command menu and the terminal share the clear chord on purpose", () =>
   );
   assert.match(
     source,
-    /"workspace\.clear_terminal", shortcutOverridesRef\.current\),\s*\)\s*\) \{[\s\S]*?event\.preventDefault\(\);\s*terminal\.clear\(\);/,
+    /if \(action\.type !== "leave-to-app"\) event\.preventDefault\(\);[\s\S]*?if \(action\.type === "clear"\) terminal\.clear\(\);/,
   );
 });
 

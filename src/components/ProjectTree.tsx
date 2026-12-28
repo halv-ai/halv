@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { ignoreHeldActivation } from "../keyboardGuards";
+import { eventMatchesAction } from "../shortcuts";
 import { copyText } from "../clipboard";
 import {
   agentPaneNeedsUser,
@@ -131,7 +132,7 @@ function handleTreeKeyDown(
   if (target.tagName === "INPUT") return;
   const item = target.closest<HTMLElement>('[role="treeitem"]');
   if (!item || event.altKey || event.metaKey || event.ctrlKey) return;
-  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+  if (event.key === "ContextMenu" || eventMatchesAction(event, "project_tree.context_menu", {})) {
     event.preventDefault();
     const row = item.querySelector<HTMLElement>(":scope > .project-tree-row");
     const rect = row?.getBoundingClientRect();
