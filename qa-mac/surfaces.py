@@ -17,7 +17,7 @@ def recover():
 def on(): return next((titles([r])[0] for r in tabs() if r["value"] == "1"), None)
 def inputs(): return sorted((round(r["x"]), round(r["y"])) for r in tree() if r["role"] == "AXTextArea" and "Terminal input" in names(r) and r["w"] >= 0 and r["x"] > 0)
 def click_input(i=0):
-    x, y = inputs()[i]; front(); qax("click", x - 6, y + 6); time.sleep(.6)
+    x, y = inputs()[i]; front(); qax("click", x + 30, y + 6); time.sleep(.6)
 def shell(line, t=1.2): qax("text", line); key(RETURN); time.sleep(t)
 def data(f): p = H + "/" + f; return open(p, "rb").read() if os.path.exists(p) else None
 def ink():
