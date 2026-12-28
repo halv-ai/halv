@@ -10,7 +10,9 @@ name: Re-run jobs without a runner
 # so each attempt of Build gets its own decision.
 #
 # The QA workflows exist only on their qa/* branches, with a different name each.
-# workflow_run needs the name of each workflow, so a schedule finds their runs.
+# workflow_run needs the name of each workflow, so a sweep finds their runs.
+# The sweep runs after each Build, with any result. The schedule is only a
+# reserve, because GitHub can delay or drop it.
 
 on:
   workflow_run:
@@ -21,25 +23,23 @@ on:
 
 permissions: {}
 
-# Two schedules must not re-run the same QA run. Each Build run has its own group.
-concurrency:
-  group: rerun-unacquired-${{ github.event.workflow_run.id || 'qa' }}
-  cancel-in-progress: false
-
+# These jobs have a write token. They must never check out or run the code of
+# the run, which can come from a fork.
 jobs:
-  rerun:
-    name: Re-run jobs without a runner
-    if: github.event_name == 'schedule' || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'repository_dispatch')
+  build:
+    name: Re-run Build jobs without a runner
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: rerun-unacquired-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
     permissions:
       actions: write # Re-run the jobs.
       checks: read # Read why GitHub cancelled a job.
       contents: read # Check out the script and read the branches.
       pull-requests: read # Find the open pull request of the commit.
     steps:
-      # This job has a write token. It must never check out or run the code of
-      # the run, which can come from a fork.
       - name: Check out the script from main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,3 +51,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/ci/rerun-unacquired.mjs
+
+  sweep:
+    name: Re-run QA jobs without a runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two sweeps must not re-run the same QA run. GitHub keeps one sweep in the
+    # queue and cancels the older one there. The sweep that stays does its work.
+    concurrency:
+      group: rerun-unacquired-qa
+      cancel-in-progress: false
+    permissions:
+      actions: write # Re-run the jobs.
+      checks: read # Read why GitHub cancelled a job.
+      contents: read # Check out the script and read the branches.
+    steps:
+      - name: Check out the script from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/ci
+
+      - name: Re-run the QA jobs that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/rerun-unacquired.mjs sweep

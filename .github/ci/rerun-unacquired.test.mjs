@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decide, MAX_ATTEMPTS, WARN_BELOW } from "./rerun-unacquired.mjs";
+import { decide, KEEP_REQUESTS, MAX_ATTEMPTS, WARN_BELOW } from "./rerun-unacquired.mjs";
 
 // The runs, jobs and annotations below are copied from the GitHub API of halv-ai/halv.
 const NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -207,6 +207,21 @@ test("a mixed QA run re-runs only the job that waits the longest for a runner", 
   assert.match(reason, /only Visual spec \(macos-15, chromium\) again.*\(ubuntu-latest, webkit\) did not pass and stays as it is/);
 });
 
+test("a QA run with a job that a person cancelled is never re-run, also next to a missing runner", async () => {
+  const [linux, , webkit, chromium] = qaMixed.jobs;
+  const byPerson = "The run was canceled by @pedr0v.";
+  for (const cancelled of [
+    job(1, "Rust tests (macos-15)", "cancelled", 0, 0, byPerson),
+    job(1, "Rust tests (ubuntu-latest)", "cancelled", 1000010293, 7, byPerson),
+  ]) {
+    for (const jobs of [[webkit, cancelled], [cancelled, webkit, chromium], [linux, webkit, cancelled]]) {
+      const { action: result, reason } = await decide(qaMixed.run, api({ run: qaMixed.run, jobs }), noWait);
+      assert.equal(result, "skip");
+      assert.match(reason, /Rust tests \([\w-]+\) ended as cancelled/);
+    }
+  }
+});
+
 test("a copied job without annotations gets its cause from the earlier attempt", async () => {
   // The re-run of the chromium job copies the webkit job with a new id and without annotations.
   const webkit = qaMixed.jobs[2];
@@ -253,14 +268,16 @@ test("a job name cannot write a log command or Markdown", async () => {
   assert.ok(!/[\n:[\]`]/.test(reason), reason);
 });
 
-async function runScript(t, fixture, broken = false, sweep = null) {
+// `sweep` is the list of failed runs. `event` is what started the workflow.
+async function runScript(t, fixture, { broken = false, sweep = null, state, requestsLeft = 1000, event = { workflow_run: fixture.run } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "rerun-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const get = api(fixture);
+  const get = api(fixture, state);
   const posts = [];
   const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, "Bearer token");
     const path = request.url.replace("/repos/halv-ai/halv/", "");
+    response.setHeader("x-ratelimit-remaining", requestsLeft);
     if (broken) response.writeHead(502).end();
     else if (request.method === "POST") {
       posts.push(path);
@@ -278,12 +295,12 @@ async function runScript(t, fixture, broken = false, sweep = null) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
-  const event = join(dir, "event.json");
+  const eventFile = join(dir, "event.json");
   const summary = join(dir, "summary.md");
-  writeFileSync(event, JSON.stringify(sweep ? { schedule: "7,22,37,52 * * * *" } : { workflow_run: fixture.run }));
+  writeFileSync(eventFile, JSON.stringify(event));
   writeFileSync(summary, "");
-  const child = spawn(process.execPath, [".github/ci/rerun-unacquired.mjs"], { env: { PATH: process.env.PATH,
-    GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: "halv-ai/halv", GH_TOKEN: "token",
+  const child = spawn(process.execPath, [".github/ci/rerun-unacquired.mjs", ...(sweep ? ["sweep"] : [])], { env: { PATH: process.env.PATH,
+    GITHUB_EVENT_PATH: eventFile, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: "halv-ai/halv", GH_TOKEN: "token",
     GITHUB_SERVER_URL: "https://github.com", GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` } });
   let log = "";
   child.stdout.on("data", data => { log += data; });
@@ -311,28 +328,83 @@ test("the script starts one re-run, stays green on a skip and goes red at the li
   assert.match(pull.log, /^::warning::/);
   assert.match(pull.summary, /Re-run limit reached[^]*stays red/);
 
-  const broken = await runScript(t, noRunner, true);
+  const broken = await runScript(t, noRunner, { broken: true });
   assert.deepEqual([broken.code, broken.posts, broken.summary], [1, [], ""]);
 });
 
-test("the schedule re-runs the recent QA runs and one error does not stop the others", async t => {
-  const now = new Date().toISOString();
-  const recent = { ...qaMissing, run: { ...qaMissing.run, updated_at: now } };
+const now = new Date().toISOString();
+const recentQa = { ...qaMissing, run: { ...qaMissing.run, updated_at: now } };
+const RERUN_QA = "actions/runs/52334512309/rerun-failed-jobs";
+
+test("the sweep re-runs the recent QA runs and one error does not stop the others", async t => {
   const unknown = { ...qaMixed.run, updated_at: now };
-  const old = { ...recent.run, id: 3, updated_at: "2026-12-01T00:00:00Z" };
+  const old = { ...recentQa.run, id: 3, workflow_id: 3, updated_at: "2026-12-01T00:00:00Z" };
+  const replaced = { ...recentQa.run, id: 4, run_number: 7 };
   const main = { ...noRunner.run, updated_at: now };
-  const { code, posts, log } = await runScript(t, recent, false, [main, old, unknown, recent.run]);
-  assert.deepEqual([code, posts], [0, ["actions/runs/52334512309/rerun-failed-jobs"]]);
+  const { code, posts, log } = await runScript(t, recentQa, { sweep: [main, old, unknown, recentQa.run, replaced], event: { schedule: "7,22,37,52 * * * *" } });
+  assert.deepEqual([code, posts], [0, [RERUN_QA]]);
   assert.match(log, /^::warning::Run 51134861949: .*HTTP 404$/m);
-  assert.ok(!log.includes(main.id) && !/[Rr]un 3\b/.test(log), log);
+  assert.ok(!log.includes(main.id) && !/[Rr]un [34]\b/.test(log), log);
+});
+
+test("the sweep does the same work after a Build with any result", async t => {
+  for (const conclusion of ["success", "failure", "cancelled"]) {
+    const event = { workflow_run: { ...noRunner.run, conclusion } };
+    const { code, posts, log } = await runScript(t, recentQa, { sweep: [recentQa.run], event });
+    assert.deepEqual([code, posts], [0, [RERUN_QA]], conclusion);
+    assert.ok(!log.includes(noRunner.run.id), log);
+  }
+});
+
+test("a second sweep with an old list does not re-run the same run again", async t => {
+  const { code, posts, log } = await runScript(t, recentQa, { sweep: [recentQa.run], state: { attempt: 2 } });
+  assert.deepEqual([code, posts], [0, []]);
+  assert.match(log, /already has a newer attempt/);
+});
+
+test("only the sweep handles a Build run of a qa/* branch", async t => {
+  const qaBuild = { ...recentQa, run: { ...recentQa.run, workflow_id: build.workflow_id } };
+  const direct = await runScript(t, qaBuild);
+  assert.deepEqual([direct.code, direct.posts], [0, []]);
+  assert.match(direct.log, /the sweep handles QA run 52334512309/);
+  assert.deepEqual((await runScript(t, qaBuild, { sweep: [qaBuild.run] })).posts, [RERUN_QA]);
+
+  // The sweep does not see a pull request, so its Build run keeps the direct path, also from a qa/* branch.
+  const pull = { ...pullRequest, run: { ...pullRequest.run, head_branch: "qa/pull" } };
+  assert.deepEqual((await runScript(t, pull)).posts, ["actions/runs/51023933028/rerun-failed-jobs"]);
+});
+
+test("the sweep keeps API requests for the other workflows", async t => {
+  const low = await runScript(t, recentQa, { sweep: [recentQa.run], requestsLeft: KEEP_REQUESTS - 1 });
+  assert.deepEqual([low.code, low.posts], [0, []]);
+  assert.match(low.log, /^::warning::The sweep stopped before run 52334512309: only 299 API requests/);
+  assert.deepEqual((await runScript(t, recentQa, { sweep: [recentQa.run], requestsLeft: KEEP_REQUESTS })).posts, [RERUN_QA]);
 });
 
 test("the workflow has minimal permissions and checks out only main", () => {
   const workflow = readFileSync(".github/workflows/rerun-unacquired.yml", "utf8");
   assert.match(workflow, /^permissions: \{\}$/m);
-  assert.deepEqual([...workflow.matchAll(/^ {6}([\w-]+): (read|write)\b/gm)].map(([, name, level]) => `${name}: ${level}`),
-    ["actions: write", "checks: read", "contents: read", "pull-requests: read"]);
-  assert.deepEqual(workflow.match(/^ +ref: .+$/gm)?.map(line => line.trim()), ["ref: main"]);
-  assert.equal(workflow.match(/uses: actions\/checkout@/g)?.length, 1);
+  const [, direct, sweep] = workflow.split(/^ {2}(?:build|sweep):$/m);
+  const permissions = text => [...text.matchAll(/^ {6}([\w-]+): (read|write)\b/gm)].map(([, name, level]) => `${name}: ${level}`);
+  assert.deepEqual(permissions(direct), ["actions: write", "checks: read", "contents: read", "pull-requests: read"]);
+  assert.deepEqual(permissions(sweep), ["actions: write", "checks: read", "contents: read"]);
+  for (const text of [direct, sweep]) {
+    assert.deepEqual(text.match(/^ +ref: .+$/gm)?.map(line => line.trim()), ["ref: main"]);
+    assert.equal(text.match(/uses: /g)?.length, 1);
+    assert.equal(text.match(/uses: actions\/checkout@/g)?.length, 1);
+  }
   assert.match(readFileSync(".github/workflows/build.yml", "utf8"), /^name: Build$/m);
+});
+
+test("the sweep runs after each Build, one at a time", () => {
+  const workflow = readFileSync(".github/workflows/rerun-unacquired.yml", "utf8");
+  const [head, direct, sweep] = workflow.split(/^ {2}(?:build|sweep):$/m);
+  assert.match(head, /workflow_run:\n +workflows: \[Build\]\n +types: \[completed\]\n +schedule:/);
+  // A condition or a dependency on the other job would stop the sweep after a green or cancelled Build.
+  assert.doesNotMatch(sweep, /^ {4}(if|needs):/m);
+  assert.match(sweep, /concurrency:\n +group: rerun-unacquired-qa\n +cancel-in-progress: false/);
+  assert.match(sweep, /run: node \.github\/ci\/rerun-unacquired\.mjs sweep$/m);
+  assert.match(direct, /if: github\.event\.workflow_run\.conclusion == 'failure' && github\.event\.workflow_run\.event != 'repository_dispatch'$/m);
+  assert.match(direct, /group: rerun-unacquired-\$\{\{ github\.event\.workflow_run\.id \}\}$/m);
+  assert.match(direct, /run: node \.github\/ci\/rerun-unacquired\.mjs$/m);
 });
