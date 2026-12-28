@@ -4942,6 +4942,80 @@ mod tests {
         assert_eq!(started.elapsed(), SAVED_PORT_WAIT);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_ends_the_wait_for_the_saved_port() {
+        let manager = SidecarManager::new(0);
+        let started = tokio::time::Instant::now();
+        let quit = async {
+            tokio::time::sleep(SAVED_PORT_WAIT_STEP * 5 / 2).await;
+            manager.shutdown();
+        };
+        let start = manager.select_start_port_waiting(41_234, |port| match port {
+            0 => Ok(52_345),
+            _ => Err(std::io::ErrorKind::AddrInUse.into()),
+        });
+        let (port, ()) = tokio::join!(start, quit);
+        assert_eq!(port, Ok(52_345));
+        // The first check after the shutdown is the last one.
+        assert_eq!(started.elapsed(), SAVED_PORT_WAIT_STEP * 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_without_a_saved_port_does_not_wait() {
+        let manager = SidecarManager::new(0);
+        let mut tried = Vec::new();
+        let started = tokio::time::Instant::now();
+        let port = manager
+            .select_start_port_waiting(0, |port| {
+                tried.push(port);
+                Ok(52_345)
+            })
+            .await;
+        assert_eq!(port, Ok(52_345));
+        assert_eq!(manager.port(), 52_345);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(tried, [0]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_start_attempt_opens_the_requested_port() {
+        const ROUNDS: usize = 5;
+        let _ports = PORT_LOCK.lock().await;
+        let root = temp_dir("requested-port-start");
+        let resources = root.join("resources");
+        let opened = root.join("opened-ports");
+        // The fake proxy writes the value of `--port` and exits.
+        write_executable(
+            &resources
+                .join("headroom-runtime")
+                .join(bundled_binary_name()),
+            &format!(
+                "#!/bin/sh\nfor arg; do\n[ \"$previous\" = --port ] && echo \"$arg\" >> '{}'\nprevious=$arg\ndone\nexit 1\n",
+                opened.display()
+            ),
+        );
+
+        let mut rounds = Vec::new();
+        for _ in 0..ROUNDS {
+            let _ = fs::remove_file(&opened);
+            let requested_port = random_default_port();
+            let manager = SidecarManager::new(requested_port);
+            manager.set_resource_dir(resources.clone());
+            manager.ensure_ready().await;
+
+            let ports = fs::read_to_string(&opened).unwrap_or_default();
+            let kept = ports == format!("{requested_port}\n").repeat(START_ATTEMPTS);
+            rounds.push((requested_port, ports));
+            // Another test or program can take the released port for a moment.
+            if kept {
+                cleanup_dir(&root);
+                return;
+            }
+        }
+        panic!("no round opened only the requested port: {rounds:?}");
+    }
+
     #[test]
     fn installing_status_serializes_with_state_tag() {
         let status = SidecarStatus::Installing { port: DEFAULT_PORT };
@@ -5874,8 +5948,8 @@ exit 23
         assert_eq!(fake.request_count(), 0);
     }
 
-    #[test]
-    fn free_requested_port_is_preserved() {
+    #[tokio::test(start_paused = true)]
+    async fn free_requested_port_is_preserved() {
         const ATTEMPTS: usize = 5;
         let mut preserved = false;
 
@@ -5894,9 +5968,10 @@ exit 23
             drop(listener);
 
             let manager = SidecarManager::new(requested_port);
-            let selection = choose_available_loopback_port(Some(manager.requested_port()))
+            let selected_port = manager
+                .select_start_port_waiting(manager.requested_port(), bind_loopback_port)
+                .await
                 .expect("an available loopback port should be selected");
-            let selected_port = manager.use_selected_port(requested_port, &selection);
 
             assert_eq!(manager.port(), selected_port);
             // Another test or program can take the released port for a moment.
