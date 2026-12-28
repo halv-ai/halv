@@ -393,7 +393,8 @@ def group_stop(h):
     for kind in ("new", "ongoing"):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
-GROUPS = dict(view=group_view, switch=group_switch, terminal=group_terminal, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
+def group_stoptime(h): [guard(h, es.later, k, 0, True) for _ in range(4) for k in ("new", "ongoing")]
+GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
 
 
 if __name__ == "__main__":

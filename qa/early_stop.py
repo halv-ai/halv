@@ -256,8 +256,10 @@ def later(h, kind, ms, locked):
         if d > 0: time.sleep(d)
         x11.key(ESCAPE); time.sleep(.4)
     finally:
+        free = time.time() * 1000
         if c: c.execute("rollback"); c.close()
-    time.sleep(5); t = h.times(); t.pop("_send"); w, u = h.where(s); wn, _ = h.where(n); a.shot(s); r = verdict(w, u); d = {"times": t, "stopped": w, "typed": wn, "ui": u, "result": r}
+    time.sleep(5); t = h.times(); sent = t.pop("_send"); raw = [json.loads(l) for l in open(a.home + "/cli.jsonl")]
+    t.update(unlock=round(free - sent), prompt=[round(e["t"] - sent) for e in raw if e["ev"] == "prompt" and e.get("token") == s], interrupt=[round(e["t"] - sent) for e in raw if e["ev"] == "control" and e.get("token") == s]); say("TIMES", CLI, kind, json.dumps(t)); w, u = h.where(s); wn, _ = h.where(n); a.shot(s); r = verdict(w, u); d = {"times": t, "stopped": w, "typed": wn, "ui": u, "result": r}
     if r == "KEPT" and not locked: say("INFO", name, "the CLI had the prompt already", json.dumps(d)); check(name + ": the new text stays in the composer", u["box"] == "later " + n, u["box"])
     else:
         check(name + ": the new text stays in the composer", u["box"] == "later " + n and wn["cli"] == 0, d)
