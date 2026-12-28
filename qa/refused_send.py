@@ -129,7 +129,7 @@ def term(a, seconds):
 
 
 def close_pane(h):
-    b = h.js("return [...document.querySelectorAll('button')].find(b=>q.shown(b)&&b.innerText.trim()==='Close pane')??[...document.querySelectorAll('.terminal-pane button')].find(b=>q.shown(b)&&/^Close pane/.test(b.getAttribute('aria-label')||b.title||''))??null")
+    b = h.js("return [...document.querySelectorAll('button')].find(b=>q.shown(b)&&b.innerText.trim()==='Close pane')??[...document.querySelectorAll('.terminal-pane button')].find(b=>q.shown(b)&&/^(Stop and close|Close) pane/.test(b.getAttribute('aria-label')||b.title||''))??null")
     if b: h.a.at(b[KEY]); time.sleep(3)
     return bool(b)
 def search(h, cid):
@@ -202,6 +202,24 @@ def terminal_output(h, delay, code, silence=0):
 
 def card_buttons(h): return h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).map(e=>e.innerText.trim())")
 LIVE = [False]
+def restart(h, still):
+    """The app opens again after the refusal, with the pane still there. The CLI works again, or it still fails (still=True)."""
+    a = h.a; cid = TERMINALS.pop(0); s = tok("z", "s"); text = s + " write the report"; row = {"case": "refused message, app restart without closing the pane, CLI %s" % ("still fails" if still else "works again"), "token": s, "problems": []}; bad = row["problems"].append
+    show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, 1); x11_focus(h); x11.key(RETURN); a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal"); time.sleep(6)
+    def look(k):
+        w, u = h.where(s); row[k] = {"where": w, "box": u["box"], "error": error(h, "terminal"), "card": card_buttons(h), "dialog": h.js("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(q.shown).map(e=>e.innerText.slice(0,300))")}; a.shot(s + "-" + k); return row[k]
+    if look("refused")["box"] != text: bad("not returned before the restart")
+    if not still: term(a, None)
+    a.quit(); h.start(); time.sleep(5); row["back"] = show(h, cid); time.sleep(5); r = look("restarted"); row["result"] = "IN VIEW" if r["box"] == text else "NOT IN VIEW"
+    if r["box"] != text: bad("after the restart the composer has %r, saved draft %s" % (r["box"], r["where"]["draft_db"]))
+    if r["box"] is None:
+        row["closed"] = close_pane(h); d = look("closing")
+        if d["dialog"]:
+            b = h.js("return [...document.querySelectorAll('[role=dialog] button,[role=alertdialog] button')].filter(q.shown).find(e=>/close|stop/i.test(e.innerText)&&!/cancel|keep/i.test(e.innerText))??null"); b and a.at(b[KEY]); time.sleep(3)
+        row["opened"] = search(h, cid); time.sleep(2); e = look("opened-again"); row["result"] += ", THEN " + ("IN VIEW" if e["box"] == text else "NOT IN VIEW") + " AFTER CLOSE AND OPEN"
+    term(a, None); done(h, row)
+
+
 def live_terminal(h, row, cid, s, text, r, look, n):
     """The terminal started again by itself. The user types in it, finds the returned text and sends it."""
     a = h.a; bad = row["problems"].append; note = row.setdefault("notes", []).append; row["starts"] = len(h.events(None, "start")) - n
@@ -493,6 +511,7 @@ def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
 def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
 def group_resume(h): make_terminals(h, 11); [guard(h, terminal_resume, *c) for c in ((3, "Resume in the same view"), (3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (3, "Open shell here"))]; [guard(h, terminal_output, *c) for c in ((0, 1, 1), (0, 1, 1), (.1, 1, 1), (.5, 1, 1), (3, 1, 1), (0, 0, 1))]
+def group_restart(h): make_terminals(h, 5); [guard(h, restart, x) for x in (False, True, False, True)]
 def group_live(h): LIVE[0] = True; make_terminals(h, 5); [guard(h, terminal_resume, *c) for c in ((3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (0, "Resume after an app restart"))]
 def group_away(h): make_terminals(h, 5); [guard(h, switch, "terminal", "terminal", d) for d in (0, 0, 1, 5)]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
@@ -505,7 +524,7 @@ def group_stop(h):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
 def group_stoptime(h): [guard(h, es.later, k, 0, True) for _ in range(4) for k in ("new", "ongoing")]
-GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, live=group_live, away=group_away, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
+GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, live=group_live, restart=group_restart, away=group_away, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
 
 
 if __name__ == "__main__":
