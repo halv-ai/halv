@@ -70,12 +70,20 @@ pub(crate) fn thread_directory() -> PathBuf {
     THREAD_DIRECTORY.with(|directory| directory.0.clone())
 }
 
-/// The app data folder of the current test, with the lifetime of
-/// `thread_directory`. As in the app, it is not in the temp folder: the Linux
-/// sandbox hides `/tmp`, so a launcher there does not run. The build folder
-/// holds it.
+/// The home folder of the current test, with the lifetime of
+/// `thread_directory`. It holds only the app data folder. It is not in the
+/// temp folder: the Linux sandbox hides `/tmp`, so a launcher there does not
+/// run. The build folder holds it.
+pub(crate) fn home_directory() -> PathBuf {
+    HOME_DIRECTORY.with(|directory| directory.0.join("home"))
+}
+
+/// The app data folder of the current test, some folders below its home as in
+/// the app.
 pub(crate) fn app_data_directory() -> PathBuf {
-    APP_DATA_DIRECTORY.with(|directory| directory.0.clone())
+    let directory = home_directory().join(".local/share/ai.halv.app");
+    std::fs::create_dir_all(&directory).expect("the app data folder of the test should create");
+    directory
 }
 
 struct ThreadDirectory(PathBuf);
@@ -108,7 +116,7 @@ pub(crate) struct ChildEnv {
 
 thread_local! {
     static THREAD_DIRECTORY: ThreadDirectory = ThreadDirectory::create_in(std::env::temp_dir());
-    static APP_DATA_DIRECTORY: ThreadDirectory = ThreadDirectory::create_in(
+    static HOME_DIRECTORY: ThreadDirectory = ThreadDirectory::create_in(
         std::env::current_exe()
             .expect("the test program should have a path")
             .parent()

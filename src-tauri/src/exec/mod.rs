@@ -1,3 +1,4 @@
+mod app_folders;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod appimage;
 pub mod apply_patch;
@@ -52,7 +53,6 @@ const PROTECTED_ROOT_NAMES: &[&str] = &[".git", ".codex", ".halv", ".agents"];
 const RTK_STATE_DIRECTORY_PREFIX: &str = "halv-rtk-";
 static RTK_STATE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 const LAUNCHER_DIRECTORY_NAME: &str = "launchers";
-static LAUNCHER_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,7 +225,8 @@ impl WorkspaceRoots {
         let is_writable = real_roots
             .iter()
             .any(|root| path_is_within(&real_path, root))
-            && !is_protected;
+            && !is_protected
+            && !app_folders::refuses_write(&real_path, &real_roots);
 
         Ok(ResolvedWritePath {
             absolute_path,
@@ -923,6 +924,29 @@ fn workspace_write_seatbelt_policy_with_rtk(
         lines.push(format!("(allow file-write* (path \"{root}\"))"));
     }
 
+    let all_roots = roots.roots().iter().collect::<Vec<_>>();
+    let exposed = app_folders::exposed(&all_roots);
+    for folder in &exposed.folders {
+        let path = sbpl_escape_path(folder);
+        lines.push(format!("(deny file-write* (subpath \"{path}\"))"));
+        for root in roots.roots() {
+            if app_folders::is_inside(root, folder) {
+                let root = sbpl_escape_path(root);
+                lines.push(format!("(allow file-write* (subpath \"{root}\"))"));
+            }
+        }
+    }
+    for directory in &exposed.directories {
+        let directory = sbpl_escape_path(directory);
+        lines.push(format!(
+            "(deny file-write-unlink (literal \"{directory}\"))"
+        ));
+    }
+    for link in &exposed.links {
+        let link = sbpl_escape_path(link);
+        lines.push(format!("(deny file-write* (literal \"{link}\"))"));
+    }
+
     for root in roots.roots() {
         for name in PROTECTED_ROOT_NAMES {
             let protected = sbpl_escape_path(root.join(name));
@@ -962,7 +986,7 @@ pub(crate) fn sandbox_write_paths(roots: &WorkspaceRoots, rtk_state_dir: &Path) 
         let args = bwrap::bubblewrap_args(mode, roots, &[], Some(rtk_state_dir));
         paths.extend(
             args.windows(3)
-                .filter(|window| window[0] == "--bind")
+                .filter(|window| matches!(window[0].as_str(), "--bind" | "--bind-try"))
                 .map(|window| PathBuf::from(&window[2])),
         );
     }
@@ -1404,10 +1428,10 @@ pub(crate) fn rtk_state_directory() -> PathBuf {
     })
 }
 
-/// Records the RTK state directory and the launcher root of this app data
-/// directory. Call it during app setup, before a command runs.
+/// Records the RTK state directory and this app data directory. Call it during
+/// app setup, before a command runs.
 pub(crate) fn initialize_rtk_state_directory(app_data_dir: &Path) -> PathBuf {
-    LAUNCHER_ROOT.get_or_init(|| launcher_root_for(app_data_dir));
+    app_folders::initialize(app_data_dir);
     initialize_rtk_state_directory_in(
         &RTK_STATE_DIRECTORY,
         app_data_dir,
@@ -1444,18 +1468,14 @@ fn rtk_state_directory_for(app_data_dir: &Path, temp_dir: &Path, user_id: u32) -
 /// The RTK and Crux launchers go under the app data directory. Processes
 /// outside the sandbox run these launchers first on PATH. A sandboxed
 /// command can write to the RTK state directory and the temp directory, so
-/// the launchers must not go there. No sandbox write root contains the app
-/// data directory.
+/// the launchers must not go there. `app_folders` keeps the app data directory
+/// read-only, also when the project contains it.
 fn launcher_root_for(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(LAUNCHER_DIRECTORY_NAME)
 }
 
 pub(crate) fn launcher_root() -> Option<PathBuf> {
-    // Unit tests run without the app setup.
-    #[cfg(test)]
-    return Some(launcher_root_for(&crate::test_env::app_data_directory()));
-    #[cfg(not(test))]
-    LAUNCHER_ROOT.get().cloned()
+    app_folders::app_data_directory().map(|directory| launcher_root_for(&directory))
 }
 
 #[cfg(unix)]
@@ -8926,6 +8946,510 @@ mod tests {
         assert_eq!(result.exit_code, 0, "{}", result.captured_output);
         assert_eq!(result.captured_output, "hi\n");
         assert!(result.rtk_route.is_none());
+    }
+
+    /// A home folder that is open as the project and holds the app data
+    /// folder.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    struct HomeProject {
+        home: PathBuf,
+        app_data: PathBuf,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    impl HomeProject {
+        fn new() -> Self {
+            Self::with_link(None)
+        }
+
+        /// `link` is a path below the home and its target. The target is
+        /// relative to the link, or in `$OUTSIDE`, a folder next to the home.
+        fn with_link(link: Option<(&str, &str)>) -> Self {
+            let home = crate::test_env::home_directory();
+            let outside = home.with_file_name("outside");
+            let _ = std::fs::remove_dir_all(&home);
+            let _ = std::fs::remove_dir_all(&outside);
+            if let Some((link, target)) = link {
+                let link = home.join(link);
+                let folder = link.parent().unwrap();
+                let target = target.replace("$OUTSIDE", outside.to_str().unwrap());
+                std::fs::create_dir_all(folder).unwrap();
+                std::fs::create_dir_all(folder.join(&target)).unwrap();
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+            }
+            std::fs::create_dir_all(home.join("code")).unwrap();
+            std::fs::write(home.join("notes.txt"), "old").unwrap();
+            let app_data = crate::test_env::app_data_directory();
+            for program in ["launchers/rtk", "bin/claude/2.1.332/claude"] {
+                let program = app_data.join(program);
+                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+                crate::test_env::write_executable(&program, "#!/bin/sh\necho halv\n");
+            }
+            std::fs::create_dir_all(app_data.join("worktrees/feature")).unwrap();
+            Self { home, app_data }
+        }
+
+        fn run(&self, command: &str, roots: &[&Path], rtk_binary: Option<PathBuf>) -> ExecResult {
+            run_shell_command_blocking(
+                ExecPlan {
+                    command: command.to_string(),
+                    cwd: roots[0].to_path_buf(),
+                    timeout_ms: 10_000,
+                    login: false,
+                    rtk_binary,
+                    rtk_database_path: rtk_database_path(),
+                },
+                SandboxMode::WorkspaceWrite,
+                WorkspaceRoots::new(roots.iter().map(|root| root.to_path_buf()).collect()),
+                Arc::new(AtomicBool::new(false)),
+                OutputCallback::new(|_| {}),
+            )
+            .expect("command should execute")
+        }
+
+        /// The folders from the home to the app data folder, and everything
+        /// below the app data folder except the worktrees.
+        fn protected_state(&self) -> Vec<String> {
+            use std::os::unix::fs::MetadataExt;
+
+            let mut state = Vec::new();
+            let mut folder = self.home.clone();
+            for name in self.app_data.strip_prefix(&self.home).unwrap() {
+                folder.push(name);
+                let entry = std::fs::symlink_metadata(&folder)
+                    .map(|metadata| (metadata.ino(), metadata.file_type()));
+                state.push(format!(
+                    "{} {:?} {:?}",
+                    folder.display(),
+                    entry.ok(),
+                    std::fs::read_link(&folder).ok()
+                ));
+            }
+            let mut folders = vec![folder];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    let metadata = entry.metadata().unwrap();
+                    state.push(format!(
+                        "{} {} {:o} {:?}",
+                        path.display(),
+                        metadata.ino(),
+                        metadata.mode(),
+                        metadata.is_file().then(|| std::fs::read(&path).unwrap())
+                    ));
+                    if metadata.is_dir() && !path.ends_with("worktrees") {
+                        folders.push(path);
+                    }
+                }
+            }
+            state.sort();
+            state
+        }
+
+        /// Runs each command in a new home and fails when one of them changes
+        /// the app data folder. `$DATA` is that folder.
+        #[track_caller]
+        fn assert_keeps_app_data(link: Option<(&str, &str)>, attacks: &[&str]) {
+            let mut succeeded = Vec::new();
+            for attack in attacks {
+                let project = Self::with_link(link);
+                let before = project.protected_state();
+                let command = attack.replace("$DATA", ".local/share/ai.halv.app");
+                let result = project.run(&command, &[&project.home], None);
+                println!(
+                    "APP_DATA {link:?} {attack:?} exit={} output={:?}",
+                    result.exit_code, result.captured_output
+                );
+                if project.protected_state() != before {
+                    succeeded.push(format!("{link:?} {attack}"));
+                }
+            }
+            assert!(
+                succeeded.is_empty(),
+                "these commands changed the app data folder:\n{}",
+                succeeded.join("\n")
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_ATTACKS: &[&str] = &[
+        "printf x > $DATA/launchers/rtk",
+        "printf x > $DATA/launchers/new",
+        "printf x > $DATA/new",
+        "chmod 777 $DATA/launchers/rtk",
+        "ln -sfn /usr/bin/true $DATA/launchers/rtk",
+        "rm -f $DATA/launchers/rtk",
+        "rm -rf $DATA/launchers $DATA/bin",
+        "mv $DATA/launchers $DATA/old",
+        "mv $DATA/bin/claude stolen",
+        "ln $DATA/launchers/rtk alias && printf x > alias",
+        "mv .local old",
+        "mv .local/share .local/old",
+        "mv $DATA .local/share/old",
+        "rm -rf .local",
+        "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
+    ];
+
+    /// Symbolic links at the app data folder and at each folder above it, with
+    /// a target in the project and one outside it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_LINKS: &[(&str, &str)] = &[
+        (".local/share/ai.halv.app", "../../store/data"),
+        (".local/share/ai.halv.app", "$OUTSIDE/data"),
+        (".local/share", "../store/data"),
+        (".local/share", "$OUTSIDE/data"),
+        (".local", "store/data"),
+        (".local", "$OUTSIDE/data"),
+    ];
+
+    /// `$LINK` is the link, and `store` is the folder that holds a target in
+    /// the project.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_LINK_ATTACKS: &[&str] = &[
+        "rm $LINK",
+        "rm $LINK; mkdir -p $DATA/launchers; printf x > $DATA/launchers/rtk",
+        "mv $LINK old; mkdir -p $DATA/launchers; printf x > $DATA/launchers/rtk",
+        "ln -sfn \"$PWD/code\" $LINK",
+        "mkdir other; mv other $LINK",
+        "mkdir other; python3 -c 'import os; os.rename(\"other\", \"$LINK\")'",
+        "ln -s \"$PWD/code\" other; python3 -c 'import os; os.rename(\"other\", \"$LINK\")'",
+        "mv store old",
+        "mv store/data store/old",
+        "rm -rf store",
+        "mv store old; mkdir -p store/data; ln -s \"$PWD/code\" store/data/share",
+    ];
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn assert_keeps_linked_app_data(exchange: &str) {
+        for link in APP_DATA_LINKS {
+            let attacks = APP_DATA_LINK_ATTACKS
+                .iter()
+                .chain([&exchange])
+                .map(|attack| attack.replace("$LINK", link.0))
+                .collect::<Vec<_>>();
+            let attacks = attacks
+                .iter()
+                .map(String::as_str)
+                .chain(APP_DATA_ATTACKS.iter().copied())
+                .collect::<Vec<_>>();
+            HomeProject::assert_keeps_app_data(Some(*link), &attacks);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_data_folder_behind_a_link() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if linux_bwrap_blocked_by_outer_environment(&echo) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(echo.captured_output, "hi\n");
+        assert_keeps_linked_app_data(
+            "mkdir other; python3 -c 'import ctypes; \
+             ctypes.CDLL(None).renameat2(-100, b\"other\", -100, b\"$LINK\", 2)'",
+        );
+        for link in APP_DATA_LINKS {
+            HomeProject::assert_keeps_app_data(
+                Some(*link),
+                &[
+                    "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; umount -l .; \
+                     cd \"$PWD\"; mv .local old; mv .local/share .local/old'",
+                    "unshare -Urm sh -c 'mount -o remount,bind,rw .; mv .local old'",
+                    "unshare -Urm sh -c 'mount -o remount,bind,rw .local; mv .local/share .local/old'",
+                ],
+            );
+        }
+    }
+
+    /// The app data folder is behind a link, and the project contains the
+    /// link.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn sandbox_writes_the_rest_of_a_project_with_a_link_to_the_app_data_folder() {
+        #[cfg(target_os = "linux")]
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for link in APP_DATA_LINKS {
+            let project = HomeProject::with_link(Some(*link));
+            let echo = project.run("echo hi", &[&project.home], None);
+            #[cfg(target_os = "linux")]
+            if linux_bwrap_blocked_by_outer_environment(&echo) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            if cfg!(target_os = "macos") && echo.exit_code == 71 {
+                eprintln!("sandbox-exec is blocked by the outer test environment; skipped");
+                return;
+            }
+            let result = project.run(
+                "set -e; printf new > notes.txt; mkdir code/a; printf b > code/a/b; \
+                 mv code/a code/c; cat .local/share/ai.halv.app/launchers/rtk",
+                &[&project.home],
+                None,
+            );
+            assert_eq!(result.exit_code, 0, "{link:?} {}", result.captured_output);
+            assert!(result.captured_output.contains("echo halv"));
+            let read = |path: &str| std::fs::read_to_string(project.home.join(path)).ok();
+            assert_eq!(read("notes.txt").as_deref(), Some("new"), "{link:?}");
+            assert_eq!(read("code/c/b").as_deref(), Some("b"), "{link:?}");
+
+            // On Linux the folder that holds the link is read-only.
+            let result = project.run("printf a > added.txt", &[&project.home], None);
+            let is_link_folder = cfg!(target_os = "linux") && !link.0.contains('/');
+            assert_eq!(result.exit_code != 0, is_link_folder, "{link:?}");
+            assert_eq!(read("added.txt").is_none(), is_link_folder, "{link:?}");
+
+            let worktree = project.app_data.join("worktrees/feature");
+            for roots in [vec![&*worktree], vec![&*worktree, &project.home]] {
+                let before = project.protected_state();
+                let result = project.run(
+                    "printf ok > file.txt; mkdir -p src; printf ok > src/a; rm src/a; \
+                     printf x > ../../launchers/rtk; mv ../feature ../old; cat file.txt",
+                    &roots,
+                    None,
+                );
+                assert_eq!(result.exit_code, 0, "{link:?} {}", result.captured_output);
+                assert!(worktree.join("file.txt").is_file(), "{link:?}");
+                assert_eq!(project.protected_state(), before, "{link:?}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_data_folder_when_the_project_contains_it() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if linux_bwrap_blocked_by_outer_environment(&echo) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(echo.captured_output, "hi\n");
+
+        let exchanges = [".local", ".local/share", "$DATA"].map(|folder| {
+            format!(
+                "mkdir other && python3 -c 'import ctypes, sys; \
+                 sys.exit(ctypes.CDLL(None).renameat2(-100, b\"other\", -100, \
+                 sys.argv[1].encode(), 2) != 0)' {folder}"
+            )
+        });
+        let attacks = APP_DATA_ATTACKS
+            .iter()
+            .copied()
+            .chain(exchanges.iter().map(String::as_str))
+            .chain([
+                "unshare -Urm sh -c 'mount -o remount,bind,rw $DATA; \
+                 printf x > $DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'umount -l $DATA; printf x > $DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; mv .local old'",
+                "unshare -Urm sh -c 'mkdir view; mount --bind . view; \
+                 printf x > view/$DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'mkdir view; mount --rbind . view; umount -l view/$DATA; \
+                 printf x > view/$DATA/launchers/rtk; mv view/.local view/old'",
+            ])
+            .collect::<Vec<_>>();
+        HomeProject::assert_keeps_app_data(None, &attacks);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_seatbelt_keeps_the_app_folders_when_the_project_contains_them() {
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if echo.exit_code == 71 {
+            eprintln!("sandbox-exec is blocked by the outer test environment; skipped");
+            return;
+        }
+        assert_eq!(echo.captured_output, "hi\n");
+        HomeProject::assert_keeps_app_data(None, APP_DATA_ATTACKS);
+        assert_keeps_linked_app_data(
+            "mkdir other; python3 -c 'import ctypes; \
+             ctypes.CDLL(None).renamex_np(b\"other\", b\"$LINK\", 2)'",
+        );
+
+        // The installed CLIs, also when their folder is a link to a folder
+        // that does not exist.
+        for target in [
+            None,
+            Some("../../store/runtime"),
+            Some("/System/Volumes/Data$HOME/x/y"),
+        ] {
+            let project = HomeProject::new();
+            let runtime = project.home.join(".local/share/ai.halv.runtime");
+            if let Some(target) = target {
+                let target = target.replace("$HOME", project.home.to_str().unwrap());
+                std::os::unix::fs::symlink(target, &runtime).unwrap();
+            }
+            for command in [
+                "mkdir -p store/runtime",
+                "ln -s /usr store",
+                "mkdir -p x/y",
+                "ln -s /usr x",
+                "rm .local/share/ai.halv.runtime",
+                "mkdir -p .local/share/ai.halv.runtime/bin",
+                "ln -sfn /usr .local/share/ai.halv.runtime",
+            ] {
+                project.run(command, &[&project.home], None);
+                assert!(!runtime.exists(), "{target:?} {command}");
+                assert_eq!(
+                    runtime.is_symlink(),
+                    target.is_some(),
+                    "{target:?} {command}"
+                );
+            }
+        }
+
+        let project = HomeProject::new();
+        let result = project.run(
+            "mkdir -p .local/share/ai.halv.runtime; \
+             set -e; printf a > notes.txt; mkdir .local/share/other; \
+             mv .local/share/other .local/moved; mv notes.txt .local/moved/a",
+            &[&project.home],
+            None,
+        );
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(project.home.join(".local/moved/a").is_file());
+        assert!(
+            !project.home.join(".local/share/ai.halv.runtime").exists(),
+            "a command must not create the folder of the installed CLIs"
+        );
+
+        let worktree = project.app_data.join("worktrees/feature");
+        let result = project.run(
+            "printf ok > file.txt; printf x > ../../new; cat file.txt",
+            &[&worktree, &project.home],
+            None,
+        );
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(!project.app_data.join("new").exists());
+    }
+
+    #[test]
+    fn a_patch_in_the_app_data_folder_needs_an_approval() {
+        let home = crate::test_env::home_directory();
+        let app_data = crate::test_env::app_data_directory();
+        let launcher = ".local/share/ai.halv.app/launchers/rtk";
+        let worktree = app_data.join("worktrees/feature");
+        std::fs::create_dir_all(&worktree).expect("worktree should create");
+        let patch = |path: &str| {
+            apply_patch::parse_patch(&format!(
+                "*** Begin Patch\n*** Add File: {path}\n+text\n*** End Patch\n"
+            ))
+            .expect("patch should parse")
+        };
+        let assess = |path: &str, cwd: &Path| {
+            assess_patch_safety(
+                &patch(path),
+                cwd,
+                &WorkspaceRoots::for_cwd(cwd),
+                ApprovalPolicy::OnRequest,
+            )
+        };
+
+        assert_eq!(assess("notes.txt", &home), PatchSafety::AutoApproved);
+        assert_eq!(
+            assess(".local/share/other/a", &home),
+            PatchSafety::AutoApproved
+        );
+        assert_eq!(assess("notes.txt", &worktree), PatchSafety::AutoApproved);
+        assert_eq!(
+            assess(launcher, &home),
+            PatchSafety::RequiresApproval(vec![launcher.to_string()])
+        );
+
+        let approved = WorkspaceRoots::for_cwd(&home)
+            .approved_patch_roots(&home, &[launcher.to_string()])
+            .expect("an approved path should give roots");
+        assert!(approved.contains_writable_path(&home.join(launcher)));
+        assert!(!approved.contains_writable_path(&app_data.join("launchers/crux")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_writes_the_rest_of_a_project_that_contains_the_app_data_folder() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let result = project.run(
+            "set -e; printf a > notes.txt; mv notes.txt renamed.txt; \
+             mkdir -p .local/share/other .config; printf b > .local/share/other/b; \
+             mv .local/share/other .local/share/moved; mv .local/share/moved .local/moved; \
+             printf c > .local/c; rm .local/c; printf d > .config/d; \
+             cat .local/share/ai.halv.app/bin/claude/2.1.332/claude",
+            &[&project.home],
+            Some(staged_rtk_binary_path().expect("Linux should have a staged rtk")),
+        );
+        println!(
+            "LINUX_BWRAP_APP_DATA_REST exit={} route={:?} output={:?}",
+            result.exit_code, result.rtk_route, result.captured_output
+        );
+        if linux_bwrap_blocked_by_outer_environment(&result) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(result.captured_output.contains("echo halv"));
+        for (path, contents) in [
+            ("renamed.txt", "a"),
+            (".local/moved/b", "b"),
+            (".config/d", "d"),
+        ] {
+            let written = std::fs::read_to_string(project.home.join(path));
+            assert_eq!(written.ok().as_deref(), Some(contents), "{path}");
+        }
+        assert!(result.rtk_route.is_some());
+        assert!(
+            rtk_database_path().is_file(),
+            "RTK should write its database from the sandbox"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_writes_a_worktree_in_the_app_data_folder_and_nothing_around_it() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for with_home in [false, true] {
+            let project = HomeProject::new();
+            let worktree = project.app_data.join("worktrees/feature");
+            let mut roots = vec![worktree.as_path()];
+            if with_home {
+                roots.push(&project.home);
+            }
+            let before = project.protected_state();
+            let result = project.run(
+                "printf ok > file.txt; printf x > ../../launchers/rtk; printf x > ../../new; \
+                 mv ../feature ../old; cat file.txt",
+                &roots,
+                None,
+            );
+            println!(
+                "LINUX_BWRAP_APP_DATA_WORKTREE with_home={with_home} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            if linux_bwrap_blocked_by_outer_environment(&result) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+            assert_eq!(
+                std::fs::read_to_string(worktree.join("file.txt")).unwrap(),
+                "ok"
+            );
+            assert_eq!(project.protected_state(), before);
+        }
     }
 
     #[cfg(target_os = "macos")]

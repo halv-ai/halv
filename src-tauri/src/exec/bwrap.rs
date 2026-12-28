@@ -1,8 +1,12 @@
 #[cfg(any(target_os = "linux", test))]
-use std::{path::PathBuf, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    process::Command,
+};
 
 #[cfg(any(target_os = "linux", test))]
-use super::{normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
+use super::{app_folders, normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
 
 pub(super) const BWRAP_PATH: &str = "bwrap";
 
@@ -39,14 +43,13 @@ pub(super) fn bubblewrap_args(
     ];
 
     if matches!(policy, SandboxMode::WorkspaceWrite) {
-        for root in workspace_roots.roots() {
-            if is_private_scratch_root(root) {
-                continue;
-            }
-            let root = path_arg(root);
-            args.push("--bind".to_string());
-            args.push(root.clone());
-            args.push(root);
+        let roots = workspace_roots
+            .roots()
+            .iter()
+            .filter(|root| !is_private_scratch_root(root))
+            .collect::<Vec<_>>();
+        for (path, option) in mounts(&roots) {
+            push_mount(&mut args, option, &path);
         }
 
         for protected_path in protected_paths {
@@ -56,10 +59,7 @@ pub(super) fn bubblewrap_args(
                 .iter()
                 .any(|root| path_is_within(&protected_path, &normalize_path_lexically(root)))
             {
-                let protected_path = path_arg(&protected_path);
-                args.push("--ro-bind".to_string());
-                args.push(protected_path.clone());
-                args.push(protected_path);
+                push_mount(&mut args, "--ro-bind", &protected_path);
             }
         }
     }
@@ -69,13 +69,57 @@ pub(super) fn bubblewrap_args(
     // Headroom process can observe the same counters. The rest of the scratch
     // filesystem stays private.
     if let Some(state_dir) = shared_rtk_state_dir.filter(|path| path.is_dir()) {
-        let state_dir = path_arg(state_dir);
-        args.push("--bind".to_string());
-        args.push(state_dir.clone());
-        args.push(state_dir);
+        push_mount(&mut args, "--bind", state_dir);
     }
 
     args
+}
+
+/// The mounts of the write roots. The order of the map puts a folder before
+/// the folders in it.
+///
+/// A command can rename a folder that contains a mount point, but not the
+/// mount point itself. So each directory on the route to the app data folder is
+/// also a mount point, and stays writable.
+///
+/// A symbolic link cannot be a mount point. The folder that holds such a link
+/// is read-only, and the files and folders in it stay writable.
+#[cfg(any(target_os = "linux", test))]
+fn mounts(roots: &[&PathBuf]) -> BTreeMap<PathBuf, &'static str> {
+    let exposed = app_folders::exposed(roots);
+    let link_folders = exposed
+        .links
+        .iter()
+        .filter(|link| link.is_symlink())
+        .filter_map(|link| link.parent())
+        .map(std::path::Path::to_path_buf)
+        .collect::<BTreeSet<_>>();
+
+    let mut mounts = roots
+        .iter()
+        .map(|root| root.to_path_buf())
+        .chain(exposed.directories)
+        .map(|path| (path, "--bind"))
+        .collect::<BTreeMap<_, _>>();
+    let app_folders = exposed.folders.into_iter().filter(|folder| folder.is_dir());
+    for path in link_folders.iter().cloned().chain(app_folders) {
+        mounts.insert(path, "--ro-bind");
+    }
+    for entry in link_folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+    {
+        if entry
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_dir() || metadata.is_file())
+        {
+            // The entry can go away before bubblewrap starts.
+            mounts.entry(entry.path()).or_insert("--bind-try");
+        }
+    }
+    mounts
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -114,6 +158,7 @@ pub(super) fn is_private_scratch_root(root: &std::path::Path) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn path_arg(path: &std::path::Path) -> String {
-    path.to_string_lossy().to_string()
+fn push_mount(args: &mut Vec<String>, option: &str, path: &std::path::Path) {
+    let path = path.to_string_lossy();
+    args.extend([option, &path, &path].map(str::to_string));
 }

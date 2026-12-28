@@ -106,7 +106,7 @@ fn fold_letter(letter: char) -> char {
 /// The device and file number of an existing file. Two paths with the same
 /// identity open the same file.
 #[cfg(unix)]
-fn file_identity(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn file_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(path).ok()?;
     Some((metadata.dev(), metadata.ino()))
@@ -115,7 +115,7 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
 /// The volume serial number and file index of an existing file. Two paths
 /// with the same identity open the same file.
 #[cfg(windows)]
-fn file_identity(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn file_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
@@ -142,7 +142,7 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn file_identity(_path: &Path) -> Option<(u64, u64)> {
+pub(super) fn file_identity(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
