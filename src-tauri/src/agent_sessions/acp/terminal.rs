@@ -1235,9 +1235,11 @@ mod tests {
             }
             let (reply, returned) = create.join().unwrap();
             assert_eq!(reply.unwrap_err().message, "The session is closing.");
-            // The shell is still held, so a wait for it took all its time.
+            // The shell is still held, so a wait for it took all its time. A
+            // wait on Windows can end some milliseconds early.
             let took = returned - since;
-            assert!(took < END_AFTER_KILL, "the refusal took {took:?}");
+            let limit = END_AFTER_KILL - Duration::from_secs(1);
+            assert!(took < limit, "the refusal took {took:?}");
             shell.release();
         });
         remove_folder_of_refused(&dir);
