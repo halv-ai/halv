@@ -1,0 +1,84 @@
+name: QA Windows terminal cleanup
+on:
+  push:
+    branches: ["qa/windows-terminal-cleanup*"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Build
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 | tr -d '\r' > ../test-binary
+          cat ../test-binary; nproc
+      - name: Measure
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          status=0
+          for run in "500 0 0" "500 0 1" "500 8 0" "500 8 1"; do
+            set -- $run
+            QA_ROUNDS=$1 QA_LOAD=$2 QA_SETTLE=$3 timeout 900 "$bin" --exact agent_sessions::acp::terminal::tests::qa_3812_measure --nocapture > ../measure.log 2>&1 || status=1
+            grep -E "QA3812 +[0-9]+ |SUMMARY|panicked|left" ../measure.log || tail -20 ../measure.log
+            grep emptied_after ../measure.log | head -5 || true
+          done
+          exit $status
+      - name: Repeat the original test
+        if: always()
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          test=agent_sessions::acp::terminal::tests::output_reaches_the_card_while_the_command_still_runs
+          failed=0
+          for i in $(seq 500); do
+            "$bin" --exact "$test" > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../failed.log; }
+          done
+          echo "QA3812 original test: $failed of 500 rounds failed"
+          test "$failed" -eq 0 || { cat ../failed.log; exit 1; }
+      - name: Repeat the job test and the ACP tests
+        if: always()
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          job=0; acp=0
+          for i in $(seq 200); do
+            "$bin" --exact exec::tests::the_wait_covers_every_process_of_a_terminated_job > ../one.log 2>&1 || { job=$((job + 1)); cat ../one.log; }
+          done
+          echo "QA3812 job test: $job of 200 rounds failed"
+          for i in $(seq 8); do (while :; do :; done) & done
+          for i in $(seq 40); do
+            "$bin" agent_sessions::acp:: --skip live_ --skip qa_3812 > ../one.log 2>&1 || { acp=$((acp + 1)); tail -40 ../one.log; }
+          done
+          kill $(jobs -p) || true
+          grep "test result" ../one.log
+          echo "QA3812 ACP tests under load: $acp of 40 rounds failed"
+          test "$((job + acp))" -eq 0

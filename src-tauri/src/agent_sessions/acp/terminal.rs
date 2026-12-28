@@ -1202,6 +1202,154 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
+    struct Watched(std::os::windows::io::OwnedHandle, String);
+
+    #[cfg(windows)]
+    impl Watched {
+        fn open(pid: u32) -> Option<Self> {
+            use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+            use windows_sys::Win32::System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE,
+            };
+            let raw = unsafe {
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    pid,
+                )
+            };
+            if raw.is_null() {
+                return None;
+            }
+            let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+            let mut name = [0u16; 512];
+            let mut size = 512u32;
+            unsafe {
+                QueryFullProcessImageNameW(handle.as_raw_handle(), 0, name.as_mut_ptr(), &mut size)
+            };
+            let name = String::from_utf16_lossy(&name[..size.min(512) as usize]);
+            let name = name.rsplit('\\').next().unwrap_or_default().to_lowercase();
+            Some(Self(handle, name))
+        }
+
+        fn alive(&self) -> bool {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+            unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) != 0 }
+        }
+    }
+
+    /// The steps of `output_reaches_the_card_while_the_command_still_runs`,
+    /// QA_ROUNDS times, with what the job holds at the removal.
+    #[test]
+    #[cfg(windows)]
+    fn qa_3812_measure() {
+        let number = |name: &str| std::env::var(name).unwrap().parse::<usize>().unwrap();
+        let (rounds, load) = (number("QA_ROUNDS"), number("QA_LOAD"));
+        let settle = number("QA_SETTLE") == 1;
+        let stop = Arc::new(AtomicBool::new(false));
+        for _ in 0..load {
+            let stop = stop.clone();
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        let mut tally = std::collections::BTreeMap::<String, usize>::new();
+        let mut slowest = Duration::ZERO;
+        let mut slowest_finish = Duration::ZERO;
+        for round in 0..rounds {
+            let dir = folder("qa");
+            let (terminals, late, id) = run(&dir, "echo started& ping -n 31 127.0.0.1 >nul");
+            let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+            loop {
+                match late.recv_timeout(Duration::from_secs(30)).unwrap() {
+                    Late::Event(AgentEvent::CommandOutput { .. }) => break,
+                    _ => {}
+                }
+            }
+            let watch_job = || {
+                terminal
+                    .family
+                    .qa_pids()
+                    .into_iter()
+                    .filter_map(Watched::open)
+                    .collect::<Vec<_>>()
+            };
+            let mut held = watch_job();
+            let limit = Instant::now() + Duration::from_secs(3);
+            while settle && !held.iter().any(|p| p.1 == "ping.exe") && Instant::now() < limit {
+                thread::sleep(Duration::from_millis(2));
+                held = watch_job();
+            }
+            let ping_in_job = held.iter().any(|p| p.1 == "ping.exe");
+            let released = Instant::now();
+            terminals.release(&json!({ "terminalId": id })).unwrap();
+            card_events(&late);
+            let end = Instant::now();
+            slowest_finish = slowest_finish.max(released.elapsed());
+            let active = terminal.family.qa_active();
+            let alive = held
+                .iter()
+                .filter(|p| p.alive())
+                .map(|p| p.1.as_str())
+                .collect::<Vec<_>>()
+                .join("+");
+            let first = std::fs::remove_dir_all(&dir)
+                .err()
+                .map(|e| e.raw_os_error());
+            let mut line = format!(
+                "ping_in_job_before_release={ping_in_job} active_at_finished={active} alive=[{alive}] remove={first:?}"
+            );
+            if first.is_some() {
+                let limit = Instant::now() + Duration::from_secs(10);
+                while terminal.family.qa_active() > 0 && Instant::now() < limit {
+                    std::hint::spin_loop();
+                }
+                let emptied = end.elapsed();
+                let again = std::fs::remove_dir_all(&dir)
+                    .err()
+                    .map(|e| e.raw_os_error());
+                slowest = slowest.max(emptied);
+                println!(
+                    "QA3812 round={round} emptied_after={emptied:?} active={}",
+                    terminal.family.qa_active()
+                );
+                line += &format!(" remove_when_job_empty={again:?}");
+                if again.is_some() {
+                    while held.iter().any(Watched::alive) && Instant::now() < limit {
+                        std::hint::spin_loop();
+                    }
+                    let last = std::fs::remove_dir_all(&dir)
+                        .err()
+                        .map(|e| e.raw_os_error());
+                    line += &format!(" remove_when_processes_signaled={last:?}");
+                    if last.is_some() {
+                        let list = Command::new("powershell")
+                            .args(["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'ping|cmd|conhost' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"])
+                            .output()
+                            .unwrap();
+                        println!(
+                            "QA3812 round={round} left {}",
+                            String::from_utf8_lossy(&list.stdout)
+                        );
+                    }
+                }
+            }
+            *tally.entry(line).or_default() += 1;
+        }
+        stop.store(true, Ordering::Relaxed);
+        println!(
+            "QA3812 SUMMARY rounds={rounds} load={load} settle={settle} slowest_empty={slowest:?} slowest_finish={slowest_finish:?}"
+        );
+        for (line, count) in tally {
+            println!("QA3812 {count:>5} {line}");
+        }
+    }
+
     #[test]
     fn output_keeps_the_end_from_a_character() {
         let mut output = Output {
