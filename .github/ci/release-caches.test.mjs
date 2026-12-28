@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -209,7 +209,55 @@ test("the daily run renews the Rust cache of every release target, and never com
   assert.deepEqual([...steps(job).keys()], ["Look up the Rust cache of the last release", "Report the result"]);
   const lookup = steps(job).get("Look up the Rust cache of the last release");
   assert.match(lookup, /key: \$\{\{ matrix\.cache \}\}-newest\n +restore-keys: \$\{\{ matrix\.cache \}\}-\n +lookup-only: true$/);
-  assert.match(job, /^ {4}if: .*github\.event_name != 'workflow_run'/m);
+  // The other cache actions can also save.
+  assert.match(lookup, /^uses: actions\/cache\/restore@/m);
+  const value = name => new RegExp(`^ {4}${name}: (.+)$`, "m").exec(job)?.[1];
+  assert.equal(value("runs-on"), "${{ matrix.runner }}");
+  assert.equal(value("if"), "github.repository == 'halv-ai/halv' && github.ref == 'refs/heads/main' && github.event_name != 'workflow_run'");
+  const script = steps(job).get("Report the result").split(/^run: \|\n/m)[1].split("\n").map(line => line.trim());
+  for (const line of script) {
+    assert.match(line, /^(if \[\[ -n "\$KEY" \]\]; then|else|fi|echo "[\w .:]*\\`\$(KEY|CACHE)\\`" >> "\$GITHUB_STEP_SUMMARY")$/);
+  }
+});
+
+test("the release saves the paths that the daily run looks up", () => {
+  const cache = steps(jobs(build).get("build-artifacts")).get("Restore Rust release dependencies");
+  // Another input can change the saved paths or the key. Then the daily run finds no entry and stays green.
+  assert.deepEqual([...cache.split(/^with:\n/m)[1].matchAll(/^ {2}([\w-]+):/gm)].map(([, name]) => name),
+    ["prefix-key", "key", "workspaces", "cache-bin", "save-if"]);
+  assert.match(cache, /^ {2}cache-bin: false$/m);
+});
+
+test("the commands of RELEASING.md watch only the run that they start", t => {
+  const commands = /```sh\n( +last_run\(\) \{[^]*?)```/.exec(readFileSync("RELEASING.md", "utf8"))[1];
+  const dir = mkdtempSync(join(tmpdir(), "releasing-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The first lookup gives $FIRST or fails, the second still lists the old run, and the third lists the new one.
+  const fake = `
+    sleep() { :; }
+    gh() {
+      echo "$1 $2 $3" >> calls
+      case "$1 $2" in
+        "run list")
+          echo >> lookups
+          case $(wc -l < lookups | tr -d ' ') in
+            1) [ "$FIRST" != fail ] && echo "$FIRST" ;;
+            2) echo "$FIRST" ;;
+            *) echo 200 ;;
+          esac ;;
+        "workflow run") [ -z "$REFUSED" ] ;;
+      esac
+    }\n`;
+  const run = env => {
+    for (const name of ["calls", "lookups"]) rmSync(join(dir, name), { force: true });
+    const { status } = spawnSync("bash", ["-c", fake + commands], { cwd: dir, timeout: 5000, env: { PATH: process.env.PATH, ...env } });
+    return [status, readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter(call => !call.startsWith("run list"))];
+  };
+  const started = ["workflow run release-caches.yml", "run watch 200"];
+  assert.deepEqual(run({ FIRST: "100" }), [0, started]);
+  assert.deepEqual(run({ FIRST: "" }), [0, started]);
+  assert.deepEqual(run({ FIRST: "fail" }), [1, []]);
+  assert.deepEqual(run({ FIRST: "100", REFUSED: "1" }), [1, started.slice(0, 1)]);
 });
 
 test("the workflow keeps the runtime of every release target", () => {

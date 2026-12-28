@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { temp } from "./records.mjs";
 
-const expected = {
+export const expected = {
   "required-test": [1], test: [1, "test"], "frontend-checks": [1, "test"],
   "lint-rust": [1, "lint"], "lint-rust-windows": [1, "lint"], "test-windows": [2, "test"], "perf-budget": [1, "test"],
   visual: [2, "test"], "lint-tools": [1, "test", "lint"], lint: [4, "lint"],

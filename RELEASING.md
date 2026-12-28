@@ -225,23 +225,21 @@ Do these checks before each release:
 
 4. Make sure that the cache has the four frozen Headroom runtimes. Without one,
    the release still works, but it freezes the runtime again and is slower. Run
-   the `Release caches` workflow after the last `main` commit of the release:
+   the `Release caches` workflow after the last `main` commit of the release.
+   GitHub needs a few seconds to list the new run. Until then, the list still
+   shows the run before it, which can be green. So these commands wait for a
+   new run id. If the first lookup or the dispatch fails, they stop there. Then
+   run them again:
 
    ```sh
    last_run() {
      gh run list -R halv-ai/halv -w release-caches.yml -e workflow_dispatch \
        -L 1 --json databaseId --jq '.[0].databaseId'
    }
-   before="$(last_run)"
-   gh workflow run release-caches.yml -R halv-ai/halv --ref main
-   ```
-
-   GitHub needs a few seconds to list the new run. Until then, the list still
-   shows the run before it, which can be green. So wait for a new run id:
-
-   ```sh
-   until run="$(last_run)" && [ -n "$run" ] && [ "$run" != "$before" ]; do sleep 2; done
-   gh run watch "$run" -R halv-ai/halv --exit-status
+   before="$(last_run)" &&
+     gh workflow run release-caches.yml -R halv-ai/halv --ref main &&
+     until run="$(last_run)" && [ -n "$run" ] && [ "$run" != "$before" ]; do sleep 2; done &&
+     gh run watch "$run" -R halv-ai/halv --exit-status
    ```
 
    A green run means that the cache has all four. The summary of the run gives
