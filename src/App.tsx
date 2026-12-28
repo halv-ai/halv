@@ -9520,8 +9520,10 @@ function App() {
         if (!options.clearComposerDraft) return;
         // With the message in the saved queue, a restart must not show it as a draft too.
         void heldQueueWriter.flush(conversationId).then((saved) => {
-          if (!saved || deletedConversationIdsRef.current.has(conversationId)) return;
-          scheduleConversationDraftSave(conversationId, draftsByConversationRef.current.get(conversationId) ?? "");
+          // Newer text has its own save. The next Send would wait for a second one.
+          if (!saved || deletedConversationIdsRef.current.has(conversationId) ||
+              draftsByConversationRef.current.get(conversationId)) return;
+          scheduleConversationDraftSave(conversationId, "");
         });
       },
     });

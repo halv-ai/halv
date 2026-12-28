@@ -2406,6 +2406,7 @@ function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment 
   const drafts = scope.draftsByConversationRef.current;
   const draftRef = scope.draftRef;
   const draftDrops: string[] = [];
+  const draftSaves: string[] = [];
   const written: string[] = [];
   const spawn = deferred<{ id: string }>();
   const attach = deferred<object>();
@@ -2413,7 +2414,10 @@ function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment 
   let spawns = 0;
   drafts.clear();
   scope.currentConversationIdRef.current = current;
-  const noteDraft = (_id: string, text: string) => { if (!text) draftDrops.push(text); };
+  const noteDraft = (_id: string, text: string) => {
+    draftSaves.push(text);
+    if (!text) draftDrops.push(text);
+  };
   Object.assign(scope, {
     clearComposerDraftLocally: (id: string | null) => { if (id) drafts.set(id, ""); else draftRef.current = ""; },
     restoreComposerDraftLocally: (id: string | null, text: string) => { if (id) drafts.set(id, text); else draftRef.current = text; },
@@ -2452,7 +2456,7 @@ function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment 
   };
   const attached = { session: { status: "running" }, sequence: 1, scrollback: "" };
   return {
-    ...busy, app, rows, handlers, drafts, draftRef, draftDrops, written, copies, errors, settle, spawn, attach, consume, attached, refused,
+    ...busy, app, rows, handlers, drafts, draftRef, draftDrops, draftSaves, written, copies, errors, settle, spawn, attach, consume, attached, refused,
     get spawns() { return spawns; },
   };
 }
@@ -2539,6 +2543,7 @@ for (const point of SEND_POINTS) {
       await table.settle(() => table.copies().length > 0);
       assert.deepEqual(table.copies(), ["queue"]);
       assert.equal(id ? table.drafts.get(id) : table.draftRef.current, "NEWER");
+      assert.deepEqual(table.draftSaves, [], "typing already saved the newer text");
       assert.equal(table.handlers.dispatchNextQueuedMessage(id), false, "the message waits for the user");
       assert.equal(table.handlers.dispatchQueuedNewThreadMessage(), false);
     });
@@ -2595,6 +2600,17 @@ for (const point of SEND_POINTS) {
     assert.deepEqual(table.errors(), []);
   });
 }
+
+test("a refused message in the queue of a conversation the user left is no longer its saved draft", async (t) => {
+  const table = sendTable(t, { name: "", messageCount: 2, start: compose("a") }, "during");
+  void table.handlers.sendMessage("MESSAGE", "a", { clearComposerDraft: true });
+  await table.flush();
+  table.app.scope.currentConversationIdRef.current = "b";
+  table.app.calls[0].result.reject(new Error("storage refused the message"));
+  await table.settle(() => table.draftSaves.length > 0);
+  assert.deepEqual(table.copies(), ["queue"]);
+  assert.deepEqual(table.draftSaves, [""]);
+});
 
 test("a refused retry in a new worktree gives back its own text, not the text typed after the failure", async (t) => {
   const { app, flush } = busyWorkspace(t, 2, []);
