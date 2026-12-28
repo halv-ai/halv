@@ -11,6 +11,7 @@ const MAIN = "refs/heads/main";
 export const RUST_CACHES = [
   "v1-rust-ubuntu-22.04-lint-rust-Linux-x64",
   "v1-rust-ubuntu-22.04-test-Linux-x64",
+  "v1-rust-windows-2025-lint-rust-windows-Windows_NT-x64",
   "v1-rust-windows-2025-test-windows-Windows_NT-x64",
   "v1-rust-release-aarch64-apple-darwin-build-artifacts-Darwin-arm64",
   "v1-rust-release-x86_64-apple-darwin-build-intel-macos-Darwin-arm64",

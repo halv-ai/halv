@@ -4,7 +4,7 @@ import { temp } from "./records.mjs";
 
 const expected = {
   "required-test": [1], test: [1, "test"], "frontend-checks": [1, "test"],
-  "lint-rust": [1, "lint"], "test-windows": [2, "test"], "perf-budget": [1, "test"],
+  "lint-rust": [1, "lint"], "lint-rust-windows": [1, "lint"], "test-windows": [2, "test"], "perf-budget": [1, "test"],
   visual: [2, "test"], "lint-tools": [1, "test", "lint"], lint: [4, "lint"],
   deps: [1, "lint"], knip: [1, "lint"], "lint-baseline": [1, "suppressions"], mutation: [1, "mutation"],
 };

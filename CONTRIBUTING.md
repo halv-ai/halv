@@ -34,7 +34,8 @@ For a change to `crates/halv-remote`, also run:
 cd crates/halv-remote && cargo test --all-features
 ```
 
-Also run `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features -- -D warnings` in `src-tauri`.
+Also run `cargo fmt --all -- --check` in `src-tauri`.
+Run `cargo clippy --all-targets --all-features -- -D warnings` in `src-tauri` and in `src-tauri/supervisor`.
 CI runs the same checks.
 README.md tells you how to build the app from source.
 

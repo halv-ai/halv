@@ -108,7 +108,7 @@ test("the prune list has every Rust cache that build.yml saves", () => {
       : [[key, key]];
     for (const [platform, value] of platforms) expected.push(`${prefix}-${value}-${name}-${systems[platform]}`);
   }
-  assert.equal(build.match(/uses: Swatinem\/rust-cache@/g).length, 4);
+  assert.equal(build.match(/uses: Swatinem\/rust-cache@/g).length, 5);
   assert.deepEqual([...RUST_CACHES].sort(), expected.sort());
 });
 
