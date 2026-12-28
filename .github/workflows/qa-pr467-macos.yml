@@ -93,7 +93,8 @@ jobs:
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
-          ONLY: queue_case,after_prompt
+          ONLY: queue_case,after_prompt,new-0-reference,new-60-reference,ongoing-0-reference,ongoing-60-reference
+          REPEAT: 2
           QA_CLI: ${{ matrix.cli }}
         run: |
           set -o pipefail; mkdir -p "$RUNNER_TEMP/out"

@@ -117,8 +117,10 @@ jobs:
       matrix:
         include:
           - { build: head, control: 0, cli: claude, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: claude, part: references, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
           - { build: head, control: 0, cli: claude, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
           - { build: head, control: 0, cli: codex, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: codex, part: references, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
           - { build: head, control: 0, cli: codex, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
     steps:
       - name: Restore the built app

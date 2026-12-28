@@ -196,7 +196,7 @@ def answered(tok, t): return wait(lambda: any(e["ev"] == "completed" for e in ev
 
 def one(cli, kind, ms, attach=False, again=""):
     """One row: Send, Stop <ms> after Stop shows, 9 s of watching, then the next Send of the user."""
-    base = "qa3848%s%s%04d%s%s" % (cli[1], kind[0], ms, "a" if attach else "", again.lower()); slow, fast, seed = base + "s", base + "f", base + "p"; label = "%s %s %d ms%s%s" % (NAMES[cli], kind, ms, " + image + reference" if attach else "", " (%s)" % again if again else "")
+    base = "qa3848%s%s%04d%s%s" % (cli[1], kind[0], ms, "a" if attach else "", again.lower()); slow, fast, seed = base + "s", base + "f", base + "p"; label = "%s %s %d ms%s%s" % (NAMES[cli], kind, ms, " + reference" if attach else "", " (%s)" % again if again else "")
     log("=====", label); row = dict(cli=cli, kind=kind, offset=ms, attach=attach, label=label, problems=[]); bad = row["problems"].append
     open_item("Text conversation"); wait(box, 20, "composer"); dismiss()
     if kind == "ongoing":
@@ -204,7 +204,7 @@ def one(cli, kind, ms, attach=False, again=""):
     prompt = "Write the report " + slow
     if attach: refer()
     fill(prompt); time.sleep(1.2)
-    if attach: row["attached_by"] = paste(O + "/qa-image.png"); row["chips_before"] = chips(tree()) + refs(tree()); assert row["chips_before"], "the composer took no image"; pointer("click", box())
+    if attach: row["chips_before"] = chips(tree()) + refs(tree()); assert row["chips_before"], "the composer took no reference"; pointer("click", box())
     assert (box() or {}).get("value") == prompt, "composer text before Send: %r" % (box() or {}).get("value")
     empties = set(empty_convs()); front(); video = None
     if attach or os.environ.get("VIDEO"): video = sp.Popen(["screencapture", "-x", "-v", "-V", "9", "%s/%s.mov" % (O, base)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL); time.sleep(2.5)
@@ -254,7 +254,7 @@ def one(cli, kind, ms, attach=False, again=""):
     if not row["next_on_screen"]: bad("next Send: the end of the answer is not on the screen")
     if attach and nxt == slow:
         last = [e for e in events(slow) if e["ev"] == "prompt"][-1:]; row["sent_with"] = [(e["images"], e["quoted"]) for e in last]
-        if row["sent_with"] != [(1, True)]: bad("sent again without the image or the reference: %s" % row["sent_with"])
+        if row["sent_with"] != [(0, True)]: bad("sent again without the reference: %s" % row["sent_with"])
     got = [e["token"] for e in events() if e["ev"] == "prompt" and e["token"] in (slow, fast, seed)]; row["prompts"] = got; count = got.count(slow)
     if count > (1 if nxt == fast or not seen0 else 2) or got.count(nxt) - (seen0 if nxt == slow else 0) != 1: bad("a prompt reached the CLI more than once: %s" % got)
     row["messages_at_end"] = hs; row["drafts_at_end"] = [state(i)["draft"] for i in convs(base)]; row["errors"] = [m["content"][:300] for m in hs if m["error"]]; row["result"] = "FAIL" if row["problems"] else "PASS"; return row
@@ -299,19 +299,19 @@ def back_then_end(cli, how):
     check(n + ": still there once, and nothing is sent", u["box"] == text_ and w["draft_db"] == 1 and not (w["history"] or w["queue_db"] or w["cli"]), {"where": w, "ui": u}); fill("", clear=True); time.sleep(1.5)
 
 
+def restarted(tok):
+    """An ongoing conversation after the app opened again. In a live session Enter steers the running turn, and the queue is not used."""
+    seed_conversation(tok); quit_(); start("start again"); wait(box, 60, "composer"); time.sleep(4)
 def enqueue(q):
-    """In a live session Enter with text only steers the running turn; a message with an image goes to the queue."""
-    fill("queued " + q); b = button(tree()); image = b == "Steer the current response"; log("label with text only:", b)
-    if image: paste(O + "/qa-image.png"); pointer("click", box())
-    wait(lambda: button(tree()) == "Queue message after the current response", 8, "queue button"); key(RETURN); wait(lambda: any(q in x for x in ui()["queue"]), 10, "queued message"); return image
+    fill("queued " + q); log("label:", button(tree())); wait(lambda: button(tree()) == "Queue message after the current response", 8, "queue button"); key(RETURN); wait(lambda: any(q in x for x in ui()["queue"]), 10, "queued message")
 
 
 def queue_case(cli, kind, ms, how):
     """The first message runs, two wait. It is stopped, and the next one again when it leaves the queue."""
     n = "%s: %s, queue message, Stop at %d ms, then %s" % (NAMES[cli], kind, ms, how); b = "qa3848%sq%s%d%s" % (cli[1], kind[0], ms, how[0].lower()); m, q1, q2, nxt = b + "al", b + "bs", b + "cp", b + "dp"
-    if kind == "ongoing": seed_conversation(b + "p")
+    if kind == "ongoing": restarted(b + "p")
     else: open_item("Text conversation"); wait(box, 20, "composer")
-    send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05); image = {q: enqueue(q) for q in (q1, q2)}; snap(b + "-queue"); front()
+    send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05); [enqueue(q) for q in (q1, q2)]; snap(b + "-queue"); front()
     c, out = cmd(BIN + "/stopclick", str(pid()), str(ms), "3000", "queue", t=40); log("stopclick", c, out); assert '"stop"' in out, "the second Stop was not pressed"
     time.sleep(6); wm, _ = places(m); w, u = places(q1); w2, _ = places(q2); snap(b + "-stopped"); back = w["composer"] + max(w["queue_ui"], w["queue_db"]); d = {"first": wm, "stopped": w, "waiting": w2, "ui": u}
     check(n + ": the first message stays in the history only", wm["history"] == wm["cli"] == 1 and not wm["composer"] and not wm["queue_db"], wm)
@@ -324,8 +324,8 @@ def queue_case(cli, kind, ms, how):
     send("go on " + nxt, clear=bool(u["box"]))
     try: [answered(x, 60) for x in (nxt, q2)]
     except AssertionError as e: log(e)
-    time.sleep(3); f = {x: places(x)[0] for x in (q1, q2, nxt)}; snap(b + "-next"); got = {q: [e["images"] for e in events(q) if e["ev"] == "prompt"] for q in image}
-    check(n + ": after the next Send each message reached the CLI once, with its image if it had one", all(v["cli"] == v["history"] == 1 and not v["queue_db"] for v in f.values()) and all(got[q] == [int(image[q])] for q in image), {"order": [e["token"] for e in events() if e["ev"] == "prompt" and e["token"] in f], "places": f, "images": got, "had": image})
+    time.sleep(3); f = {x: places(x)[0] for x in (q1, q2, nxt)}; snap(b + "-next")
+    check(n + ": after the next Send each message reached the CLI once", all(v["cli"] == v["history"] == 1 and not v["queue_db"] for v in f.values()), {"order": [e["token"] for e in events() if e["ev"] == "prompt" and e["token"] in f], "places": f})
 
 
 def after_prompt(cli):
@@ -349,7 +349,7 @@ def more(cli):
 
 def run(cli):
     plan = [(k, d, False) for k in ("new", "ongoing") for d in DELAYS] + [(k, d, True) for k in ("new", "ongoing") for d in (0, 60)]
-    if ONLY: plan = [p for p in plan if "%s-%d%s" % (p[0], p[1], "-image" if p[2] else "") in ONLY.split(",")]
+    if ONLY: plan = [p for p in plan if "%s-%d%s" % (p[0], p[1], "-reference" if p[2] else "") in ONLY.split(",")]
     profile(cli); start(); onboard(); open_item("Text conversation"); wait(box, 30, "composer"); time.sleep(2); t = snap(cli + "-composer"); info(cli + ": model shown", [n for r in t if r["role"] == "AXPopUpButton" for n in names(r)])
     warm = "qa3848%swarmp" % cli[1]; send("Hello " + warm); answered(warm, 60); time.sleep(3); dismiss(); snap(cli + "-warm-up"); check(cli + ": the first Send gets its whole answer", True)
     for rep, kind, ms, attach in [("" if n == 0 else "BCDEF"[n - 1], *p) for n in range(int(os.environ.get("REPEAT", "1"))) for p in plan]:
