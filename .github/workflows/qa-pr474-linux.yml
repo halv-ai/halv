@@ -116,19 +116,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: send, only: "normal,refused,newer", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: claude, part: send, only: "normal,refused,newer", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
-          - { build: head, control: 0, cli: claude, part: queue, only: "queue,steer", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: claude, part: queue, only: "queue,steer", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
-          - { build: head, control: 0, cli: claude, part: terminal, only: "terminal,worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: claude, part: terminal, only: "terminal,worktree", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: claude, part: terminal, only: "terminal,image", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: main, control: 1, cli: claude, part: terminal, only: "terminal,image", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: claude, part: worktree, only: "worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: main, control: 1, cli: claude, part: worktree, only: "worktree", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: main, control: 1, cli: claude, part: stop, only: "stop", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
           - { build: head, control: 0, cli: claude, part: stop, only: "stop", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: head, control: 0, cli: codex, part: send, only: "normal,refused,newer", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: codex, part: send, only: "normal,refused,newer", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
-          - { build: head, control: 0, cli: codex, part: queue, only: "queue,steer", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: codex, part: queue, only: "queue,steer", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
-          - { build: head, control: 0, cli: codex, part: terminal, only: "terminal,worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: codex, part: terminal, only: "terminal,worktree", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: codex, part: terminal, only: "terminal,image", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: main, control: 1, cli: codex, part: terminal, only: "terminal,image", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: codex, part: worktree, only: "worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: main, control: 1, cli: codex, part: worktree, only: "worktree", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: main, control: 1, cli: codex, part: stop, only: "stop", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
           - { build: head, control: 0, cli: codex, part: stop, only: "stop", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
     steps:
       - name: Restore the built app

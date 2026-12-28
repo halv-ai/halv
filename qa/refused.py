@@ -21,8 +21,8 @@ def allow(a): c = sqlite3.connect(a.db_path, timeout=20, isolation_level=None); 
 
 def errors(h):
     """Visible lines that tell the user about the refusal."""
-    return h.js("""const rx=/QA storage refused|database is locked|workspace is busy|terminal exited|not become ready|could not|couldn.t|failed|only available for|not supported|does not support/i;
-      return [...new Set([...document.querySelectorAll('body *')].filter(e=>q.shown(e)&&e.children.length===0&&rx.test(e.textContent||'')).map(e=>e.textContent.trim().slice(0,240)))]""")
+    return h.js("""const rx=/QA storage refused|database is locked|workspace is busy|terminal exited|not become ready|could not be delivered|failed to open|do not support|Process exited/i,w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),r=[];
+      while(w.nextNode()){const n=w.currentNode,e=n.parentElement;if(rx.test(n.data)&&q.shown(e)&&!['SCRIPT','STYLE','TEXTAREA'].includes(e.tagName))r.push(n.data.trim().slice(0,240))} return [...new Set(r)]""")
 
 
 def tui(a, mode): open(a.home + "/.fake-tui", "w").write(mode)
@@ -60,7 +60,11 @@ def send_ok(h, kind, ref):
 # --- 2
 def refused(h):
     for kind in ("new", "ongoing"):
-        for how, extra in (("trigger", ""), ("trigger", "reference"), ("lock", "reference"), ("image", "image")): guard(h, back, kind, how, extra)
+        for how, extra in (("trigger", ""), ("trigger", "reference"), ("lock", "reference")): guard(h, back, kind, how, extra)
+
+
+def image(h):
+    for kind in ("new", "ongoing"): guard(h, back, kind, "image", "image")
 
 
 def back(h, kind, how, extra):
@@ -153,18 +157,24 @@ def terminal(h):
     if CLI == "claude": guard(h, enter_fails)
 
 
+def ended(h, s, name, before):
+    """The CLI ended. What the user sees first, and after Close pane."""
+    a = h.a; time.sleep(3); w0, u0 = h.where(s); e0 = errors(h); a.shot("terminal-ended-" + s)
+    say("INFO", name, "before Close pane", json.dumps({"composer visible": u0["box"] is not None, "where": w0, "errors": e0}, ensure_ascii=False))
+    if u0["box"] is None: a.click("//button[normalize-space(.)='Close pane']"); a.until(lambda: h.js("return !!q.box()"), 15, "composer after Close pane"); time.sleep(1.5)
+    w, u = h.where(s); e1 = errors(h); d = {"where": w, "ui": u, "chips before": before["chips"], "errors before": e0, "errors after": e1}; a.dump("terminal-" + s)
+    a.shot("terminal-back-" + s); return w, u, e0, e1, d
+
+
 def no_terminal(h, ref):
     a = h.a; s = tok("x", "s"); text = "write the report " + s; name = "5 terminal that does not open%s" % (", with reference" if ref else ""); ongoing(h); as_agent(h); tui(a, "exit")
     if ref: refer(h, TITLES["A"])
-    h.fill(text, clear=not ref); time.sleep(.8); before = h.ui(); a.shot("terminal-before-" + s); enter(h); time.sleep(3); a.shot("terminal-3s-" + s)
-    try: a.until(lambda: h.ui()["box"] is not None and errors(h), 25, "composer and error")
-    except AssertionError as e: say(str(e)[:200])
-    time.sleep(3); w, u = h.where(s); err = errors(h); a.dump("terminal-" + s)
-    save(name + ": the message is back in the field, one time", u["box"] == text and w["composer"] == 1 and not w["queue_ui"] and not w["queue_db"] and u["chips"] == before["chips"] and not w["history"], {"where": w, "ui": u, "before": before["chips"]}, h, "terminal-refused-" + s)
-    check(name + ": the error is visible", bool(err), err); tui(a, "ok")
+    h.fill(text, clear=not ref); time.sleep(.8); before = h.ui(); a.shot("terminal-before-" + s); enter(h); a.until(lambda: errors(h), 25, "error"); w, u, e0, e1, d = ended(h, s, name, before)
+    check(name + ": the error is visible", any("failed to open" in e for e in e0), e0)
+    check(name + ": the message is back in the field, one time", u["box"] == text and w["composer"] == 1 and not (w["queue_ui"] or w["queue_db"] or w["history"]), d); check(name + ": the reference is back", u["chips"] == before["chips"], u["chips"]); tui(a, "ok")
     if u["box"] != text: return
-    enter(h); a.until(lambda: h.prompts(s), 30, "message in the terminal"); time.sleep(4); w, u = h.where(s)
-    save(name + ": the resend opens the terminal with the message, one time", w["cli"] == 1 and not (w["composer"] or w["queue_ui"] or w["queue_db"] or w["draft_db"]), {"where": w, "ui": u}, h, "terminal-sent-" + s)
+    enter(h); a.until(lambda: h.prompts(s), 30, "message in the terminal"); time.sleep(4); w, u = h.where(s); p = h.events(s, "prompt")
+    save(name + ": the resend opens the terminal with the message, one time", w["cli"] == 1 and not (w["composer"] or w["queue_ui"] or w["queue_db"] or w["draft_db"]) and p[-1]["quoted"] == ref, {"where": w, "ui": u, "prompt": p[-1]}, h, "terminal-sent-" + s)
 
 
 def enter_fails(h):
@@ -173,13 +183,10 @@ def enter_fails(h):
     shutil.copy(b + "claude", b + "kimi"); os.makedirs(a.home + "/.kimi", exist_ok=True)
     for f in ("auth.json", "credentials.json"): open(a.home + "/.kimi/" + f, "w").write("{}")
     ongoing(h); as_agent(h, agent_backend="kimi_session", model="kimi-cli/kimi-for-coding", agent_session_model="kimi-for-coding"); tui(a, "die")
-    h.fill(text, clear=True); time.sleep(.8); enter(h)
-    try: a.until(lambda: h.ui()["box"] is not None and errors(h), 25, "composer and error")
-    except AssertionError as e: say(str(e)[:200])
-    time.sleep(3); w, u = h.where(s); err = errors(h); typed = h.events(s, "typed"); say("INFO", name, json.dumps({"text in the first terminal": len(typed), "where": w, "ui": u, "errors": err}, ensure_ascii=False)); a.shot("enter-fails-" + s)
-    if typed: check(name + ": the message is back, one time", u["box"] == text and bool(err), w)
-    else: say("GAP", name, "the text did not get to the terminal")
-    tui(a, "ok")
+    h.fill(text, clear=True); time.sleep(.8); before = h.ui(); enter(h); a.until(lambda: errors(h), 25, "error"); w, u, e0, e1, d = ended(h, s, name, before); typed = h.events(s, "typed")
+    check(name + ": the message is back, one time", len(typed) == 1 and u["box"] == text and w["composer"] == 1, d); check(name + ": an error is visible", bool(e0 + e1), [e0, e1]); tui(a, "ok")
+    if u["box"] != text: return
+    enter(h); time.sleep(12); w, u = h.where(s); say("INFO", name, "after the resend", json.dumps({"where": w, "ui": u, "typed": len(h.events(s, "typed")), "prompts": h.prompts(s)})); a.shot("enter-fails-resend-" + s)
 
 
 # --- 6: the cases of PR #467 on this head
@@ -198,7 +205,7 @@ def steer(h):
 def steer_refused(h):
     a = h.a; m, s = tok("e", "w"), tok("f", "p"); ongoing(h); h.fill("first " + m); x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 1, 30, "first words"); refuse(a, s); h.fill("steer " + s); time.sleep(.4); l = h.label(); enter(h); time.sleep(3); w, u = h.where(s); err = errors(h); a.shot("steer-" + s); allow(a)
     d = {"button": l, "where": w, "ui": u, "errors": err}
-    if w["cli"] or w["history"]: say("INFO steer was accepted, the trigger does not reach it", json.dumps(d)); h.a.until(lambda: h.events(m, "completed"), 60, "end"); return
+    if w["cli"]: say("INFO steer: the CLI got it before storage refused it", json.dumps(d)); time.sleep(3); return
     check("refused steer: the text stays in the field", u["box"] == "steer " + s and w["composer"] == 1 and bool(err), d); h.a.until(lambda: h.events(m, "completed"), 60, "end"); time.sleep(1)
 
 
@@ -241,7 +248,7 @@ if __name__ == "__main__":
             w = tok("h", "p"); h.new() if k == "B" or not h.js("return !!q.box()") else None
             h.fill("hello %s " % k + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); time.sleep(1); TITLES[k] = a.db("select title from conversations where title like ?", "%" + w + "%")[0][0]; TITLES["tok" + k] = w
         a.shot("warm-up"); say("titles", TITLES, a.db("select id,title,project_id,mode,agent_backend from conversations"))
-        for fn in (normal, refused, newer, queue, terminal, steer, worktree, stop):
+        for fn in (normal, refused, image, newer, queue, terminal, steer, worktree, stop):
             if ONLY and fn.__name__ not in ONLY: continue
             say("=====", fn.__name__); fn(h)
         check("integrity_check", a.db("pragma integrity_check") == [("ok",)])
