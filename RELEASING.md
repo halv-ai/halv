@@ -228,15 +228,27 @@ Do these checks before each release:
    the `Release caches` workflow after the last `main` commit of the release:
 
    ```sh
+   last_run() {
+     gh run list -R halv-ai/halv -w release-caches.yml -e workflow_dispatch \
+       -L 1 --json databaseId --jq '.[0].databaseId'
+   }
+   before="$(last_run)"
    gh workflow run release-caches.yml -R halv-ai/halv --ref main
-   gh run list -R halv-ai/halv -w release-caches.yml -e workflow_dispatch -L 1
-   gh run watch <run-id> -R halv-ai/halv --exit-status
+   ```
+
+   GitHub needs a few seconds to list the new run. Until then, the list still
+   shows the run before it, which can be green. So wait for a new run id:
+
+   ```sh
+   until run="$(last_run)" && [ -n "$run" ] && [ "$run" != "$before" ]; do sleep 2; done
+   gh run watch "$run" -R halv-ai/halv --exit-status
    ```
 
    A green run means that the cache has all four. The summary of the run gives
    each exact key and tells whether the run found or froze the runtime. When
    the Intel runtime is missing, the run takes about 30 minutes, plus the wait
-   for a runner.
+   for a runner. If a runtime needs a fix that is not in its key, force a new
+   freeze first. See "Force a new freeze" below.
 
    Then dispatch the trusted default-branch workflow with the matching tag:
 
@@ -615,6 +627,34 @@ It runs only on `main`, because a release restores what it saves. Before that,
 and after each Build run on `main`, it deletes the old entries of the Rust
 caches in `.github/ci/prune-caches.mjs` and shows the space in use. Only that
 job can delete caches, and it keeps the newest entry of each one.
+
+The same daily run renews the Rust dependencies that the last release compiled.
+It only looks them up: it never compiles, and it uses no macOS runner. When
+there is no entry to renew, the job is green and its summary says so.
+
+### Force a new freeze
+
+The daily run renews each runtime, so a runtime whose key does not change never
+expires. The key has only the files listed above. It does not have the Rust
+`stable` toolchain, the system packages of the runner, or the runner image.
+Force a new freeze when a runtime must get a fix from one of them, such as a
+security fix in the Rust standard library or in a system library. A change of
+the fork, of Python, of uv, or of the builder already changes the key.
+
+Do not do this during a release: its Intel build needs the entry that the run
+found at the start.
+
+1. Find the exact keys, then delete the entry of each runtime that needs the
+   fix:
+
+   ```sh
+   gh cache list -R halv-ai/halv --ref refs/heads/main --key headroom-runtime-v1-
+   gh cache delete <key> -R halv-ai/halv --ref refs/heads/main
+   ```
+
+2. Run the `Release caches` workflow and wait for it, with the commands of
+   step 4 of the release. The summary must say "Missing, so this run freezes it"
+   for each deleted key. "In the cache" means that the entry was not deleted.
 
 Release builds also keep compiled Rust dependencies per target, for the app and
 the supervisor. Only release runs save these entries, on the default branch, so

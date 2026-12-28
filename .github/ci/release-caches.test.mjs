@@ -54,7 +54,7 @@ test("the report gives the space before and after", () => {
   assert.match(table, /^\| Total .* \| 14 \| 4954 \| 12 \| 2056 \|$/m);
 });
 
-async function prune(t, { caches, gone = [], refused = [], broken = false }) {
+async function prune(t, { caches, total = caches.length, gone = [], refused = [], broken = false }) {
   const dir = mkdtempSync(join(tmpdir(), "prune-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const deleted = [];
@@ -67,7 +67,7 @@ async function prune(t, { caches, gone = [], refused = [], broken = false }) {
       response.writeHead(gone.includes(deleted.at(-1)) ? 404 : refused.includes(deleted.at(-1)) ? 403 : 204).end();
     } else {
       const page = Number(url.searchParams.get("page"));
-      response.end(JSON.stringify({ total_count: caches.length, actions_caches: caches.slice((page - 1) * 5, page * 5) }));
+      response.end(JSON.stringify({ total_count: total, actions_caches: caches.slice((page - 1) * 5, page * 5) }));
     }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -94,6 +94,15 @@ test("the script reads every page, deletes by id and fails on an API error", asy
   assert.deepEqual([broken.code, broken.deleted, broken.summary], [1, [], ""]);
 });
 
+test("an entry that the API lists twice is not deleted and counts once", async t => {
+  // The newest entry ends page 1 and starts page 2. The oldest one comes only on page 3.
+  const unique = [...kept.slice(0, 4), newest, ...kept.slice(4, 8), oldest];
+  const caches = [...kept.slice(0, 4), newest, newest, ...kept.slice(4, 8), oldest];
+  const { code, deleted, summary } = await prune(t, { caches, total: unique.length });
+  assert.deepEqual([code, deleted], [0, [oldest.id]]);
+  assert.match(summary, /^\| Total .* \| 10 \|/m);
+});
+
 test("the prune list has every Rust cache that build.yml saves", () => {
   const systems = { "macos-15": "Darwin-arm64", "ubuntu-22.04": "Linux-x64", "windows-2025": "Windows_NT-x64" };
   const steps = /uses: Swatinem\/rust-cache@[^]*?prefix-key: (\S+)\n +key: (.+)\n/;
@@ -112,10 +121,16 @@ test("the prune list has every Rust cache that build.yml saves", () => {
   assert.deepEqual([...RUST_CACHES].sort(), expected.sort());
 });
 
-const steps = job => new Map(withoutComments(job).split(/^ {6}- /m).slice(1).map(step => {
-  const text = step.replace(/^&[\w-]+\n +/, "").trimEnd().split("\n").map(line => line.replace(/^ {8}/, "")).join("\n");
-  return [/^name: (.+)/.exec(text)?.[1], text.trimEnd()];
-}));
+const stepTexts = job => withoutComments(job).split(/^ {4}steps:.*\n/m)[1].split(/^ {6}- /m).slice(1);
+const steps = job => {
+  const entries = stepTexts(job).map(step => {
+    const text = step.replace(/^&[\w-]+\n +/, "").trimEnd().split("\n").map(line => line.replace(/^ {8}/, "")).join("\n");
+    return [/^name: (.+)/.exec(text)?.[1], text.trimEnd()];
+  });
+  const named = entries.map(([name]) => name).filter(Boolean);
+  assert.equal(new Set(named).size, named.length, "two steps have the same name");
+  return new Map(entries);
+};
 
 test("the runtime is frozen with the steps and the key of the release build", () => {
   const release = steps(jobs(build).get("build-artifacts"));
@@ -139,6 +154,62 @@ test("the runtime is frozen with the steps and the key of the release build", ()
   const lookup = steps(jobs(freezer).get("lookup")).get("Look up the frozen Headroom runtime");
   assert.deepEqual(entry(lookup), entry(freeze.get("Restore frozen Headroom runtime")));
   assert.match(lookup, /lookup-only: true/);
+});
+
+test("nothing else reaches the freeze of a release or of the cache", () => {
+  const BUILD = "Build frozen Headroom runtime from the pinned fork";
+  const release = [...steps(jobs(build).get("build-artifacts")).keys()];
+  const freeze = [...steps(jobs(freezer).get("freeze")).keys()];
+  // These do not touch what the freeze reads. A new step must go into freeze-runtime.yml or into this list.
+  assert.deepEqual(release.slice(0, release.indexOf(BUILD)).filter(name => !freeze.includes(name)),
+    ["Restore Rust release dependencies", "Setup pnpm", "Install frontend dependencies"]);
+  const anchors = new Map([...build.matchAll(/^ {6}- &([\w-]+)\n {8}name: (.+)/gm)].map(([, anchor, name]) => [anchor, name]));
+  const intel = stepTexts(jobs(build).get("freeze-intel-runtime"))
+    .map(step => anchors.get(/^\*([\w-]+)\s*$/.exec(step)?.[1]) ?? /^name: (.+)/.exec(step)?.[1]);
+  assert.deepEqual(intel, freeze.slice(0, -1).filter(name => name !== "Install Linux system dependencies"));
+
+  const names = text => [...text.matchAll(/^ {2}(\w+):/gm)].map(([, name]) => name);
+  assert.deepEqual(names(section(build, "env")), ["RELEASE_REPOSITORY", "RELEASE_NOTES", "WEBSITE_REPOSITORY"]);
+  assert.doesNotMatch(build, /^defaults:/m);
+  assert.doesNotMatch(freezer, /^(env|defaults):/m);
+  for (const job of [jobs(build).get("build-artifacts"), jobs(build).get("freeze-intel-runtime"),
+    jobs(build).get("build-intel-macos"), ...jobs(freezer).values()]) {
+    assert.doesNotMatch(job, /^ {4}(env|defaults|container|services):/m);
+  }
+
+  const value = (job, name) => new RegExp(`^ {4}${name}: (.+)$`, "m").exec(jobs(freezer).get(job))?.[1];
+  assert.equal(value("lookup", "runs-on"), "${{ startsWith(inputs.platform, 'windows') && inputs.platform || 'ubuntu-22.04' }}");
+  assert.equal(value("freeze", "runs-on"), "${{ inputs.platform }}");
+  assert.equal(value("freeze", "if"), "needs.lookup.outputs.cached != 'true'");
+  assert.match(jobs(freezer).get("lookup"), /^ {4}outputs:\n {6}cached: \$\{\{ steps\.runtime\.outputs\.cache-hit \}\}$/m);
+});
+
+test("the daily run renews the Rust cache of every release target, and never compiles", () => {
+  const job = jobs(caller).get("rust");
+  const macos = /&macos-paths \|\n((?: {14}.+\n)+)/.exec(job)[1];
+  const entries = job.replace("path: *macos-paths\n", `path: |\n${macos}`).split(/^ {10}- target: /m).slice(1).map(text => ({
+    target: /^.+/.exec(text)[0], runner: /runner: (.+)/.exec(text)[1], cache: /cache: (.+)/.exec(text)[1],
+    paths: [...text.matchAll(/^ {14}(\S+)$/gm)].map(([, path]) => path),
+  }));
+  assert.deepEqual(entries.map(entry => entry.cache).sort(), RUST_CACHES.filter(name => name.startsWith("v1-rust-release-")).sort());
+  const workspaces = /workspaces: \|\n((?: {12}.+\n)+)/.exec(jobs(build).get("build-artifacts"))[1]
+    .trim().split("\n").map(line => line.trim().replace(" -> ", "/"));
+  for (const { target, runner, cache: name, paths } of entries) {
+    const system = /(Darwin|Linux|Windows_NT)-\w+$/.exec(name)[1];
+    const [home, checkout] = {
+      Darwin: ["/Users/runner", "/Users/runner/work/halv/halv"],
+      Linux: ["/home/runner", "/home/runner/work/halv/halv"],
+      Windows_NT: ["C:/Users/runneradmin", "D:/a/halv/halv"],
+    }[system];
+    const expected = [`${home}/.cargo/registry`, `${home}/.cargo/git`, ...workspaces.map(path => `${checkout}/${path}`)];
+    assert.deepEqual(paths, system === "Windows_NT" ? expected.map(path => path.replaceAll("/", "\\")) : expected, target);
+    assert.ok(name.startsWith(`v1-rust-release-${target}-`), target);
+    assert.equal(runner, system === "Windows_NT" ? "windows-2025" : "ubuntu-22.04", target);
+  }
+  assert.deepEqual([...steps(job).keys()], ["Look up the Rust cache of the last release", "Report the result"]);
+  const lookup = steps(job).get("Look up the Rust cache of the last release");
+  assert.match(lookup, /key: \$\{\{ matrix\.cache \}\}-newest\n +restore-keys: \$\{\{ matrix\.cache \}\}-\n +lookup-only: true$/);
+  assert.match(job, /^ {4}if: .*github\.event_name != 'workflow_run'/m);
 });
 
 test("the workflow keeps the runtime of every release target", () => {
