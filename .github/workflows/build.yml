@@ -683,6 +683,71 @@ jobs:
             node ../.github/ci/run.mjs clippy clippy --message-format=json --all-targets --all-features -- -D warnings
           fi
 
+      - name: Lint the supervisor
+        if: github.event_name != 'repository_dispatch'
+        working-directory: src-tauri/supervisor
+        run: node ../../.github/ci/run.mjs clippy clippy --message-format=json --all-targets --all-features -- -D warnings
+
+      - *collect
+      - *upload
+
+  lint-rust-windows:
+    # Clippy sees the cfg(windows) code only on Windows, and it reports code
+    # that only the other systems use. This check is not required. It gets no
+    # secrets and never runs for releases.
+    name: Lint Rust (Windows)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # Same runner image as the Windows release build.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      # Same cache rules as the Lint Rust job, with a key of its own.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # Tauri needs the externalBin sidecars to exist before it compiles the
+      # app crate. These scripts use only Node built-ins.
+      - name: Fetch pinned RTK binary
+        run: node scripts/fetch-rtk.mjs
+
+      - name: Fetch pinned Crux binary
+        run: node scripts/fetch-crux.mjs
+
+      - name: Build the halv-supervisor sidecar
+        run: node scripts/build-supervisor.mjs
+
+      - name: Lint Rust
+        working-directory: src-tauri
+        run: node ../.github/ci/run.mjs clippy clippy --message-format=json --all-targets --all-features -- -D warnings
+
+      - name: Lint the supervisor
+        working-directory: src-tauri/supervisor
+        run: node ../../.github/ci/run.mjs clippy clippy --message-format=json --all-targets --all-features -- -D warnings
+
       - *collect
       - *upload
 
@@ -1228,7 +1293,7 @@ jobs:
 
   ci-metrics:
     if: always() && github.event_name != 'repository_dispatch'
-    needs: [required-test, test, frontend-checks, lint-rust, test-windows, perf-budget, visual, lint-tools, lint, deps, knip, lint-baseline, mutation]
+    needs: [required-test, test, frontend-checks, lint-rust, lint-rust-windows, test-windows, perf-budget, visual, lint-tools, lint, deps, knip, lint-baseline, mutation]
     runs-on: ubuntu-22.04
     continue-on-error: true
     timeout-minutes: 5

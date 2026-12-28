@@ -204,16 +204,22 @@ function runYamlCheck() {
 function runFastGate() {
   const cargoPrefix = resolveCargoPrefix();
 
-  runCommand("Clippy (Tauri)", "cargo", [
-    ...cargoPrefix,
-    "clippy",
-    "--all-targets",
-    "--manifest-path",
-    "src-tauri/Cargo.toml",
-    "--",
-    "-D",
-    "warnings",
-  ]);
+  for (const [name, manifest] of [
+    ["Tauri", "src-tauri/Cargo.toml"],
+    ["supervisor", "src-tauri/supervisor/Cargo.toml"],
+  ]) {
+    runCommand(`Clippy (${name})`, "cargo", [
+      ...cargoPrefix,
+      "clippy",
+      "--all-targets",
+      "--all-features",
+      "--manifest-path",
+      manifest,
+      "--",
+      "-D",
+      "warnings",
+    ]);
+  }
   // The private repository also holds the account server in server/. The
   // public repository does not, so the gate lints the server only when it exists.
   if (existsSync(resolve(REPO_ROOT, "server", "Cargo.toml"))) {
