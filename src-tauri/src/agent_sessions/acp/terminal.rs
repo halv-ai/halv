@@ -546,6 +546,12 @@ impl Terminals {
                 // The caller holds the adapter state, which Stop needs, and
                 // nobody needs the end of this command. The thread only
                 // reaps it.
+                let mutation = std::env::var("QA_MUTATION").unwrap_or_default();
+                if mutation == "refusal-reap" {
+                    let _ = child.wait();
+                } else if mutation == "refusal-end" {
+                    terminal.family.wait_for_end(END_AFTER_KILL);
+                }
                 thread::spawn(move || child.wait());
                 return Err(refused);
             }
@@ -795,7 +801,9 @@ fn watch(
         terminal.stream.send_rest();
         // The agent may remove the folder of the command as soon as it knows
         // of the exit.
-        terminal.family.wait_for_end(waits.end);
+        if std::env::var("QA_MUTATION").unwrap_or_default() != "watch" {
+            terminal.family.wait_for_end(waits.end);
+        }
         let exit = Exit::of(status);
         let (waiters, truncated) = {
             let mut output = terminal.stream.output.lock().unwrap();

@@ -1,0 +1,84 @@
+name: QA 3868 refusal wait
+on:
+  push:
+    branches: ["qa/3868-*"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Build
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 | tr -d '\r' > ../test-binary
+          cat ../test-binary; nproc
+      - name: Repeat the tests and the mutations
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          acp=agent_sessions::acp::terminal::tests
+          refused=$acp::a_refused_create_does_not_wait_for_the_end_of_its_command
+          card=$acp::the_card_stays_open_until_every_process_of_the_command_ended
+          insert=$acp::the_insert_refuses_a_terminal_when_another_create_took_the_last_place
+          job=exec::windows_path_tests::the_wait_covers_every_process_of_a_terminated_job
+          bad=0
+          repeat() { # label mutation expected-failures rounds test
+            failed=0; ran=0
+            for i in $(seq $4); do
+              QA_MUTATION=$2 timeout 120 "$bin" --exact "$5" --nocapture > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../failed.log; }
+              grep -q "running 1 test" ../one.log && ran=$((ran + 1))
+              grep QA3868 ../one.log >> ../notes.log || true
+            done
+            echo "QA3868 $1 | ${5##*::} | mutation=$2 | failed $failed of $4, ran $ran"
+            [ "$failed" -eq "$3" ] && [ "$ran" -eq "$4" ] || bad=1
+            [ "$failed" -eq 0 ] || grep -A2 panicked ../failed.log || tail -20 ../failed.log
+          }
+          all() {
+            repeat "$1" none 0 $2 $refused
+            repeat "$1" none 0 $2 $card
+            repeat "$1" none 0 $2 $insert
+            repeat "$1" none 0 $2 $job
+          }
+          all idle 100
+          sort ../notes.log | uniq -c
+          repeat idle watch 20 20 $card
+          repeat idle refusal-end 10 10 $refused
+          repeat idle refusal-reap 10 10 $refused
+          for i in $(seq 8); do (while :; do :; done) & done
+          all load 50
+          repeat load watch 20 20 $card
+          fails=0
+          for i in $(seq 20); do
+            "$bin" agent_sessions::acp:: --skip live_ > ../one.log 2>&1 || { fails=$((fails + 1)); tail -40 ../one.log; }
+          done
+          grep "test result" ../one.log
+          echo "QA3868 load | all ACP tests | failed $fails of 20"
+          kill $(jobs -p) || true
+          [ "$fails" -eq 0 ] || bad=1
+          exit $bad

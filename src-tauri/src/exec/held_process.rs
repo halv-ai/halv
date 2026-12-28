@@ -108,7 +108,7 @@ impl ProcessFamily {
     }
 }
 
-fn runs(process: &OwnedHandle, image: &str) -> bool {
+pub(super) fn runs(process: &OwnedHandle, image: &str) -> bool {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
     // SAFETY: the handle is open, `length` is the size of `path`, and both

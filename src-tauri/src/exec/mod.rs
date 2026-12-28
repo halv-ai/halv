@@ -10164,6 +10164,13 @@ mod windows_path_tests {
         let family = ProcessFamily::for_agent(&child).unwrap();
         // The console host is in the job too, so a count of processes does
         // not show that ping started.
+        while job_processes(&family.job).len() < 2 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let early = job_processes(&family.job)
+            .iter()
+            .any(|process| held_process::runs(process, "ping.exe"));
+        println!("QA3868 two processes, ping among them: {early}");
         family.wait_for_process("ping.exe");
         let processes = job_processes(&family.job);
         limit_job(&family.job, Some(1)).expect("a job with more processes takes the limit");
