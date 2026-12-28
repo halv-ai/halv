@@ -8620,6 +8620,109 @@ mod tests {
         let _ = std::fs::remove_dir_all(cwd_path);
     }
 
+    /// The bundled RTK in a folder of `/tmp`, as in a mounted AppImage, and the
+    /// `APPDIR` that the AppImage runtime sets.
+    #[cfg(target_os = "linux")]
+    struct MountedAppImage {
+        mount: PathBuf,
+        rtk: PathBuf,
+        _process_env: crate::test_env::ProcessEnv,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl MountedAppImage {
+        fn new() -> Self {
+            let mount = Path::new("/tmp").join(format!(".mount_Halv_{}", new_uuid_v4()));
+            let programs = mount.join("usr/bin");
+            std::fs::create_dir_all(&programs).expect("mount folder should create");
+            let rtk = programs.join(rtk_binary_name());
+            let staged = staged_rtk_binary_path().expect("Linux should have a staged rtk");
+            let copied = Command::new("/bin/cp")
+                .args([&staged, &rtk])
+                .status()
+                .expect("cp should run");
+            assert!(copied.success(), "`{}` should copy", staged.display());
+            let mut process_env = crate::test_env::ProcessEnv::lock();
+            process_env.set("APPDIR", &mount);
+            Self {
+                mount,
+                rtk,
+                _process_env: process_env,
+            }
+        }
+
+        fn run(&self, command: &str, cwd: &Path, mode: SandboxMode) -> ExecResult {
+            run_shell_command_blocking(
+                ExecPlan {
+                    command: command.to_string(),
+                    cwd: cwd.to_path_buf(),
+                    timeout_ms: 10_000,
+                    login: false,
+                    rtk_binary: Some(self.rtk.clone()),
+                    rtk_database_path: rtk_database_path(),
+                },
+                mode,
+                WorkspaceRoots::new(vec![cwd.to_path_buf()]),
+                Arc::new(AtomicBool::new(false)),
+                OutputCallback::new(|_| {}),
+            )
+            .expect("command should execute")
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for MountedAppImage {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.mount);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_without_a_sandbox_finds_the_rtk_of_an_appimage() {
+        let appimage = MountedAppImage::new();
+        let cwd = linux_bwrap_workspace("appimage-direct");
+        let results = ["echo hi", "ls -la"]
+            .map(|command| appimage.run(command, &cwd, SandboxMode::DangerFullAccess));
+        let _ = std::fs::remove_dir_all(cwd);
+        for result in results {
+            println!(
+                "APPIMAGE_DIRECT exit={} route={:?} output={:?}",
+                result.exit_code, result.rtk_route, result.captured_output
+            );
+            assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+            assert!(result.rtk_route.is_some());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_finds_the_rtk_of_an_appimage() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let appimage = MountedAppImage::new();
+        let cwd = linux_bwrap_workspace("appimage-sandbox");
+        let results = [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite]
+            .into_iter()
+            .flat_map(|mode| ["echo hi", "ls -la"].map(|command| (mode, command)))
+            .map(|(mode, command)| (mode, appimage.run(command, &cwd, mode)))
+            .collect::<Vec<_>>();
+        let _ = std::fs::remove_dir_all(cwd);
+        for (mode, result) in results {
+            println!(
+                "LINUX_BWRAP_APPIMAGE mode={mode:?} exit={} route={:?} output={:?}",
+                result.exit_code, result.rtk_route, result.captured_output
+            );
+            if linux_bwrap_blocked_by_outer_environment(&result) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+            assert!(result.rtk_route.is_some());
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn macos_approved_out_of_root_policy_allows_approved_path_and_denies_neighbor() {
