@@ -7767,6 +7767,63 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn qa_3783_rounds(label: &str, forks: usize) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let noise = (0..forks)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        let _ = Command::new("/bin/true").status();
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let neighbor = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut failed = 0;
+                while !stop.load(Ordering::SeqCst) {
+                    failed += usize::from(
+                        std::panic::catch_unwind(
+                            rtk_decline_uses_tracked_proxy_and_unavailable_binary_falls_back,
+                        )
+                        .is_err(),
+                    );
+                }
+                failed
+            })
+        };
+        let rounds = 2_000;
+        let failed = (0..rounds)
+            .filter(|_| {
+                std::panic::catch_unwind(
+                    explicitly_wrapped_rtk_command_uses_the_bundled_runtime_environment,
+                )
+                .is_err()
+            })
+            .count();
+        stop.store(true, Ordering::SeqCst);
+        for thread in noise {
+            thread.join().unwrap();
+        }
+        let neighbor = neighbor.join().unwrap();
+        eprintln!("QA3783 RESULT {label}: explicit failed {failed}/{rounds}, neighbor failed {neighbor}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn qa_3783_pair() {
+        qa_3783_rounds("pair", 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn qa_3783_forks() {
+        qa_3783_rounds("pair and 4 fork threads", 4);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn rtk_decline_uses_tracked_proxy_and_unavailable_binary_falls_back() {
         let fixture = RtkFixture::new("fallback");
