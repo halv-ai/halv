@@ -1,0 +1,335 @@
+//! Stops the processes of one command on Linux.
+//!
+//! A shell that waits for a child exits normally when that child dies. Thus a
+//! kill of the child before the shell can hide the signal: the command then
+//! looks as if it ended by itself. The outer bubblewrap process does the same.
+//! A kill of the shell first lets a child that it just started escape, because
+//! that child then has another parent.
+//!
+//! This module stops every process of the command before it kills one. A
+//! stopped process cannot fork or exit, and its PID stays valid until the kill.
+
+use std::{collections::HashMap, fs, thread, time::Duration};
+
+const MAX_STOP_ROUNDS: usize = 64;
+const STOP_POLL: Duration = Duration::from_millis(1);
+
+/// Names one process. The start time tells it apart from a later process with
+/// the same PID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Identity {
+    pid: i32,
+    start: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Process {
+    identity: Identity,
+    state: char,
+    ppid: i32,
+    pgid: i32,
+}
+
+impl Process {
+    fn read(pid: i32) -> Option<Self> {
+        Self::parse(pid, &fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    }
+
+    /// The name of the program is in parentheses and can contain spaces and
+    /// parentheses, so the fields start after the last one.
+    fn parse(pid: i32, stat: &str) -> Option<Self> {
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        Some(Self {
+            identity: Identity {
+                pid,
+                start: fields.get(19)?.parse().ok()?,
+            },
+            state: fields.first()?.chars().next()?,
+            ppid: fields.get(1)?.parse().ok()?,
+            pgid: fields.get(2)?.parse().ok()?,
+        })
+    }
+
+    /// Whether the process can run no more code before a SIGCONT or its end.
+    fn is_halted(&self) -> bool {
+        matches!(self.state, 'T' | 't' | 'Z' | 'X')
+    }
+}
+
+fn process_table() -> HashMap<i32, Process> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter_map(|pid| Some((pid, Process::read(pid)?)))
+        .collect()
+}
+
+/// Sends `signal` only when the PID still names the recorded process.
+fn signal_if_current(identity: Identity, signal: libc::c_int) -> bool {
+    Process::read(identity.pid).is_some_and(|process| process.identity == identity)
+        // SAFETY: the call takes no pointers.
+        && unsafe { libc::kill(identity.pid, signal) == 0 }
+}
+
+/// The processes of one command that a stop found, in the order it found them.
+struct Members {
+    known: HashMap<i32, Identity>,
+    order: Vec<Identity>,
+}
+
+impl Members {
+    /// Whether `pid` names a member in `table`. A member that ended still
+    /// counts while no other process has its PID, because its process group can
+    /// outlive it.
+    fn contains(&self, pid: i32, table: &HashMap<i32, Process>) -> bool {
+        self.known.get(&pid).is_some_and(|member| {
+            table
+                .get(&pid)
+                .is_none_or(|process| process.identity == *member)
+        })
+    }
+
+    /// Adds the children of the members and the processes in a group that a
+    /// member made. Returns the processes that it adds.
+    fn extend_from(&mut self, table: &HashMap<i32, Process>) -> Vec<Identity> {
+        let first_new = self.order.len();
+        loop {
+            let found: Vec<Identity> = table
+                .values()
+                .filter(|process| self.known.get(&process.identity.pid) != Some(&process.identity))
+                .filter(|process| {
+                    self.contains(process.ppid, table) || self.contains(process.pgid, table)
+                })
+                .map(|process| process.identity)
+                .collect();
+            if found.is_empty() {
+                return self.order[first_new..].to_vec();
+            }
+            for identity in found {
+                self.known.insert(identity.pid, identity);
+                self.order.push(identity);
+            }
+        }
+    }
+}
+
+/// The first process of a command. It leads the process group of the command.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Root {
+    pid: i32,
+    /// None when `/proc` is not available.
+    identity: Option<Identity>,
+}
+
+impl Root {
+    /// `pid` must name a child that nobody waited for yet.
+    pub(super) fn of_child(pid: u32) -> Self {
+        let pid = pid as i32;
+        Self {
+            pid,
+            identity: Process::read(pid).map(|process| process.identity),
+        }
+    }
+
+    /// Kills the command with all its processes. When the root already ended,
+    /// this kills the processes that stay in its group.
+    pub(super) fn terminate(self) {
+        let Some(identity) = self.identity else {
+            // SAFETY: the calls take no pointers.
+            unsafe {
+                let _ = libc::kill(-self.pid, libc::SIGKILL);
+                let _ = libc::kill(self.pid, libc::SIGKILL);
+            }
+            return;
+        };
+        kill(identity, &stop(identity));
+    }
+}
+
+/// Stops the root and then its descendants, until a scan finds no new process
+/// and every process that got the signal obeyed it. A process can complete a
+/// fork after it gets the signal, so one quiet scan is not sufficient.
+fn stop(root: Identity) -> Vec<Identity> {
+    let mut members = Members {
+        known: HashMap::from([(root.pid, root)]),
+        order: Vec::new(),
+    };
+    let mut signaled = Vec::new();
+    if signal_if_current(root, libc::SIGSTOP) {
+        signaled.push(root);
+    }
+    for _ in 0..MAX_STOP_ROUNDS {
+        let table = process_table();
+        let found = members.extend_from(&table);
+        if found.is_empty() {
+            let halted = signaled.iter().all(|member: &Identity| {
+                table
+                    .get(&member.pid)
+                    .is_none_or(|process| process.identity != *member || process.is_halted())
+            });
+            if halted {
+                break;
+            }
+            thread::sleep(STOP_POLL);
+        }
+        signaled.extend(
+            found
+                .into_iter()
+                .filter(|member| signal_if_current(*member, libc::SIGSTOP)),
+        );
+    }
+    members.order
+}
+
+/// Kills the stopped processes, the root last. The end of a parent can make
+/// the kernel continue a stopped process group, so the children go first.
+fn kill(root: Identity, descendants: &[Identity]) {
+    for member in descendants.iter().rev() {
+        signal_if_current(*member, libc::SIGKILL);
+    }
+    let reused = Process::read(root.pid).is_some_and(|process| process.identity != root);
+    if !reused {
+        // SAFETY: the call takes no pointers.
+        let _ = unsafe { libc::kill(-root.pid, libc::SIGKILL) };
+    }
+    signal_if_current(root, libc::SIGKILL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::process::{CommandExt, ExitStatusExt},
+        process::{Child, Command, Stdio},
+        time::Instant,
+    };
+
+    /// Runs `script` in its own process group and reads the PIDs that it
+    /// prints, `count` in total.
+    fn start(script: &str, count: usize) -> (Child, Root, Vec<Identity>) {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let root = Root::of_child(child.id());
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut printed = Vec::new();
+        while printed.len() < count {
+            let line = lines.next().expect("the script ended early").unwrap();
+            printed.extend(line.split_whitespace().map(|pid| {
+                let pid = pid.parse().unwrap();
+                Process::read(pid).expect("a process ended early").identity
+            }));
+        }
+        (child, root, printed)
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn state(identity: Identity) -> Option<char> {
+        Process::read(identity.pid)
+            .filter(|process| process.identity == identity)
+            .map(|process| process.state)
+    }
+
+    #[test]
+    fn the_fields_follow_the_last_parenthesis_of_the_name() {
+        let stat = "42 (a) b (c) S 7 42 42 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 9 9";
+        let process = Process::parse(42, stat).unwrap();
+        assert_eq!(
+            process.identity,
+            Identity {
+                pid: 42,
+                start: 98765
+            }
+        );
+        assert_eq!((process.state, process.ppid, process.pgid), ('S', 7, 42));
+    }
+
+    /// The shell waits for the last of many children. A kill that takes the
+    /// children one by one lets the shell see that end and exit normally.
+    #[test]
+    fn a_terminated_shell_reports_the_signal_and_not_the_end_of_its_child() {
+        let script = "i=0; while [ $i -lt 300 ]; do sleep 60 & i=$((i+1)); done; echo $!; wait $!";
+        let (mut child, root, _) = start(script, 1);
+        root.terminate();
+        let status = child.wait().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
+    }
+
+    #[test]
+    fn a_stopped_shell_does_not_exit_when_its_child_dies() {
+        let (mut child, root, printed) = start("sleep 60 & echo $!; wait $!", 1);
+        let identity = root.identity.unwrap();
+        let descendants = stop(identity);
+        assert_eq!(descendants, printed);
+        assert!(signal_if_current(printed[0], libc::SIGKILL));
+        wait_until("the child did not die", || state(printed[0]) == Some('Z'));
+        assert_eq!(state(identity), Some('T'));
+        assert!(child.try_wait().unwrap().is_none());
+
+        kill(identity, &descendants);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+
+    /// The script prints a child, a process that lost its parent, a child with
+    /// its own session, and a grandchild in that session.
+    #[test]
+    fn no_descendant_survives_the_end_of_the_command() {
+        let script = "sleep 60 & echo $!; (sleep 60 & echo $!); \
+                      setsid sh -c 'sleep 60 & echo $$ $!; wait' & wait";
+        let (mut child, root, printed) = start(script, 4);
+        root.terminate();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        for identity in printed {
+            wait_until("a descendant survived", || {
+                matches!(state(identity), None | Some('Z'))
+            });
+        }
+    }
+
+    #[test]
+    fn a_process_left_in_the_group_of_an_ended_root_dies() {
+        let (mut child, root, printed) = start("sleep 60 & echo $!", 1);
+        assert!(child.wait().unwrap().success());
+        assert!(!matches!(state(printed[0]), None | Some('Z')));
+        root.terminate();
+        wait_until("the process survived", || {
+            matches!(state(printed[0]), None | Some('Z'))
+        });
+    }
+
+    #[test]
+    fn a_later_process_with_the_pid_of_the_root_gets_no_signal() {
+        let (mut child, root, _) = start("echo $$; exec sleep 60", 1);
+        let actual = root.identity.unwrap();
+        let ended = Identity {
+            start: actual.start - 1,
+            ..actual
+        };
+        Root {
+            identity: Some(ended),
+            ..root
+        }
+        .terminate();
+
+        // A stopped process keeps this signal pending, and an earlier SIGKILL
+        // shows in the status.
+        assert!(signal_if_current(actual, libc::SIGTERM));
+        wait_until("the process was stopped", || state(actual) == Some('Z'));
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+}
