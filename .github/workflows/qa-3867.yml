@@ -41,28 +41,11 @@ jobs:
         run: |
           cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 > ../test-binary
           cat ../test-binary; nproc; uname -r
-      - name: New tests with each order
+      - name: Regression test with the old order
         working-directory: src-tauri
         run: |
           bin=$(cat ../test-binary)
-          "$bin" exec::linux_tree 2>&1 | tail -12
           name=exec::linux_tree::tests::a_terminated_command_reports_the_signal_and_not_the_end_of_its_child
-          for ended in 500 1000 2000; do
-            for order in old new; do
-              if [ $order = old ]; then export QA_OLD_ORDER=1; rounds=20; else unset QA_OLD_ORDER; rounds=100; fi
-              begin=$(date +%s); normal=0; other=0; done=0
-              for i in $(seq $rounds); do
-                if [ $(($(date +%s) - begin)) -gt 300 ]; then break; fi
-                done=$((done + 1))
-                if ! QA_ENDED=$ended timeout 120 "$bin" --exact "$name" > ../one.log 2>&1; then
-                  if grep -q 'unix_wait_status(0)' ../one.log; then normal=$((normal + 1)); else other=$((other + 1)); tail -5 ../one.log; fi
-                fi
-              done
-              echo "QA3867 NEW ended=$ended order=$order rounds=$done normal_exit=$normal other_failure=$other seconds=$(($(date +%s) - begin))"
-            done
-          done
-          for name in $("$bin" --list exec::linux_tree 2>/dev/null | sed -n 's/: test$//p'); do
-            failed=0
-            for i in $(seq 100); do timeout 60 "$bin" --exact "$name" > ../one.log 2>&1 || failed=$((failed + 1)); done
-            echo "QA3867 NEW order=new rounds=100 failed=$failed $name"
+          for i in $(seq 20); do
+            QA_OLD_ORDER=1 "$bin" --exact "$name" 2>&1 | grep -A3 "panicked at" | sed 's/^/QA3867 /' || echo "QA3867 passed"
           done

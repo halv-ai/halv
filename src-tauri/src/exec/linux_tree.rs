@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn a_terminated_command_reports_the_signal_and_not_the_end_of_its_child() {
         let script = r#"exec perl -MPOSIX -e '
-            for (1 .. ($ENV{QA_ENDED} // 1000)) {
+            for (1 .. 1000) {
                 my $ended = fork() // die;
                 POSIX::_exit(0) if $ended == 0;
             }
