@@ -151,7 +151,7 @@ def send(s="", clear=False): fill(s, clear); key(RETURN)
 def ui():
     t = tree(); b = box(t); rows = [r for r in t if r["role"] == "AXButton" and "Remove queued message" in names(r)]
     q = [next((x["value"] for x in t if x["role"] == "AXStaticText" and x["value"].lower() not in ("queued", "edit", "×") and abs(x["y"] + x["h"] / 2 - r["y"] - r["h"] / 2) < 8 and (b or {"x": 5})["x"] - 5 <= x["x"] < r["x"]), "?") for r in sorted(rows, key=lambda r: r["y"])]
-    return {"queue": q, "box": (b or {}).get("value"), "held": "The first message did not send. The queue waits" in text(t), "running": bool(find("AXButton", "^Stop response$", t))}
+    return {"queue": q, "box": (b or {}).get("value"), "held": "the queue waits until you send again" in text(t).lower(), "running": bool(find("AXButton", "^Stop response$", t))}
 def tab(rx):
     """Selects a tab with the pointer. The accessibility press action closes a tab here, see ax_press_on_a_tab."""
     r = wait(lambda: next((x for x in tabs() if any(re.search(rx, n) for n in names(x))), None), 15, "tab " + rx); pointer("click", r, .3); time.sleep(2)
@@ -295,13 +295,13 @@ def back_then_end(cli, how):
     time.sleep(6); w, u = places(s); snap(s + "-back"); check(n + ": busy disk, the text is back once", u["box"] == text_ and w["composer"] == 1 and not (w["history"] or w["queue_db"] or w["cli"]), w)
     if how == "SIGKILL": kill9()
     else: quit_()
-    start("start again"); wait(box, 60, "composer"); time.sleep(4); w, u = places(s); snap(s + "-reopened")
+    start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4); w, u = places(s); snap(s + "-reopened")
     check(n + ": still there once, and nothing is sent", u["box"] == text_ and w["draft_db"] == 1 and not (w["history"] or w["queue_db"] or w["cli"]), {"where": w, "ui": u}); fill("", clear=True); time.sleep(1.5)
 
 
 def restarted(tok):
     """An ongoing conversation after the app opened again. In a live session Enter steers the running turn, and the queue is not used."""
-    seed_conversation(tok); quit_(); start("start again"); wait(box, 60, "composer"); time.sleep(4)
+    seed_conversation(tok); quit_(); start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4)
 def run_and_queue(kind, b, qs):
     """The first message runs and the others wait in the queue. Once the app lists the live session, Enter steers, so they are typed
     at once, with no read of the screen between them. If one was steered, the setup starts again in another conversation."""
@@ -329,7 +329,7 @@ def queue_case(cli, kind, ms, how):
     check(n + ": the stopped queue message is in one place", (back, w["history"], w["cli"]) in ((1, 0, 0), (0, 1, 1)), d)
     if back: check(n + ": it came back to the head of the held queue", w["queue_db"] == w["queue_ui"] == 1 and q1 in u["queue"][0] and w2["queue_db"] == 1 and w2["cli"] == 0, u)
     else: info(n + ": the CLI had the queue message already")
-    sent = sum(e["ev"] == "prompt" for e in events()); kill9() if how == "SIGKILL" else quit_(); start("start again"); wait(box, 60, "composer"); time.sleep(4); w1, u = places(q1); w3, _ = places(q2); snap(b + "-reopened"); same = ("queue_db", "history", "cli")
+    sent = sum(e["ev"] == "prompt" for e in events()); kill9() if how == "SIGKILL" else quit_(); start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4); w1, u = places(q1); w3, _ = places(q2); snap(b + "-reopened"); same = ("queue_db", "history", "cli")
     check(n + ": the same places after the app opens again, and nothing is sent", all(w1[k] == w[k] and w3[k] == w2[k] for k in same) and sum(e["ev"] == "prompt" for e in events()) == sent, {"stopped": w1, "waiting": w3, "ui": u})
     if back: check(n + ": the reopened app shows it once", w1["queue_ui"] + w1["composer"] == 1, u)
     send("go on " + nxt, clear=bool(u["box"]))
@@ -376,16 +376,21 @@ def run(cli):
     check(cli + ": integrity_check", db("pragma integrity_check") == [("ok",)]); shutil.copy(H + "/cli.jsonl", "%s/%s-cli.jsonl" % (O, cli)); alive(cli); quit_()
 
 
-os.makedirs(O, exist_ok=True)
-try:
-    put(DMG); cmd("sips", "-s", "format", "png", "-Z", "64", "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns", "--out", O + "/qa-image.png")
-    for c in NAMES:
-        try: run(c)
-        except Exception as e: traceback.print_exc(); check(c + ": the run finished", False, str(e)); snap(c + "-error"); log("text on the screen:\n" + text()[:4000]); os.path.exists(H + "/cli.jsonl") and shutil.copy(H + "/cli.jsonl", "%s/%s-cli.jsonl" % (O, c)); sweep()
-except Exception as e: traceback.print_exc(); check("the install finished", False, str(e)); snap("error")
-time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
-json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str)
-print("\n%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % ("case", "", "Stop seen", "delay", "Send-Stop", "window", "prompt", "interrupt", "pieces", "kept", "text / problems"))
-for r in table: print("%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % (r["label"], r["result"], *[r.get(k) for k in ("send_to_stop_shown", "real_delay", "send_to_stop", "read_window", "prompt_at_cli", "interrupt_at_cli", "pieces", "kept_pieces")], r.get("text_is_in")), r["problems"] or "")
-for r in results: print({True: "PASS", False: "FAIL", None: "INFO"}[r["ok"]], r["check"])
-sys.exit(1 if any(r["ok"] is False for r in results) or any(r["result"] != "PASS" for r in table) else 0)
+
+def main(run=run):
+    os.makedirs(O, exist_ok=True)
+    try:
+        put(DMG); cmd("sips", "-s", "format", "png", "-Z", "64", "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns", "--out", O + "/qa-image.png")
+        for c in NAMES:
+            try: run(c)
+            except Exception as e: traceback.print_exc(); check(c + ": the run finished", False, str(e)); snap(c + "-error"); log("text on the screen:\n" + text()[:4000]); os.path.exists(H + "/cli.jsonl") and shutil.copy(H + "/cli.jsonl", "%s/%s-cli.jsonl" % (O, c)); sweep()
+    except Exception as e: traceback.print_exc(); check("the install finished", False, str(e)); snap("error")
+    time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()
+    json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str)
+    print("\n%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % ("case", "", "Stop seen", "delay", "Send-Stop", "window", "prompt", "interrupt", "pieces", "kept", "text / problems"))
+    for r in table: print("%-34s %-5s %9s %7s %9s %7s %8s %9s %6s %5s %s" % (r["label"], r["result"], *[r.get(k) for k in ("send_to_stop_shown", "real_delay", "send_to_stop", "read_window", "prompt_at_cli", "interrupt_at_cli", "pieces", "kept_pieces")], r.get("text_is_in")), r["problems"] or "")
+    for r in results: print({True: "PASS", False: "FAIL", None: "INFO"}[r["ok"]], r["check"])
+    sys.exit(1 if any(r["ok"] is False for r in results) or any(r["result"] != "PASS" for r in table) else 0)
+
+
+if __name__ == "__main__": main()

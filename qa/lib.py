@@ -10,7 +10,7 @@ OUT = os.environ["QA_OUT"]
 PORT = 4444
 KEY = "element-6066-11e4-a52e-4f735466cecf"
 LS = {"halv.connectGateDismissed": "1", "halv.welcomeSeen": "1", "halv.consentBannerShown": "1",
-      "halv.cloudInfoSeen": "1", "halv.importSessions.offered.v1": "1", "halv.guidedFirstTask": "dismissed"}
+      "halv.cloudInfoSeen": "1", "halv.importSessions.offered.v1": "1", "halv.guidedFirstTask": "dismissed", "halv.agent-terminal-app": "built-in"}
 
 
 def say(*a):

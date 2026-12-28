@@ -78,7 +78,7 @@ class Halv:
           chips:[...(f?.querySelectorAll('button[aria-label^="Remove "]')??[])].filter(q.shown).map(e=>e.getAttribute('aria-label').slice(7)).filter(x=>x!=='queued message'),
           queue:q.rows().map(e=>e.parentElement.querySelector('span.truncate')?.textContent??e.parentElement.innerText),
           queueText:q.rows().map(e=>e.parentElement.innerText),
-          held:/The queue waits until you send again/.test(document.body.innerText)}""")
+          held:/the queue waits until you send again/i.test(document.body.innerText)}""")
     def new(self):
         """A new text conversation, from the launcher or from the New tab menu."""
         a = self.a

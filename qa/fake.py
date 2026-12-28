@@ -13,7 +13,21 @@ def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 note("start", argv=[x[:160] for x in a][:60])
 if "--version" in a: print("2.1.100 (Claude Code)" if KIND == "claude" else "codex-cli 0.174.0"); sys.exit(0)
 if a[:2] in (["auth", "status"], ["login", "status"]): print("Logged in (Halv QA fixture)" if KIND == "claude" else "Logged in using ChatGPT"); sys.exit(0)
-if not ("stream-json" in a if KIND == "claude" else "app-server" in a): print("QA fixture"); sys.exit(0)
+if not ("stream-json" in a if KIND == "claude" else "app-server" in a):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()): print("QA fixture"); sys.exit(0)
+    # The terminal CLI. The message is the positional argument, or typed text. HOME/.fake-term-refuse holds the seconds of silence before it exits.
+    found = re.findall(r"qa3848[a-z0-9]+", " ".join(a)); arg = ([x for x in found if x.endswith(("s", "l"))] or found or [None])[-1]
+    if os.path.exists(HOME + "/.fake-term-refuse"): note("terminal refused", token=arg); time.sleep(float(open(HOME + "/.fake-term-refuse").read())); sys.exit(1)
+    import tty; tty.setraw(0); os.write(1, b"\x1b[?2004hQA terminal fixture\r\n> ")
+    if arg: note("prompt", token=arg, quoted="Quoted conversation" in " ".join(a), images=0, terminal="argument"); os.write(1, b"got " + arg.encode() + b"\r\n> ")
+    typed = b""
+    while True:
+        c = os.read(0, 65536)
+        if not c or c == b"\x03": sys.exit(0)
+        typed += c; os.write(1, c)
+        if b"\r" in typed:
+            for t in re.findall(r"qa3848[a-z0-9]+", typed.decode("utf-8", "replace")): note("prompt", token=t, quoted=b"Quoted conversation" in typed, images=0, terminal="typed")
+            typed = b""; os.write(1, b"\r\n> ")
 slow("main"); buf = b""; job = None; n = 0
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
 def begin(text, **k):

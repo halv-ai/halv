@@ -1,16 +1,16 @@
-name: QA of the early Stop of PR 467 (macOS app, Intel)
+name: QA of a refused Send of PR 474 (macOS app, Intel)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr467-early-stop]
-    paths: [.github/workflows/qa-pr467-macos-intel.yml]
+    branches: [qa/pr474-refused-send-switch]
+    paths: [qa-mac/**, qa/fake.py, .github/workflows/qa-pr474-macos-intel.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr467-macos-intel-${{ github.run_id }}
+  group: qa-pr474-macos-intel-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -24,10 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, cli: claude, part: text, repeat: 3, arch: x64, runner: macos-15-intel, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150' }
-          - { build: head, cli: codex, part: text, repeat: 3, arch: x64, runner: macos-15-intel, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150' }
-          - { build: head, cli: claude, part: queue, repeat: 1, arch: x64, runner: macos-15-intel, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'typed_after_send,back_then_end,after_prompt,queue_case' }
-          - { build: head, cli: codex, part: queue, repeat: 2, arch: x64, runner: macos-15-intel, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'typed_after_send,back_then_end,after_prompt,queue_case,new-0-reference,new-60-reference,ongoing-0-reference,ongoing-60-reference' }
+          - { build: head, control: 0, cli: claude, part: send, arch: x64, runner: macos-15-intel, sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55, only: 'inview,switch,typed,accepted' }
+          - { build: head, control: 0, cli: codex, part: send, arch: x64, runner: macos-15-intel, sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55, only: 'inview,switch,typed,accepted' }
+          - { build: head, control: 0, cli: claude, part: queue, arch: x64, runner: macos-15-intel, sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55, only: 'queue,terminal,worktree,stop' }
+          - { build: head, control: 0, cli: codex, part: queue, arch: x64, runner: macos-15-intel, sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55, only: 'queue,terminal,worktree,stop' }
+          - { build: main, control: 1, cli: claude, part: send, arch: x64, runner: macos-15-intel, sha: 704235895b65b3cb98e12c500bcac45186a4f9aa, only: 'inview,switch,typed' }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
@@ -40,7 +41,7 @@ jobs:
         id: pkg
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr467-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+          key: qa-pr474-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Check out the tested commit
         if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +80,7 @@ jobs:
         if: steps.pkg.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr467-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+          key: qa-pr474-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Block the production services and compile the test tools
         run: |
           set -euo pipefail
@@ -91,24 +92,16 @@ jobs:
           clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-mac/stopclick.m -o "$RUNNER_TEMP/tools/stopclick"
           "$RUNNER_TEMP/tools/qax" perms
           ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
-      - name: Answer the guided first task again if a reopened app shows it
-        run: |
-          python3 - <<'EOF'
-          p = "qa-mac/stop.py"; s = open(p).read(); a = 'start("start again"); wait(box, 60, "composer")'
-          b = 'start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer")'
-          assert a in s; print("reopen points:", s.count(a)); open(p, "w").write(s.replace(a, b))
-          EOF
-          python3 -m py_compile qa-mac/stop.py
       - name: Drive the app
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
           ONLY: ${{ matrix.only }}
-          REPEAT: ${{ matrix.repeat }}
+          CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
         run: |
           set -o pipefail; mkdir -p "$RUNNER_TEMP/out"
-          python3 -u qa-mac/stop.py "$RUNNER_TEMP/out" "$RUNNER_TEMP/fix/Halv.app" 2>&1 | tee "$RUNNER_TEMP/out/driver.log"
+          python3 -u qa-mac/refused.py "$RUNNER_TEMP/out" "$RUNNER_TEMP/fix/Halv.app" 2>&1 | tee "$RUNNER_TEMP/out/driver.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -1,21 +1,21 @@
-name: QA of the early Stop of PR 467 (Linux app)
+name: QA of a refused Send of PR 474 (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr467-early-stop]
-    paths: [qa/**, .github/workflows/qa-pr467-linux.yml]
+    branches: [qa/pr474-refused-send-switch]
+    paths: [qa/**, .github/workflows/qa-pr474-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr467-linux-queue
+  group: qa-pr474-linux-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 177e2fe485cc69da94ce8951707ebae4769ef399
+  HEAD_UNDER_TEST: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55
 
 jobs:
   build:
@@ -27,16 +27,16 @@ jobs:
       matrix:
         include:
           - build: main
-            sha: 8d5402863e4fddd9c88b806d72ccaf0dcc6332c9
+            sha: 704235895b65b3cb98e12c500bcac45186a4f9aa
           - build: head
-            sha: 177e2fe485cc69da94ce8951707ebae4769ef399
+            sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55
     steps:
       - name: Restore the built app
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr467-linux-${{ matrix.sha }}
+          key: qa-pr474-linux-${{ matrix.sha }}
 
       - name: Checkout the tested commit
         if: steps.app.outputs.cache-hit != 'true'
@@ -105,7 +105,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr467-linux-${{ matrix.sha }}
+          key: qa-pr474-linux-${{ matrix.sha }}
 
   drive:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
@@ -116,18 +116,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: claude, part: references, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: claude, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: references, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: claude, part: view, only: "view", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: switch, only: "accepted,switch", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: terminal, only: "terminal", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: queue, only: "queue", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: typed, only: "typed", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: worktree, only: "worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: claude, part: stop, only: "stop", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: view, only: "view", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: switch, only: "accepted,switch", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: terminal, only: "terminal", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: queue, only: "queue", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: typed, only: "typed", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: worktree, only: "worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: head, control: 0, cli: codex, part: stop, only: "stop", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
+          - { build: main, control: 1, cli: claude, part: view, only: "view", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: main, control: 1, cli: claude, part: switch, only: "switch", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: main, control: 1, cli: claude, part: terminal, only: "terminal", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: main, control: 1, cli: claude, part: typed, only: "typed", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr467-linux-${{ matrix.sha }}
+          key: qa-pr474-linux-${{ matrix.sha }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
@@ -157,7 +169,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: early_stop.py
+          QA_SCRIPT: refused_send.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
