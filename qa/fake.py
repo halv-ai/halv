@@ -13,13 +13,32 @@ def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 note("start", argv=[x[:160] for x in a][:60])
 if "--version" in a: print("2.1.100 (Claude Code)" if KIND == "claude" else "codex-cli 0.174.0"); sys.exit(0)
 if a[:2] in (["auth", "status"], ["login", "status"]): print("Logged in (Halv QA fixture)" if KIND == "claude" else "Logged in using ChatGPT"); sys.exit(0)
-if not ("stream-json" in a if KIND == "claude" else "app-server" in a): print("QA fixture"); sys.exit(0)
+def terminal():
+    """The interactive CLI. HOME/.fake-tui: exit (ends at once), die (ends when text arrives, before Enter), ok."""
+    import tty
+    try: mode = open(HOME + "/.fake-tui").read().strip()
+    except OSError: mode = "exit"
+    note("terminal", mode=mode)
+    if mode == "exit" or not sys.stdin.isatty(): sys.exit(1)
+    tty.setraw(0); show = lambda s: (sys.stdout.write(s), sys.stdout.flush()); show("QA fixture terminal is ready.\r\n")
+    def got(ev, text):
+        found = re.findall(r"qa3848[a-z0-9]+", text); t = [x for x in found if x.endswith(("s", "l", "w"))] or found
+        if t: note(ev, token=t[-1], tokens=found, quoted="Quoted conversation" in text, images=0); show("[%s: %s]\r\n> " % (ev, t[-1]))
+    got("prompt", " ".join(a)); line = ""
+    while True:
+        c = os.read(0, 65536).decode("utf-8", "replace")
+        if not c: note("terminal closed"); sys.exit(0)
+        if mode == "die" and re.search(r"qa3848", c): got("typed", c); sys.exit(1)
+        for part in re.split(r"(\r)", c):
+            if part == "\r": got("prompt", line); line = ""
+            else: line += part; show(part.replace("\n", "\r\n"))
+if not ("stream-json" in a if KIND == "claude" else "app-server" in a): terminal()
 slow("main"); buf = b""; job = None; n = 0
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
 def begin(text, **k):
     global job, n
-    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith(("s", "l"))] or found or ["?"])[-1]; long = tok.endswith(("s", "l")); note("prompt", token=tok, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
-    job = dict(k, token=tok, i=0, count=200 if tok.endswith("l") else 30 if long else 4, gap=.2 if tok.endswith("l") else .12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
+    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith(("s", "l", "w"))] or found or ["?"])[-1]; long = tok.endswith(("s", "l", "w")); note("prompt", token=tok, tokens=found, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
+    job = dict(k, token=tok, i=0, count=200 if tok.endswith("l") else 70 if tok.endswith("w") else 30 if long else 4, gap=.2 if tok.endswith(("l", "w")) else .12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
 def piece():
     global job
     j = job; j["i"] += 1; end = j["i"] == j["count"]
