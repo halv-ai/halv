@@ -113,10 +113,11 @@ def queued(agent):
 
 
 # --- item 6
-def google():
-    a = base("google", [(P.cid(60), "Start", "claude", "ask", {})]); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window()
+def google(only):  # one app start for each agent: a hidden split pane keeps its menu in the page
+    a = base("google-" + only.lower(), [(P.cid(60), "Start", "claude", "ask", {})]); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window()
     agy = lambda: [l for l in (open(a.home + "/.qa/agy.log").read().splitlines() if os.path.exists(a.home + "/.qa/agy.log") else []) if " terminal " in l]
     for name, count, last in (("Gemini", lambda: len(P.terminals(a.home, "gemini")), lambda: P.flags(a.home, "gemini", P.terminals(a.home, "gemini")[-1])), ("Antigravity", lambda: len(agy()), lambda: agy()[-1])):
+        if name != only: continue
         try:
             a.click("//button[@aria-label='New tab']"); time.sleep(1); a.shot("new-tab-menu"); a.click("//*[@role='menuitem'][contains(.,%s)]" % json.dumps(name)); a.until(count, 60, name + " terminal"); time.sleep(4); say(name, "before Plan:", last())
             palette(a, "plan"); time.sleep(1.5); say("plan rows", a.db("select title, mode, workflow_mode from conversations")); a.js(VIS + "document.querySelectorAll('[data-qa-now]').forEach(e=>e.removeAttribute('data-qa-now'));[...document.querySelectorAll('summary[aria-label=\"Split terminal right\"]')].filter(vis).at(-1).setAttribute('data-qa-now','1')"); a.click("//*[@data-qa-now]"); time.sleep(1); a.shot(name + "-split-menu"); c = count(); a.click("//*[@role='menuitem' or self::button][starts-with(normalize-space(.),%s)]" % json.dumps(name)); a.until(lambda: count() > c, 60, "second terminal"); time.sleep(4); a.shot(name + "-plan"); a.xshot(name + "-plan")
@@ -126,7 +127,7 @@ def google():
 
 
 install(lib.DEFAULT); t = cases.template(); say("TEMPLATE", dict(zip([r[1] for r in t.db("pragma table_info(conversations)")], t.db("select * from conversations")[0]))); serve()
-JOBS = [(chat, "claude"), (chat, "codex"), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google,)]
+JOBS = [(chat, "claude"), (chat, "codex"), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google, "Gemini"), (google, "Antigravity")]
 for j in JOBS:
     if not ONLY or j[0].__name__ in ONLY: run(*j)
 finish(CONTROL)

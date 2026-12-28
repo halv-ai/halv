@@ -117,11 +117,12 @@ def queued(agent):
 
 
 # --- item 6
-def google():
+def google(only):  # one app start for each agent, as on Linux
     base_([(P.cid(60), "Start", "claude", "ask", {})])
     def agy():
         p = H + "/.qa/agy.log"; return [l for l in (open(p).read().splitlines() if os.path.exists(p) else []) if " terminal " in l]
     for name, count, last in (("Gemini", lambda: len(P.terminals(H, "gemini")), lambda: P.flags(H, "gemini", P.terminals(H, "gemini")[-1])), ("Antigravity", lambda: len(agy()), lambda: agy()[-1])):
+        if name != only: continue
         try:
             open_item(name); wait(count, 60, name + " terminal"); time.sleep(4); info(name + " before Plan", last()); palette("plan"); info("rows", db("select title, mode, workflow_mode from conversations")); click("*", "^Split terminal right$"); snap("6-split-menu"); c = count()
             click("AXMenuItem", "^" + name); wait(lambda: count() > c, 60, "second terminal"); time.sleep(4); snap("6-%s-plan" % name); check("6 %s, Plan on: a new terminal opens in plan mode" % name, re.search(r"--approval-mode[ =]plan|--mode=plan", last()), last())
@@ -132,7 +133,7 @@ def main():
     os.makedirs(O, exist_ok=True)
     try:
         put(DMG); template(); serve()
-        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Google agents", google), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex")): section(name, fn, *a)
+        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Gemini", google, "Gemini"), ("6 Antigravity", google, "Antigravity"), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex")): section(name, fn, *a)
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
     json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str); bad = [r for r in results if r["ok"] is False]
