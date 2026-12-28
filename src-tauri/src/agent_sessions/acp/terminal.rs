@@ -56,6 +56,14 @@ const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 /// end in milliseconds, but one that a driver holds may never end.
 const END_AFTER_KILL: Duration = Duration::from_secs(5);
 
+/// How long `watch` waits after the command exited.
+struct Waits {
+    /// For the readers to drain the pipes.
+    drain: Duration,
+    /// For the end of the processes that the command left.
+    end: Duration,
+}
+
 /// Ids are unique in the app, so two sessions of one conversation never
 /// share a command card.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -71,7 +79,7 @@ pub(in crate::agent_sessions) struct Terminals {
 }
 
 #[cfg(test)]
-type InsertHook = Box<dyn FnOnce(&Terminals) + Send>;
+type InsertHook = Box<dyn FnOnce(&Terminals, &Terminal) + Send>;
 
 #[derive(Default)]
 struct Registry {
@@ -525,18 +533,20 @@ impl Terminals {
         {
             let hook = self.before_insert.lock().unwrap().take();
             if let Some(hook) = hook {
-                hook(self);
+                hook(self, &terminal);
             }
         }
         {
-            // Another create may have taken the last place while this one
-            // started its command.
+            // Another create may have taken the last place, or the session may
+            // have closed, while this one started its command.
             let mut registry = self.registry.lock().unwrap();
             if let Err(refused) = Self::check_room(&registry) {
                 drop(registry);
                 terminal.family.terminate();
-                let _ = child.wait();
-                terminal.family.wait_for_end(END_AFTER_KILL);
+                // The caller holds the adapter state, which Stop needs, and
+                // nobody needs the end of this command. The thread only
+                // reaps it.
+                thread::spawn(move || child.wait());
                 return Err(refused);
             }
             registry.open.insert(id.clone(), terminal.clone());
@@ -564,7 +574,10 @@ impl Terminals {
             sink,
             pumps,
             switch,
-            DRAIN_AFTER_EXIT,
+            Waits {
+                drain: DRAIN_AFTER_EXIT,
+                end: END_AFTER_KILL,
+            },
         );
         Ok(json!({ "terminalId": id }))
     }
@@ -737,8 +750,7 @@ fn pump(mut reader: Box<dyn Pipe>, stream: Arc<Stream>) -> thread::JoinHandle<()
 /// Reaps the command, kills what it left in its process group and waits for
 /// the end of those processes. Then it answers the waiting
 /// terminal/wait_for_exit calls and closes the card. Turning `switch` off
-/// kills the command, in every session. The readers get up to `drain` after
-/// the exit.
+/// kills the command, in every session.
 fn watch(
     mut child: Child,
     terminal: Arc<Terminal>,
@@ -746,7 +758,7 @@ fn watch(
     sink: Option<Sender<Late>>,
     pumps: Vec<thread::JoinHandle<()>>,
     switch: &'static AtomicBool,
-    drain: Duration,
+    waits: Waits,
 ) {
     let started = Instant::now();
     thread::spawn(move || {
@@ -771,7 +783,7 @@ fn watch(
         terminal.family.terminate();
         // A process outside the family may still hold a pipe open. The
         // readers drain what the command wrote, then stop.
-        let deadline = Instant::now() + drain;
+        let deadline = Instant::now() + waits.drain;
         while pumps.iter().any(|pump| !pump.is_finished()) && Instant::now() < deadline {
             terminal.stream.send_due();
             thread::sleep(Duration::from_millis(5));
@@ -783,7 +795,7 @@ fn watch(
         terminal.stream.send_rest();
         // The agent may remove the folder of the command as soon as it knows
         // of the exit.
-        terminal.family.wait_for_end(END_AFTER_KILL);
+        terminal.family.wait_for_end(waits.end);
         let exit = Exit::of(status);
         let (waiters, truncated) = {
             let mut output = terminal.stream.output.lock().unwrap();
@@ -862,6 +874,16 @@ mod tests {
                 }
                 Late::Reply(reply) => panic!("unexpected reply {reply}"),
             }
+        }
+    }
+
+    /// Nobody waits for the end of a refused command, and on Windows it holds
+    /// its folder until then.
+    fn remove_folder_of_refused(dir: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = std::fs::remove_dir_all(dir) {
+            assert!(Instant::now() < deadline, "{error}");
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -1050,7 +1072,10 @@ mod tests {
         // stop from the release can end the reader and close the card. A
         // limit on the elapsed time would also measure the kill, which runs
         // pgrep and is slow on a busy machine.
-        let drain = Duration::from_secs(60 * 60);
+        let waits = Waits {
+            drain: Duration::from_secs(60 * 60),
+            end: END_AFTER_KILL,
+        };
         watch(
             child,
             terminal.clone(),
@@ -1058,7 +1083,7 @@ mod tests {
             Some(sink),
             pumps,
             &ON,
-            drain,
+            waits,
         );
         terminals.release(&json!({ "terminalId": id })).unwrap();
         let events = card_events(&late);
@@ -1143,7 +1168,7 @@ mod tests {
         // The last place is free when this create checks before its spawn,
         // and taken by another create before it inserts.
         let other_dir = dir.clone();
-        *terminals.before_insert.lock().unwrap() = Some(Box::new(move |terminals| {
+        *terminals.before_insert.lock().unwrap() = Some(Box::new(move |terminals, _| {
             create(terminals, &other_dir).unwrap();
         }));
         let refused = create(&terminals, &dir).unwrap_err();
@@ -1171,7 +1196,90 @@ mod tests {
             started, MAX_OPEN_TERMINALS,
             "the refused command got a card"
         );
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_folder_of_refused(&dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_refused_create_does_not_wait_for_the_end_of_its_command() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let dir = folder("refused-end");
+        let terminals = Terminals::default();
+        let (hold, held) = mpsc::channel();
+        // The session closes after the command started, as with a Stop.
+        *terminals.before_insert.lock().unwrap() = Some(Box::new(move |terminals, refused| {
+            terminals.kill_all();
+            let shell = refused.family.hold_end_of("cmd.exe");
+            hold.send((shell, Instant::now())).unwrap();
+        }));
+        let request =
+            Request::parse(&dir, &json!({ "command": "ping -n 31 127.0.0.1 >nul" })).unwrap();
+        thread::scope(|scope| {
+            let create = scope.spawn(|| {
+                let reply = terminals.create(
+                    request,
+                    SandboxMode::DangerFullAccess,
+                    &WorkspaceRoots::for_cwd(&dir),
+                    &ON,
+                );
+                (reply, Instant::now())
+            });
+            let (shell, since) = held.recv_timeout(Duration::from_secs(60)).unwrap();
+            shell.wait_until_ending();
+            while !create.is_finished() {
+                assert!(
+                    since.elapsed() < END_AFTER_KILL * 2,
+                    "the refusal waits for the shell"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            let (reply, returned) = create.join().unwrap();
+            assert_eq!(reply.unwrap_err().message, "The session is closing.");
+            // The shell is still held, so a wait for it took all its time.
+            let took = returned - since;
+            assert!(took < END_AFTER_KILL, "the refusal took {took:?}");
+            shell.release();
+        });
+        remove_folder_of_refused(&dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_card_stays_open_until_every_process_of_the_command_ended() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let mut command = shell_command("ping -n 31 127.0.0.1 >nul", &[]);
+        crate::process::hide_console(&mut command);
+        let child = command.stdin(Stdio::null()).spawn().unwrap();
+        let (sink, late) = mpsc::channel();
+        let id = "t".to_owned();
+        let terminal = Arc::new(Terminal {
+            family: ProcessFamily::for_agent(&child).unwrap(),
+            stream: Arc::new(Stream::new(id.clone(), Some(sink.clone()), 1024)),
+        });
+        let ping = terminal.family.hold_end_of("ping.exe");
+        // The wait outlasts the test, so only the end of ping closes the card.
+        let waits = Waits {
+            drain: DRAIN_AFTER_EXIT,
+            end: Duration::from_secs(60 * 60),
+        };
+        watch(
+            child,
+            terminal.clone(),
+            id,
+            Some(sink),
+            Vec::new(),
+            &ON,
+            waits,
+        );
+        terminal.release();
+        ping.wait_until_ending();
+        let early = late.recv_timeout(Duration::from_secs(2));
+        assert!(
+            matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+            "{early:?} before the end of ping"
+        );
+        ping.release();
+        card_events(&late);
     }
 
     #[test]
