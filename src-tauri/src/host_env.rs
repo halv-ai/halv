@@ -47,6 +47,20 @@ pub fn running_from_appimage() -> bool {
     }
 }
 
+/// Tells if `path` is in the folder where this AppImage is mounted.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_in_appimage(path: &Path) -> bool {
+    std::env::var_os("APPDIR")
+        .filter(|appdir| !appdir.is_empty())
+        .map(PathBuf::from)
+        .is_some_and(|appdir| {
+            path.starts_with(&appdir)
+                || appdir
+                    .canonicalize()
+                    .is_ok_and(|appdir| path.starts_with(appdir))
+        })
+}
+
 pub fn scrubbed_path(path: &OsStr, appdir: &Path) -> OsString {
     let entries = std::env::split_paths(path)
         .filter(|entry| !entry.starts_with(appdir))

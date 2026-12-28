@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod appimage;
 pub mod apply_patch;
 mod bwrap;
 #[cfg(target_os = "macos")]
@@ -1729,6 +1731,7 @@ pub(crate) fn rtk_tokens_saved_at(database_path: &Path) -> Option<u64> {
 /// managed Headroom child for RTK gain polling on a clean installation.
 pub(crate) fn rtk_path_environment() -> Option<OsString> {
     let binary = locate_rtk_binary()?;
+    let binary = program_for_commands(&binary, rtk_binary_name()).unwrap_or(binary);
     let database_path = rtk_database_path();
     prepare_rtk_state_directory(&database_path)
         .then(|| path_with_preferred_rtk(&binary))
@@ -2578,12 +2581,26 @@ fn prepare_active_rtk(binary: PathBuf, database_path: PathBuf) -> Option<ActiveR
     if !prepare_rtk_state_directory(&database_path) {
         return None;
     }
+    let binary = program_for_commands(&binary, rtk_binary_name())?;
     let path = path_with_preferred_rtk(&binary)?;
     Some(ActiveRtk {
         binary,
         database_path,
         path,
     })
+}
+
+/// The program that a command can start for `binary`. A command cannot start
+/// a program of the AppImage mount, so it gets a copy under the launcher
+/// root. Gives nothing when Halv cannot make the copy.
+pub(crate) fn program_for_commands(binary: &Path, binary_name: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if host_env::is_in_appimage(binary) {
+        return appimage::copy_in(&launcher_root()?, binary, binary_name.as_ref());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = binary_name;
+    Some(binary.to_path_buf())
 }
 
 fn prepare_rtk_state_directory(database_path: &Path) -> bool {
@@ -8721,6 +8738,68 @@ mod tests {
             assert_eq!(result.exit_code, 0, "{}", result.captured_output);
             assert!(result.rtk_route.is_some());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_rtk_copy_read_only_and_the_scratch_folders_hidden() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let appimage = MountedAppImage::new();
+        let cwd = linux_bwrap_workspace("appimage-isolation");
+        let hidden = ["/tmp", "/var/tmp"]
+            .map(|folder| Path::new(folder).join(format!("halv-hidden-{}", new_uuid_v4())));
+        for file in &hidden {
+            std::fs::write(file, "host").expect("host file should create");
+        }
+        let probe = format!(
+            "copy=$(command -v rtk) && echo \"$copy\" \
+             && ! cp /bin/true \"$copy\" && ! rm -f \"$copy\" && ! mv \"$copy\" \"$copy.old\" \
+             && ! touch \"$(dirname \"$copy\")/other\" && rtk --version \
+             && [ ! -e {} ] && [ ! -e {} ] && [ ! -e {} ] && [ -z \"$(ls -A /run)\" ]",
+            shell_quote(&appimage.mount),
+            shell_quote(&hidden[0]),
+            shell_quote(&hidden[1]),
+        );
+        let results = [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite]
+            .map(|mode| (mode, appimage.run(&probe, &cwd, mode)));
+        for file in &hidden {
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = std::fs::remove_dir_all(cwd);
+        let copy = launcher_root()
+            .expect("tests have a launcher root")
+            .join("appimage/rtk");
+        assert_eq!(
+            std::fs::read(&copy).expect("the copy should exist"),
+            std::fs::read(&appimage.rtk).expect("the bundled rtk should exist")
+        );
+        for (mode, result) in results {
+            println!(
+                "LINUX_BWRAP_APPIMAGE_ISOLATION mode={mode:?} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+            assert!(result
+                .captured_output
+                .lines()
+                .any(|line| Path::new(line) == copy));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_runs_without_rtk_when_the_rtk_of_an_appimage_cannot_be_copied() {
+        let appimage = MountedAppImage::new();
+        let cwd = linux_bwrap_workspace("appimage-no-copy");
+        let launchers = launcher_root().expect("tests have a launcher root");
+        std::fs::write(launchers, "not a folder").expect("the obstacle should create");
+        let result = appimage.run("echo hi", &cwd, SandboxMode::DangerFullAccess);
+        let _ = std::fs::remove_dir_all(cwd);
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert_eq!(result.captured_output, "hi\n");
+        assert!(result.rtk_route.is_none());
     }
 
     #[cfg(target_os = "macos")]
