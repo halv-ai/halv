@@ -3,8 +3,8 @@
 //! The agent CLIs load these files outside the chat sandbox: the nested
 //! `CODEX_HOME`, the Claude settings file, and the Kimi agent and MCP files.
 //! A sandboxed command can write to the temp directory, so Halv keeps the
-//! files under the app data directory. No sandbox write root contains that
-//! directory.
+//! files under the app data directory. That directory is read-only in the
+//! sandbox, also when the project contains it.
 //!
 //! Short CLI runs, such as model discovery, also use a private working
 //! directory here. A CLI can load project config from its working directory.

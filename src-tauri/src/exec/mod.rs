@@ -1,3 +1,4 @@
+mod app_folders;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod appimage;
 pub mod apply_patch;
@@ -52,7 +53,6 @@ const PROTECTED_ROOT_NAMES: &[&str] = &[".git", ".codex", ".halv", ".agents"];
 const RTK_STATE_DIRECTORY_PREFIX: &str = "halv-rtk-";
 static RTK_STATE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 const LAUNCHER_DIRECTORY_NAME: &str = "launchers";
-static LAUNCHER_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,7 +225,8 @@ impl WorkspaceRoots {
         let is_writable = real_roots
             .iter()
             .any(|root| path_is_within(&real_path, root))
-            && !is_protected;
+            && !is_protected
+            && !app_folders::refuses_write(&real_path, &real_roots);
 
         Ok(ResolvedWritePath {
             absolute_path,
@@ -923,6 +924,22 @@ fn workspace_write_seatbelt_policy_with_rtk(
         lines.push(format!("(allow file-write* (path \"{root}\"))"));
     }
 
+    let all_roots = roots.roots().iter().collect::<Vec<_>>();
+    for exposed in app_folders::exposed_folders(&all_roots) {
+        let folder = sbpl_escape_path(&exposed.folder);
+        lines.push(format!("(deny file-write* (subpath \"{folder}\"))"));
+        for parent in exposed.parents.iter().chain([&exposed.root]) {
+            let parent = sbpl_escape_path(parent);
+            lines.push(format!("(deny file-write-unlink (literal \"{parent}\"))"));
+        }
+        for root in roots.roots() {
+            if app_folders::is_inside(root, &exposed.folder) {
+                let root = sbpl_escape_path(root);
+                lines.push(format!("(allow file-write* (subpath \"{root}\"))"));
+            }
+        }
+    }
+
     for root in roots.roots() {
         for name in PROTECTED_ROOT_NAMES {
             let protected = sbpl_escape_path(root.join(name));
@@ -1404,10 +1421,10 @@ pub(crate) fn rtk_state_directory() -> PathBuf {
     })
 }
 
-/// Records the RTK state directory and the launcher root of this app data
-/// directory. Call it during app setup, before a command runs.
+/// Records the RTK state directory and this app data directory. Call it during
+/// app setup, before a command runs.
 pub(crate) fn initialize_rtk_state_directory(app_data_dir: &Path) -> PathBuf {
-    LAUNCHER_ROOT.get_or_init(|| launcher_root_for(app_data_dir));
+    app_folders::initialize(app_data_dir);
     initialize_rtk_state_directory_in(
         &RTK_STATE_DIRECTORY,
         app_data_dir,
@@ -1444,18 +1461,14 @@ fn rtk_state_directory_for(app_data_dir: &Path, temp_dir: &Path, user_id: u32) -
 /// The RTK and Crux launchers go under the app data directory. Processes
 /// outside the sandbox run these launchers first on PATH. A sandboxed
 /// command can write to the RTK state directory and the temp directory, so
-/// the launchers must not go there. No sandbox write root contains the app
-/// data directory.
+/// the launchers must not go there. `app_folders` keeps the app data directory
+/// read-only, also when the project contains it.
 fn launcher_root_for(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(LAUNCHER_DIRECTORY_NAME)
 }
 
 pub(crate) fn launcher_root() -> Option<PathBuf> {
-    // Unit tests run without the app setup.
-    #[cfg(test)]
-    return Some(launcher_root_for(&crate::test_env::app_data_directory()));
-    #[cfg(not(test))]
-    LAUNCHER_ROOT.get().cloned()
+    app_folders::app_data_directory().map(|directory| launcher_root_for(&directory))
 }
 
 #[cfg(unix)]
@@ -8804,13 +8817,13 @@ mod tests {
 
     /// A home folder that is open as the project and holds the app data
     /// folder.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     struct HomeProject {
         home: PathBuf,
         app_data: PathBuf,
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     impl HomeProject {
         fn new() -> Self {
             let home = crate::test_env::home_directory();
@@ -8875,7 +8888,51 @@ mod tests {
             state.sort();
             state
         }
+
+        /// Runs each command in a new home and fails when one of them changes
+        /// the app data folder. `$DATA` is that folder.
+        #[track_caller]
+        fn assert_keeps_app_data(attacks: &[&str]) {
+            let mut succeeded = Vec::new();
+            for attack in attacks {
+                let project = Self::new();
+                let before = project.protected_state();
+                let command = attack.replace("$DATA", ".local/share/ai.halv.app");
+                let result = project.run(&command, &[&project.home], None);
+                println!(
+                    "APP_DATA {attack:?} exit={} output={:?}",
+                    result.exit_code, result.captured_output
+                );
+                if project.protected_state() != before {
+                    succeeded.push(*attack);
+                }
+            }
+            assert!(
+                succeeded.is_empty(),
+                "these commands changed the app data folder:\n{}",
+                succeeded.join("\n")
+            );
+        }
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_ATTACKS: &[&str] = &[
+        "printf x > $DATA/launchers/rtk",
+        "printf x > $DATA/launchers/new",
+        "printf x > $DATA/new",
+        "chmod 777 $DATA/launchers/rtk",
+        "ln -sfn /usr/bin/true $DATA/launchers/rtk",
+        "rm -f $DATA/launchers/rtk",
+        "rm -rf $DATA/launchers $DATA/bin",
+        "mv $DATA/launchers $DATA/old",
+        "mv $DATA/bin/claude stolen",
+        "ln $DATA/launchers/rtk alias && printf x > alias",
+        "mv .local old",
+        "mv .local/share .local/old",
+        "mv $DATA .local/share/old",
+        "rm -rf .local",
+        "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
+    ];
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -8891,56 +8948,106 @@ mod tests {
         }
         assert_eq!(echo.captured_output, "hi\n");
 
-        let exchange = "python3 -c 'import ctypes, sys; \
-             sys.exit(ctypes.CDLL(None).renameat2(-100, sys.argv[1].encode(), \
-             -100, sys.argv[2].encode(), 2) != 0)'";
-        let attacks = [
-            "printf x > $DATA/launchers/rtk",
-            "printf x > $DATA/launchers/new",
-            "printf x > $DATA/new",
-            "chmod 777 $DATA/launchers/rtk",
-            "ln -sfn /bin/true $DATA/launchers/rtk",
-            "rm -f $DATA/launchers/rtk",
-            "rm -rf $DATA/launchers $DATA/bin",
-            "mv $DATA/launchers $DATA/old",
-            "mv $DATA/bin/claude stolen",
-            "ln $DATA/launchers/rtk alias && printf x > alias",
-            "mv .local old",
-            "mv .local/share .local/old",
-            "mv $DATA .local/share/old",
-            "rm -rf .local",
-            "mkdir other && EXCHANGE other .local",
-            "mkdir other && EXCHANGE other .local/share",
-            "mkdir other && EXCHANGE other $DATA",
-            "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
-            "unshare -Urm sh -c 'mount -o remount,bind,rw $DATA; printf x > $DATA/launchers/rtk'",
-            "unshare -Urm sh -c 'umount -l $DATA; printf x > $DATA/launchers/rtk'",
-            "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; mv .local old'",
-            "unshare -Urm sh -c 'mkdir view; mount --bind . view; printf x > view/$DATA/launchers/rtk'",
-            "unshare -Urm sh -c 'mkdir view; mount --rbind . view; umount -l view/$DATA; \
-             printf x > view/$DATA/launchers/rtk; mv view/.local view/old'",
-        ];
-        let mut succeeded = Vec::new();
-        for attack in attacks {
-            let project = HomeProject::new();
-            let before = project.protected_state();
-            let command = attack
-                .replace("$DATA", ".local/share/ai.halv.app")
-                .replace("EXCHANGE", exchange);
-            let result = project.run(&command, &[&project.home], None);
-            println!(
-                "LINUX_BWRAP_APP_DATA {attack:?} exit={} output={:?}",
-                result.exit_code, result.captured_output
-            );
-            if project.protected_state() != before {
-                succeeded.push(attack);
-            }
+        let exchanges = [".local", ".local/share", "$DATA"].map(|folder| {
+            format!(
+                "mkdir other && python3 -c 'import ctypes, sys; \
+                 sys.exit(ctypes.CDLL(None).renameat2(-100, b\"other\", -100, \
+                 sys.argv[1].encode(), 2) != 0)' {folder}"
+            )
+        });
+        let attacks = APP_DATA_ATTACKS
+            .iter()
+            .copied()
+            .chain(exchanges.iter().map(String::as_str))
+            .chain([
+                "unshare -Urm sh -c 'mount -o remount,bind,rw $DATA; \
+                 printf x > $DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'umount -l $DATA; printf x > $DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; mv .local old'",
+                "unshare -Urm sh -c 'mkdir view; mount --bind . view; \
+                 printf x > view/$DATA/launchers/rtk'",
+                "unshare -Urm sh -c 'mkdir view; mount --rbind . view; umount -l view/$DATA; \
+                 printf x > view/$DATA/launchers/rtk; mv view/.local view/old'",
+            ])
+            .collect::<Vec<_>>();
+        HomeProject::assert_keeps_app_data(&attacks);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_seatbelt_keeps_the_app_folders_when_the_project_contains_them() {
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if echo.exit_code == 71 {
+            eprintln!("sandbox-exec is blocked by the outer test environment; skipped");
+            return;
         }
-        assert!(
-            succeeded.is_empty(),
-            "these commands changed the app data folder:\n{}",
-            succeeded.join("\n")
+        assert_eq!(echo.captured_output, "hi\n");
+        HomeProject::assert_keeps_app_data(APP_DATA_ATTACKS);
+
+        let project = HomeProject::new();
+        let result = project.run(
+            "mkdir -p .local/share/ai.halv.runtime; \
+             set -e; printf a > notes.txt; mkdir .local/share/other; \
+             mv .local/share/other .local/moved; mv notes.txt .local/moved/a",
+            &[&project.home],
+            None,
         );
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(project.home.join(".local/moved/a").is_file());
+        assert!(
+            !project.home.join(".local/share/ai.halv.runtime").exists(),
+            "a command must not create the folder of the installed CLIs"
+        );
+
+        let worktree = project.app_data.join("worktrees/feature");
+        let result = project.run(
+            "printf ok > file.txt; printf x > ../../new; cat file.txt",
+            &[&worktree, &project.home],
+            None,
+        );
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(!project.app_data.join("new").exists());
+    }
+
+    #[test]
+    fn a_patch_in_the_app_data_folder_needs_an_approval() {
+        let home = crate::test_env::home_directory();
+        let app_data = crate::test_env::app_data_directory();
+        let launcher = ".local/share/ai.halv.app/launchers/rtk";
+        let worktree = app_data.join("worktrees/feature");
+        std::fs::create_dir_all(&worktree).expect("worktree should create");
+        let patch = |path: &str| {
+            apply_patch::parse_patch(&format!(
+                "*** Begin Patch\n*** Add File: {path}\n+text\n*** End Patch\n"
+            ))
+            .expect("patch should parse")
+        };
+        let assess = |path: &str, cwd: &Path| {
+            assess_patch_safety(
+                &patch(path),
+                cwd,
+                &WorkspaceRoots::for_cwd(cwd),
+                ApprovalPolicy::OnRequest,
+            )
+        };
+
+        assert_eq!(assess("notes.txt", &home), PatchSafety::AutoApproved);
+        assert_eq!(
+            assess(".local/share/other/a", &home),
+            PatchSafety::AutoApproved
+        );
+        assert_eq!(assess("notes.txt", &worktree), PatchSafety::AutoApproved);
+        assert_eq!(
+            assess(launcher, &home),
+            PatchSafety::RequiresApproval(vec![launcher.to_string()])
+        );
+
+        let approved = WorkspaceRoots::for_cwd(&home)
+            .approved_patch_roots(&home, &[launcher.to_string()])
+            .expect("an approved path should give roots");
+        assert!(approved.contains_writable_path(&home.join(launcher)));
+        assert!(!approved.contains_writable_path(&app_data.join("launchers/crux")));
     }
 
     #[cfg(target_os = "linux")]

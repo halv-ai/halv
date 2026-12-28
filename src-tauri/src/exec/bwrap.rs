@@ -2,7 +2,7 @@
 use std::{path::PathBuf, process::Command};
 
 #[cfg(any(target_os = "linux", test))]
-use super::{normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
+use super::{app_folders, normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
 
 pub(super) const BWRAP_PATH: &str = "bwrap";
 
@@ -39,14 +39,31 @@ pub(super) fn bubblewrap_args(
     ];
 
     if matches!(policy, SandboxMode::WorkspaceWrite) {
-        for root in workspace_roots.roots() {
-            if is_private_scratch_root(root) {
+        let roots = workspace_roots
+            .roots()
+            .iter()
+            .filter(|root| !is_private_scratch_root(root))
+            .collect::<Vec<_>>();
+        for root in &roots {
+            push_mount(&mut args, "--bind", root);
+        }
+
+        // A command can rename a folder that contains a mount point, but not
+        // the mount point itself. So each folder above the app data folder is
+        // also a mount point, and stays writable.
+        for exposed in app_folders::exposed_folders(&roots) {
+            if !exposed.folder.is_dir() {
                 continue;
             }
-            let root = path_arg(root);
-            args.push("--bind".to_string());
-            args.push(root.clone());
-            args.push(root);
+            for parent in &exposed.parents {
+                push_mount(&mut args, "--bind", parent);
+            }
+            push_mount(&mut args, "--ro-bind", &exposed.folder);
+            for root in &roots {
+                if app_folders::is_inside(root, &exposed.folder) {
+                    push_mount(&mut args, "--bind", root);
+                }
+            }
         }
 
         for protected_path in protected_paths {
@@ -56,10 +73,7 @@ pub(super) fn bubblewrap_args(
                 .iter()
                 .any(|root| path_is_within(&protected_path, &normalize_path_lexically(root)))
             {
-                let protected_path = path_arg(&protected_path);
-                args.push("--ro-bind".to_string());
-                args.push(protected_path.clone());
-                args.push(protected_path);
+                push_mount(&mut args, "--ro-bind", &protected_path);
             }
         }
     }
@@ -69,10 +83,7 @@ pub(super) fn bubblewrap_args(
     // Headroom process can observe the same counters. The rest of the scratch
     // filesystem stays private.
     if let Some(state_dir) = shared_rtk_state_dir.filter(|path| path.is_dir()) {
-        let state_dir = path_arg(state_dir);
-        args.push("--bind".to_string());
-        args.push(state_dir.clone());
-        args.push(state_dir);
+        push_mount(&mut args, "--bind", state_dir);
     }
 
     args
@@ -114,6 +125,7 @@ pub(super) fn is_private_scratch_root(root: &std::path::Path) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn path_arg(path: &std::path::Path) -> String {
-    path.to_string_lossy().to_string()
+fn push_mount(args: &mut Vec<String>, option: &str, path: &std::path::Path) {
+    let path = path.to_string_lossy();
+    args.extend([option, &path, &path].map(str::to_string));
 }
