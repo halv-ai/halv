@@ -120,8 +120,8 @@ def annotate():
         if page(): break
         snap("4-browser-not-up"); log("the page is not up, once more"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); key(RETURN); time.sleep(16)
     snap("4-browser-page")
-    click("AXButton", "^Annotate$"); img = wait(page, 25, "page image"); pointer("click", img); time.sleep(2); snap("4-annotate-click")
-    note = wait(lambda: next((r for r in tree() if r["role"] == "AXTextArea" and r["w"] > 60 and not {"Message", "Terminal input"} & set(names(r)) and "xterm-helper-textarea" not in r["cls"]), None), 15, "annotation field"); pointer("click", note); qax("text", "QA464 annotation: make this bigger"); click("AXButton", "^Save annotation$"); snap("4-annotation-saved"); click("AXButton", "^Send annotations to chat$")
+    click("*", "^Annotate$"); img = wait(page, 25, "page image"); pointer("click", img); time.sleep(2); snap("4-annotate-click")
+    note = wait(lambda: next((r for r in tree() if r["role"] == "AXTextArea" and r["w"] > 60 and not {"Message", "Terminal input"} & set(names(r)) and "xterm-helper-textarea" not in r["cls"]), None), 15, "annotation field"); pointer("click", note); qax("text", "QA464 annotation: make this bigger"); click("*", "^Save annotation$"); snap("4-annotation-saved"); click("*", "^Send annotations to chat$")
 
 
 # --- item 5
@@ -152,7 +152,8 @@ def main():
     os.makedirs(O, exist_ok=True)
     try:
         cmd("pkill", "-f", "UserNotificationCenter"); put(DMG); template(); serve()  # a prompt that an earlier round left on the screen
-        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Gemini", google, "Gemini"), ("6 Antigravity", google, "Antigravity"), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex")): section(name, fn, *a)
+        cases = (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Gemini", google, "Gemini"), ("6 Antigravity", google, "Antigravity"), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex"))
+        for name, fn, *a in (cases[-2:] + cases[:-2] if CONTROL else cases): section(name, fn, *a)  # item 1 first in the control
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
     json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str); bad = [r for r in results if r["ok"] is False]
