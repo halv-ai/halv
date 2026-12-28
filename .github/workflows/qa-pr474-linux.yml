@@ -116,9 +116,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: resume, only: "resume", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
-          - { build: head, control: 0, cli: codex, part: resume, only: "resume", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
-          - { build: main, control: 1, cli: claude, part: resume, only: "resume", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: claude, part: live, only: "live", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
+          - { build: head, control: 0, cli: claude, part: away, only: "away", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
+          - { build: head, control: 0, cli: codex, part: live, only: "live", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
+          - { build: head, control: 0, cli: codex, part: away, only: "away", sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a }
+          - { build: main, control: 1, cli: claude, part: live, only: "live", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

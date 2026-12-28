@@ -201,6 +201,29 @@ def terminal_output(h, delay, code, silence=0):
 
 
 def card_buttons(h): return h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).map(e=>e.innerText.trim())")
+LIVE = [False]
+def live_terminal(h, row, cid, s, text, r, look, n):
+    """The terminal started again by itself. The user types in it, finds the returned text and sends it."""
+    a = h.a; bad = row["problems"].append; note = row.setdefault("notes", []).append; row["starts"] = len(h.events(None, "start")) - n
+    row["result"] = "LIVE, TEXT IN VIEW" if r["box"] == text else "LIVE, TEXT NOT IN VIEW"
+    note("live terminal; error on the screen: %s; composer %r" % (r["error"], r["box"]))
+    if h.prompts(s): bad("the message went out by itself")
+    k = tok("k", "p"); p = h.js("const e=[...document.querySelectorAll('.terminal-xterm-host')].find(q.shown);if(!e)return null;const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]")
+    if p: x11.move(*h.screen(p)); time.sleep(.2); x11.click(); time.sleep(.5); x11.type(k); time.sleep(.5); x11.key(RETURN); time.sleep(3)
+    row["typed_in_terminal"] = [e.get("terminal") for e in h.events(k, "prompt")]; now = look("typed")
+    if not row["typed_in_terminal"]: note("the text typed in the terminal did not reach the CLI")
+    if k in (now["box"] or ""): bad("the text typed in the terminal went to the composer")
+    if now["box"] != text:
+        # The live terminal covers the composer. The user closes its pane and opens the conversation again.
+        row["way_back"] = [["Close pane", close_pane(h)], ["open again", search(h, cid)]]; time.sleep(3); now = look("opened-again")
+        note("after Close pane and open again: composer %r, saved draft %s" % (now["box"], now["where"]["draft_db"]))
+        if now["box"] != text or now["where"]["queue_db"] or now["where"]["cli"]: bad("the text is not in the composer once after Close pane: %s, composer %r" % (now["where"], now["box"])); done(h, row); return
+    x11_focus(h); x11.key(RETURN); time.sleep(9); r = look("sent"); row["prompts"] = h.prompts(s)
+    if h.prompts(s) != 1 or r["where"]["composer"] or r["where"]["queue_db"]: bad("Send after the return: %s prompts, %s" % (h.prompts(s), r["where"]))
+    if r["error"] or r["failed_to_open"]: note("the error is still on the screen after the Send")
+    done(h, row)
+
+
 def terminal_resume(h, delay, way):
     """The CLI refuses the message, then the user presses Resume (or Open shell here) on the exit card. A live pane that ended has no Resume, so the user goes to another conversation and back, or opens the app again, to get the saved pane. What stays on the screen is recorded, not judged."""
     a = h.a; cid = TERMINALS.pop(0); s = tok("z", "s"); text = s + " write the report"; row = {"case": "terminal, the CLI ends after %s s, then %s" % (delay, way), "token": s, "problems": []}; bad = row["problems"].append
@@ -212,6 +235,7 @@ def terminal_resume(h, delay, way):
     r = look("refused"); term(a, None); n = len(h.events(None, "start")); t = time.time()
     if way == "Resume after another conversation": row["other"] = show(h, a.db("select id from conversations where title=? and id<>?", TITLE[0], cid)[0][0]); time.sleep(3); row["back"] = show(h, cid); time.sleep(4); r = look("back-in-view")
     if way == "Resume after an app restart": a.quit(); h.start(); time.sleep(5); row["back"] = show(h, cid); time.sleep(4); r = look("back-in-view")
+    if LIVE[0] and way != "Open shell here" and not r["card"]: live_terminal(h, row, cid, s, text, r, look, n); return
     if way != "Open shell here" and not r["card"]: row["result"] = "NO CARD"; row["starts"] = [e["argv"] for e in h.events(None, "start")[n:]]; row.setdefault("notes", []).append("no exit card after the way back, box %r, error %s" % (r["box"], r["error"])); done(h, row); return
     b = h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).find(e=>e.innerText.trim()===arguments[0])??null", "Open shell here" if way == "Open shell here" else "Resume")
     if not b: row["result"] = "NO BUTTON"; row.setdefault("notes", []).append("the card has only %s" % r["card"]); done(h, row); return
@@ -272,13 +296,15 @@ def switch(h, kind, how, delay=5):
     if ub["box"] != other: bad("the text of B changed: %r" % ub["box"])
     if ub["queue"] or ub["chips"] or ub["held"] or error(h, how): bad("B has something of A: %s %s" % (ub, row["B_alerts"]))
     ca = ca or conv(a, s); row["A"] = ca; q = {c: [(x["text"][:80], x.get("referenceIds"), x.get("failedFirstSend")) for x in v] for c, v in queues(a).items()}; row["queues"] = q
+    # The app sees the exit up to one poll later, so a close race can end in either place. Once in one place is right.
+    if back and s in json.dumps(q): back = False; row["expected_in"] = "queue of A (the view changed before the app saw the exit)"
     w, _ = h.where(s)
     if CONTROL: row.update(where=w, result=verdict(w, ub)); bad(row["result"]); allow(a); term(a, None); ca and show(h, ca); a.shot(s + "-view-A"); row["A_ui"] = h.ui(); w, u = h.where(s); row["result"] = verdict(w, u); done(h, row); return
     if ca:
         if back:
             if q: bad("the message is in a queue too: %s" % q)
-        elif list(q) != [ca] or len(q[ca]) != 1: bad("the message is not once in the saved queue of A: %s" % q)
-        elif not q[ca][0][1]: bad("the queue item has no reference")
+        elif s not in json.dumps(q.get(ca)) or json.dumps(q).count(s) != 1: bad("the message is not once in the saved queue of A: %s" % q)
+        elif not [x for x in q[ca] if s in x[0]][0][1]: bad("the queue item has no reference")
         row["opened_by"] = show(h, ca)
     else: row["note"] = "no row for A: the message waits for the new conversation"; h.new()
     time.sleep(1.5); a.shot(s + "-view-A")
@@ -467,6 +493,8 @@ def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
 def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
 def group_resume(h): make_terminals(h, 11); [guard(h, terminal_resume, *c) for c in ((3, "Resume in the same view"), (3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (3, "Open shell here"))]; [guard(h, terminal_output, *c) for c in ((0, 1, 1), (0, 1, 1), (.1, 1, 1), (.5, 1, 1), (3, 1, 1), (0, 0, 1))]
+def group_live(h): LIVE[0] = True; make_terminals(h, 5); [guard(h, terminal_resume, *c) for c in ((3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (0, "Resume after an app restart"))]
+def group_away(h): make_terminals(h, 5); [guard(h, switch, "terminal", "terminal", d) for d in (0, 0, 1, 5)]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
 def group_typed(h): [guard(h, typed_case, k, how) for k in ("new", "ongoing") for how in ("disk", "busy")]
 def group_worktree(h): [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("no new text", "text after the refusal", "text during the Send")]; guard(h, worktree, "ongoing", "second reference")
@@ -477,7 +505,7 @@ def group_stop(h):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
 def group_stoptime(h): [guard(h, es.later, k, 0, True) for _ in range(4) for k in ("new", "ongoing")]
-GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
+GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, live=group_live, away=group_away, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
 
 
 if __name__ == "__main__":
