@@ -52,6 +52,10 @@ const READ_POLL: Duration = Duration::from_millis(50);
 /// process that left the family can hold a pipe open for ever.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 
+/// How long the end of a command waits for the processes that it left. They
+/// end in milliseconds, but one that a driver holds may never end.
+const END_AFTER_KILL: Duration = Duration::from_secs(5);
+
 /// Ids are unique in the app, so two sessions of one conversation never
 /// share a command card.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -532,6 +536,7 @@ impl Terminals {
                 drop(registry);
                 terminal.family.terminate();
                 let _ = child.wait();
+                terminal.family.wait_for_end(END_AFTER_KILL);
                 return Err(refused);
             }
             registry.open.insert(id.clone(), terminal.clone());
@@ -729,10 +734,11 @@ fn pump(mut reader: Box<dyn Pipe>, stream: Arc<Stream>) -> thread::JoinHandle<()
     })
 }
 
-/// Reaps the command, kills what it left in its process group, then answers
-/// the waiting terminal/wait_for_exit calls and closes the card. Turning
-/// `switch` off kills the command, in every session. The readers get up to
-/// `drain` after the exit.
+/// Reaps the command, kills what it left in its process group and waits for
+/// the end of those processes. Then it answers the waiting
+/// terminal/wait_for_exit calls and closes the card. Turning `switch` off
+/// kills the command, in every session. The readers get up to `drain` after
+/// the exit.
 fn watch(
     mut child: Child,
     terminal: Arc<Terminal>,
@@ -775,6 +781,9 @@ fn watch(
             let _ = pump.join();
         }
         terminal.stream.send_rest();
+        // The agent may remove the folder of the command as soon as it knows
+        // of the exit.
+        terminal.family.wait_for_end(END_AFTER_KILL);
         let exit = Exit::of(status);
         let (waiters, truncated) = {
             let mut output = terminal.stream.output.lock().unwrap();
