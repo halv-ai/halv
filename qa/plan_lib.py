@@ -28,7 +28,7 @@ def seed(path, base, convs):
     c.execute("delete from workspace_tabs"); c.execute("update conversations set archived_at=datetime('now') where id=?", (base,))
     for i, (id, title, agent, policy, extra) in enumerate(convs):
         be, model, session = AGENTS[agent]; now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
-        r = dict(row, id=id, title=title, title_source="user", agent_backend=be, model=model, agent_session_model=session, approval_policy_override=policy, workflow_mode="default", agent_mode=1, mode="chat", draft="", draft_only=0, archived_at=None, created_at=now, updated_at=now)
+        r = dict(row, id=id, title=title, title_source="manual", agent_backend=be, model=model, agent_session_model=session, approval_policy_override=policy, workflow_mode="default", agent_mode=1, mode="chat", draft="", draft_only=0, archived_at=None, created_at=now, updated_at=now)
         r.update(extra); r = {k: v for k, v in r.items() if k in row}
         c.execute("insert into conversations(%s) values(%s)" % (",".join(r), ",".join("?" * len(r))), list(r.values()))
         for role, text in (("user", "%s-%d question" % (SEED, i)), ("assistant", "Old answer %d of the fixture" % i)):

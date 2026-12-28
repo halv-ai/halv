@@ -58,6 +58,11 @@ for line in lines(None):
     c = m.get("message", {}).get("content")
     text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
     note("prompt #%d [%s] %s" % (n, sid, json.dumps(text[-1500:])))
+    if "--no-session-persistence" not in a:
+        # The real CLI saves each session here. Halv looks for this file before it resumes one.
+        folder = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), "projects", "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, sid + ".jsonl"), "a") as f: f.write(json.dumps(dict(m, cwd=os.getcwd(), sessionId=sid)) + "\n")
     if "--replay-user-messages" in a: out(dict(m, session_id=sid))
     d = float(rd(".fake-claude-delay", "0") or 0)
     interrupted = False

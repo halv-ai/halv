@@ -21,12 +21,14 @@ env:
 
 jobs:
   build:
-    name: Linux (${{ matrix.build }})
+    name: Linux (${{ matrix.build }}, ${{ matrix.part }})
     runs-on: ubuntu-22.04
     timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
+        build: [main, head]
+        part: [chat, kimi terminal, queued google]
         include:
           - build: main
             sha: 032b504e0820a24bfd59a0db3b4cbab77142f2d4
@@ -122,6 +124,7 @@ jobs:
         env:
           QA_BUILD: ${{ matrix.build }}
           QA_SCRIPT: plan.py
+          QA_ONLY: ${{ matrix.part }}
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
@@ -131,6 +134,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-${{ matrix.build }}
+          name: linux-${{ matrix.build }}-${{ matrix.part }}
           path: ${{ runner.temp }}/qa-out
           retention-days: 14
