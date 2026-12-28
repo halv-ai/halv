@@ -128,14 +128,30 @@ def term(a, seconds):
     else: open(p, "w").write(str(seconds))
 
 
+def close_pane(h):
+    b = h.js("return [...document.querySelectorAll('button')].find(b=>q.shown(b)&&b.innerText.trim()==='Close pane')??[...document.querySelectorAll('.terminal-pane button')].find(b=>q.shown(b)&&/^Close pane/.test(b.getAttribute('aria-label')||b.title||''))??null")
+    if b: h.a.at(b[KEY]); time.sleep(3)
+    return bool(b)
+def search(h, cid):
+    """Opens a conversation without a tab: the user types its title in the search of the sidebar."""
+    a = h.a; title = a.db("select title from conversations where id=?", cid)[0][0]; e = h.js("return document.querySelector('input[aria-label=\"Search conversations\"]')"); a.at(e[KEY]); time.sleep(.3); x11.type(title); time.sleep(2.5); a.shot(cid[:8] + "-search")
+    how = None
+    try: how = show(h, cid)
+    except AssertionError as x: how = "not found: " + str(x)[:120]
+    e = h.js("return document.querySelector('input[aria-label=\"Search conversations\"]')")
+    if e and h.js("return arguments[0].value", {KEY: e[KEY]}): a.at(e[KEY]); x11.key(es.ESCAPE); time.sleep(.5)
+    if e and h.js("return document.querySelector('input[aria-label=\"Search conversations\"]')?.value"): h.js("const e=arguments[0];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}))", {KEY: e[KEY]}); time.sleep(.5)
+    time.sleep(2); return how
+
+
 def uncover(h, cid, row):
-    """The ended terminal covers the composer. The user closes its pane."""
-    a = h.a
-    if h.ui()["box"] is not None: return
-    row["covered_by_terminal"] = True; b = a.find("//button[normalize-space(.)='Close pane']"); b = [e for e in b if h.js("return q.shown(arguments[0])", {KEY: e})]
-    if b: a.at(b[0]); time.sleep(2.5)
-    row["composer_after_close_pane"] = h.ui()["box"]
-    if h.ui()["box"] is None: row["then_opened_by"] = show(h, cid); row["composer_after_open"] = h.ui()["box"]
+    """The terminal covers the composer. The user waits for its end, closes its pane and opens the conversation again."""
+    a = h.a; steps = row.setdefault("way_back", [])
+    for _ in range(2):
+        if h.ui()["box"] is not None: return
+        time.sleep(7); c = close_pane(h); steps.append(["Close pane", c, "composer" if h.ui()["box"] is not None else "no composer"]); a.shot(row["token"] + "-pane-closed")
+        cur = h.js("return document.querySelector('[data-workspace-tab-key][aria-selected=true]')?.getAttribute('data-workspace-tab-key')??null"); steps.append(["tab in view", cur])
+        steps.append(["open again", search(h, cid), "composer" if h.ui()["box"] is not None else "no composer"]); a.shot(row["token"] + "-opened-again")
 
 
 def terminal_inview(h):
@@ -201,15 +217,15 @@ def switch(h, kind, how):
     time.sleep(1.5); a.shot(s + "-view-A")
     if kind == "terminal": uncover(h, ca, row); a.shot(s + "-view-A-composer"); a.dump(s + "-view-A")
     w, u = settle(h, s, text, row, chips, how, in_queue=True, away=True)
-    allow(a); term(a, None)
+    allow(a)
     sent = h.prompts(s); time.sleep(3)
     if h.prompts(s) != sent or sent: bad("the message went out by itself")
     if kind != "ongoing" and ca:
         a.quit(); h.start(); time.sleep(5)
-        if s not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca); uncover(h, ca, row)
+        if s not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca); time.sleep(1); uncover(h, ca, row)
         w, _ = h.where(s); row["reopened"] = w; a.shot(s + "-reopened")
         if w["queue_db"] != 1 or w["queue_ui"] != 1 or w["cli"] or w["composer"]: bad("after the app opened again: %s" % w)
-    h.fill("go on " + n); time.sleep(.3); x11_focus(h); x11.key(RETURN)
+    term(a, None); h.fill("go on " + n); time.sleep(.3); x11_focus(h); x11.key(RETURN)
     if kind == "terminal":
         # The second message of a terminal queue stays there on main too (#3959), so one of the two is enough here.
         try: a.until(lambda: h.prompts(s) or h.prompts(n), 30, "a prompt in the terminal")
@@ -303,6 +319,7 @@ def worktree(h, kind, typed):
     if q and not q[-1]["quoted"]: bad("sent without the reference")
     if typed in ("no new text", "second reference"):
         if u["box"]: bad("the composer is not empty: %r" % u["box"])
+        if kind == "ongoing" and first and not second: row["opened_first"] = show(h, first); time.sleep(1); u = h.ui(); row["first_conversation_shows"] = u["box"]; a.shot(s + "-first-conversation"); h.fill("", clear=True)
         if second:
             if not any(second in c for c in u["chips"]) and first: row["opened_first"] = show(h, first); u = h.ui(); row["chips_of_first"] = u["chips"]; a.shot(s + "-first-conversation")
             row.setdefault("notes", []).append("the second reference is %s after the run (#3961)" % ("there" if any(second in c for c in u["chips"]) else "gone"))
