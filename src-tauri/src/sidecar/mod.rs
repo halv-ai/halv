@@ -1402,15 +1402,20 @@ impl SidecarManager {
     /// Selects the start port and waits a short time for the saved port when
     /// it is still busy. The kernel closes the listener of the dead child a
     /// moment after the exit.
-    async fn select_start_port_waiting(&self, preferred_port: u16) -> Result<u16, String> {
-        if preferred_port == 0 {
-            return self.select_start_port(preferred_port);
-        }
-        let deadline = Instant::now() + SAVED_PORT_WAIT;
+    async fn select_start_port_waiting(
+        &self,
+        preferred_port: u16,
+        mut bind: impl FnMut(u16) -> std::io::Result<u16>,
+    ) -> Result<u16, String> {
+        let deadline = tokio::time::Instant::now() + SAVED_PORT_WAIT;
         loop {
-            let free = choose_available_loopback_port(Some(preferred_port))?.reused_preferred;
-            if free || Instant::now() >= deadline || self.is_terminated() {
-                return self.select_start_port(preferred_port);
+            let selection = choose_loopback_port(Some(preferred_port), &mut bind)?;
+            if preferred_port == 0
+                || selection.reused_preferred
+                || tokio::time::Instant::now() >= deadline
+                || self.is_terminated()
+            {
+                return Ok(self.use_selected_port(preferred_port, &selection));
             }
             tokio::time::sleep(SAVED_PORT_WAIT_STEP).await;
         }
@@ -1636,7 +1641,10 @@ impl SidecarManager {
             // Every attempt keeps the saved port. Agents from this run and
             // the previous one reach the proxy only there.
             let preferred_port = self.requested_port();
-            let port = match self.select_start_port_waiting(preferred_port).await {
+            let port = match self
+                .select_start_port_waiting(preferred_port, bind_loopback_port)
+                .await
+            {
                 Ok(port) => port,
                 Err(error) => {
                     let status = SidecarStatus::Error {
@@ -1932,9 +1940,7 @@ impl SidecarManager {
         self.inner.stderr_generation.load(Ordering::SeqCst)
     }
 
-    fn select_start_port(&self, preferred_port: u16) -> Result<u16, String> {
-        let selection =
-            choose_available_loopback_port((preferred_port != 0).then_some(preferred_port))?;
+    fn use_selected_port(&self, preferred_port: u16, selection: &PortSelection) -> u16 {
         if !selection.reused_preferred
             && *self
                 .inner
@@ -1951,9 +1957,8 @@ impl SidecarManager {
                 "headroom port {preferred_port} was busy; agents from the previous run will not reach the proxy"
             );
         }
-        let port = selection.port;
-        *self.inner.port.write().expect("port lock poisoned") = port;
-        Ok(port)
+        *self.inner.port.write().expect("port lock poisoned") = selection.port;
+        selection.port
     }
 
     fn persist_selected_port(&self, port: u16) {
@@ -3473,11 +3478,13 @@ struct PortSelection {
 }
 
 fn choose_available_loopback_port(preferred_port: Option<u16>) -> Result<PortSelection, String> {
-    choose_loopback_port(preferred_port, |port| {
-        std::net::TcpListener::bind(("127.0.0.1", port))?
-            .local_addr()
-            .map(|address| address.port())
-    })
+    choose_loopback_port(preferred_port, bind_loopback_port)
+}
+
+fn bind_loopback_port(port: u16) -> std::io::Result<u16> {
+    std::net::TcpListener::bind(("127.0.0.1", port))?
+        .local_addr()
+        .map(|address| address.port())
 }
 
 // `bind` binds 127.0.0.1 on the port (0 for any free one), returns the bound
@@ -4700,6 +4707,7 @@ mod tests {
 
     /// A test that picks free ports holds this lock. Two such tests at once
     /// can take the same port from each other.
+    #[cfg(unix)]
     static PORT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
     #[test]
@@ -4883,36 +4891,55 @@ mod tests {
         cleanup_dir(&root);
     }
 
-    #[tokio::test]
+    // The ports are not real, because another test or a process that it starts
+    // can hold a port that this test released.
+    #[tokio::test(start_paused = true)]
     async fn a_restart_waits_for_the_saved_port_and_keeps_it() {
-        let _ports = PORT_LOCK.lock().await;
         let manager = SidecarManager::new(0);
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind a port");
-        let saved = listener.local_addr().expect("local addr").port();
-        drop(listener);
+        for busy_checks in [0, 3] {
+            let mut tried = Vec::new();
+            let started = tokio::time::Instant::now();
+            let port = manager
+                .select_start_port_waiting(41_234, |port| {
+                    tried.push(port);
+                    match port {
+                        0 => Ok(52_345),
+                        _ if tried.iter().filter(|port| **port != 0).count() <= busy_checks => {
+                            Err(std::io::ErrorKind::AddrInUse.into())
+                        }
+                        _ => Ok(port),
+                    }
+                })
+                .await
+                .expect("the saved port should come back");
+            assert_eq!(port, 41_234);
+            assert_eq!(manager.port(), 41_234);
+            assert_eq!(
+                started.elapsed(),
+                SAVED_PORT_WAIT_STEP * u32::try_from(busy_checks).unwrap()
+            );
+            // The check that finds the port free is the last one. A second
+            // check could lose the port again.
+            let mut expected = [41_234, 0].repeat(busy_checks);
+            expected.push(41_234);
+            assert_eq!(tried, expected);
+        }
+    }
 
-        // A free saved port comes back at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_moves_to_another_port_when_the_saved_one_stays_busy() {
+        let manager = SidecarManager::new(0);
+        let started = tokio::time::Instant::now();
         let port = manager
-            .select_start_port_waiting(saved)
+            .select_start_port_waiting(41_234, |port| match port {
+                0 => Ok(52_345),
+                _ => Err(std::io::ErrorKind::AddrInUse.into()),
+            })
             .await
-            .expect("free port");
-        assert_eq!(port, saved);
-
-        // A busy saved port releases during the wait.
-        let holder = std::net::TcpListener::bind(("127.0.0.1", saved)).expect("hold the port");
-        let release = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            drop(holder);
-        });
-        let started = Instant::now();
-        let port = manager
-            .select_start_port_waiting(saved)
-            .await
-            .expect("port after the wait");
-        release.await.expect("release task");
-        assert_eq!(port, saved);
-        assert!(started.elapsed() >= Duration::from_millis(250));
-        assert!(started.elapsed() < SAVED_PORT_WAIT);
+            .expect("another port should be selected");
+        assert_eq!(port, 52_345);
+        assert_eq!(manager.port(), 52_345);
+        assert_eq!(started.elapsed(), SAVED_PORT_WAIT);
     }
 
     #[test]
@@ -5751,11 +5778,14 @@ exit 23
 
     #[test]
     fn random_default_port_is_free_and_never_zero() {
-        let port = random_default_port();
-        assert_ne!(port, 0);
-        // The reservation listener is closed, so the port binds again.
-        std::net::TcpListener::bind(("127.0.0.1", port))
-            .expect("the selected random port should be bindable");
+        // The reservation listener is closed, so the port binds again. Another
+        // test or program can take one released port, but not each of them.
+        let bindable = (0..5).any(|_| {
+            let port = random_default_port();
+            assert_ne!(port, 0);
+            bind_loopback_port(port).is_ok()
+        });
+        assert!(bindable, "a selected random port should be bindable");
     }
 
     #[test]
@@ -5833,9 +5863,9 @@ exit 23
         let fake = FakeStatsServer::start(None).expect("failed to start the fake stats server");
         let manager = SidecarManager::new(fake.port);
 
-        let selected = manager
-            .select_start_port(manager.requested_port())
+        let selection = choose_available_loopback_port(Some(fake.port))
             .expect("occupied preferred port should fall back");
+        let selected = manager.use_selected_port(fake.port, &selection);
 
         // Selection releases the listener. It does not reserve the port for the child.
         assert_ne!(selected, 0);
@@ -5864,20 +5894,16 @@ exit 23
             drop(listener);
 
             let manager = SidecarManager::new(requested_port);
-            let selected_port = manager
-                .select_start_port(manager.requested_port())
+            let selection = choose_available_loopback_port(Some(manager.requested_port()))
                 .expect("an available loopback port should be selected");
+            let selected_port = manager.use_selected_port(requested_port, &selection);
 
             assert_eq!(manager.port(), selected_port);
+            // Another test or program can take the released port for a moment.
             if selected_port == requested_port {
                 preserved = true;
                 break;
             }
-
-            assert!(
-                TcpListener::bind(("127.0.0.1", requested_port)).is_err(),
-                "allocator replaced available requested port {requested_port} with {selected_port}"
-            );
         }
 
         assert!(

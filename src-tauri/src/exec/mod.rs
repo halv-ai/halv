@@ -1449,10 +1449,9 @@ fn launcher_root_for(app_data_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn launcher_root() -> Option<PathBuf> {
-    // Unit tests run without the app setup. Other builds never use the temp
-    // directory, because a sandboxed command can write there.
+    // Unit tests run without the app setup.
     #[cfg(test)]
-    return Some(crate::test_env::thread_directory().join("launchers"));
+    return Some(launcher_root_for(&crate::test_env::app_data_directory()));
     #[cfg(not(test))]
     LAUNCHER_ROOT.get().cloned()
 }
@@ -8442,12 +8441,12 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn linux_live_bwrap_read_only_denies_workspace_write() {
+    async fn linux_bwrap_read_only_denies_workspace_write() {
         if linux_bwrap_unavailable() {
             return;
         }
 
-        let cwd_path = linux_live_workspace("readonly");
+        let cwd_path = linux_bwrap_workspace("readonly");
         let cwd = cwd_path.to_string_lossy().to_string();
         let roots = WorkspaceRoots::new(vec![cwd_path.clone()]);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -8464,7 +8463,7 @@ mod tests {
         .await
         .expect("read-only bwrap echo probe should execute");
         if linux_bwrap_blocked_by_outer_environment(&echo) {
-            eprintln!("bubblewrap is blocked by the outer test environment; Linux live assertions skipped");
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
             let _ = std::fs::remove_dir_all(cwd_path);
             return;
         }
@@ -8495,12 +8494,12 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn linux_live_bwrap_workspace_write_allows_workspace_denies_protected_and_network() {
+    async fn linux_bwrap_workspace_write_allows_workspace_denies_protected_and_network() {
         if linux_bwrap_unavailable() {
             return;
         }
 
-        let cwd_path = linux_live_workspace("workspace");
+        let cwd_path = linux_bwrap_workspace("workspace");
         std::fs::create_dir_all(cwd_path.join(".git")).expect("protected dir should create");
         let cwd = cwd_path.to_string_lossy().to_string();
         let roots = WorkspaceRoots::new(vec![cwd_path.clone()]);
@@ -8518,7 +8517,7 @@ mod tests {
         .await
         .expect("workspace write probe should execute");
         if linux_bwrap_blocked_by_outer_environment(&allowed) {
-            eprintln!("bubblewrap is blocked by the outer test environment; Linux live assertions skipped");
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
             let _ = std::fs::remove_dir_all(cwd_path);
             return;
         }
@@ -8570,6 +8569,53 @@ mod tests {
             network.exit_code, network.captured_output
         );
         assert_ne!(network.exit_code, 0);
+
+        let _ = std::fs::remove_dir_all(cwd_path);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_bwrap_runs_the_launcher_of_the_app_data_folder_and_keeps_it_read_only() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+
+        let cwd_path = linux_bwrap_workspace("launcher");
+        for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
+            let result = run_shell_command_sandboxed(
+                shell_request(
+                    "rtk --version && command -v rtk && ! ln -sfn /bin/true \"$(command -v rtk)\"",
+                ),
+                cwd_path.to_string_lossy().to_string(),
+                mode,
+                Some(WorkspaceRoots::new(vec![cwd_path.clone()])),
+                Arc::new(AtomicBool::new(false)),
+                OutputCallback::new(|_| {}),
+            )
+            .await
+            .expect("launcher probe should execute");
+            if linux_bwrap_blocked_by_outer_environment(&result) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                break;
+            }
+            println!(
+                "LINUX_BWRAP_LAUNCHER mode={mode:?} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            assert_eq!(result.exit_code, 0);
+            assert!(result.rtk_route.is_some());
+            let launcher = result
+                .captured_output
+                .lines()
+                .map(Path::new)
+                .find(|line| line.is_absolute())
+                .expect("the shell should find rtk");
+            assert_eq!(launcher.file_name(), Some(rtk_binary_name().as_ref()));
+            assert!(launcher
+                .ancestors()
+                .any(|folder| folder.ends_with(LAUNCHER_DIRECTORY_NAME)));
+            assert!(!launcher.starts_with(canonical_temp_directory()));
+        }
 
         let _ = std::fs::remove_dir_all(cwd_path);
     }
@@ -8680,9 +8726,20 @@ mod tests {
         if command_available_on_path(bwrap::BWRAP_PATH) {
             false
         } else {
-            eprintln!("bubblewrap is not on PATH; Linux live sandbox assertions skipped");
+            skip_linux_bwrap_test("bubblewrap is not on PATH");
             true
         }
+    }
+
+    // CI installs bubblewrap and sets HALV_REQUIRE_BWRAP, so there a skip is
+    // a failure.
+    #[cfg(target_os = "linux")]
+    fn skip_linux_bwrap_test(reason: &str) {
+        assert!(
+            std::env::var_os("HALV_REQUIRE_BWRAP").is_none(),
+            "{reason}, and HALV_REQUIRE_BWRAP does not allow a skip"
+        );
+        eprintln!("{reason}; Linux sandbox assertions skipped");
     }
 
     #[cfg(target_os = "linux")]
@@ -8697,7 +8754,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn linux_live_workspace(label: &str) -> PathBuf {
+    fn linux_bwrap_workspace(label: &str) -> PathBuf {
         let base = std::env::current_dir()
             .expect("current dir should resolve")
             .join("target");

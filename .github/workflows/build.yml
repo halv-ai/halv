@@ -530,8 +530,12 @@ jobs:
           cargo test --locked --no-run
           find permissions -exec touch -h -d '2000-01-01T00:00:00Z' {} +
 
+      # On Linux the tests named linux_bwrap_ run commands in the sandbox. With
+      # HALV_REQUIRE_BWRAP they fail when they cannot, instead of being skipped.
       - name: Run Rust tests
         working-directory: src-tauri
+        env:
+          HALV_REQUIRE_BWRAP: "1"
         run: |
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             cargo test -- --skip live_
