@@ -223,6 +223,14 @@ def terminal_resume(h, delay, way):
     if r["card"]: bad("GAP: the exit card is still there: %s" % r["card"])
     sent = h.prompts(s); row["sent_by_resume"] = sent
     if not CONTROL and sent + r["where"]["composer"] + r["where"]["queue_db"] != 1: bad("the message is not once in one place after Resume: %s" % r["where"])
+    if way != "Open shell here":
+        # The user clicks the terminal that came back and types in it. The returned message must stay where it is.
+        k = tok("k", "p"); p = h.js("const e=[...document.querySelectorAll('.terminal-xterm-host')].find(q.shown);if(!e)return null;const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]")
+        if p: x11.move(*h.screen(p)); time.sleep(.2); x11.click(); time.sleep(.5); x11.type(k); time.sleep(.5); x11.key(RETURN); time.sleep(3)
+        row["typed_in_terminal"] = [e.get("terminal") for e in h.events(k, "prompt")]; now = look("typed")
+        if row["typed_in_terminal"] != ["typed"]: bad("the text typed in the resumed terminal reached the CLI as %s, pane at %s" % (row["typed_in_terminal"], p))
+        if k in (now["box"] or ""): bad("the text typed in the terminal went to the composer")
+        if now["where"] != r["where"] or now["box"] != r["box"]: bad("typing in the terminal changed the returned message: %s, then %s" % (r["where"], now["where"]))
     if r["box"] == text and way != "Open shell here":
         x11_focus(h); x11.key(RETURN); time.sleep(8); r = look("sent"); row["starts_after_send"] = len(h.events(None, "start")) - n
         if r["where"]["cli"] != 1 or r["where"]["composer"] or r["where"]["queue_db"]: bad("Send with the live terminal: %s" % r["where"])

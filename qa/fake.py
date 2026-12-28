@@ -23,7 +23,7 @@ if not ("stream-json" in a if KIND == "claude" else "app-server" in a):
         if len(end) > 1: os.write(1, b"QA terminal output\r\n"); note("terminal output", token=arg)
         time.sleep(float(end[0])); sys.exit(int(end[1]) if len(end) > 1 else 1)
     import tty; tty.setraw(0); os.write(1, b"\x1b[?2004hQA terminal fixture\r\n> ")
-    if arg: note("prompt", token=arg, quoted="Quoted conversation" in " ".join(a), images=0, terminal="argument"); os.write(1, b"got " + arg.encode() + b"\r\n> ")
+    if arg: note("prompt", token=arg, tokens=found, quoted="Quoted conversation" in " ".join(a), images=0, terminal="argument"); os.write(1, b"got " + arg.encode() + b"\r\n> ")
     typed = b""
     while True:
         c = os.read(0, 65536)
@@ -36,7 +36,7 @@ slow("main"); buf = b""; job = None; n = 0
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
 def begin(text, **k):
     global job, n
-    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith(("s", "l"))] or found or ["?"])[-1]; long = tok.endswith(("s", "l")); note("prompt", token=tok, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
+    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith(("s", "l"))] or found or ["?"])[-1]; long = tok.endswith(("s", "l")); note("prompt", token=tok, tokens=found, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
     job = dict(k, token=tok, i=0, count=200 if tok.endswith("l") else 30 if long else 4, gap=.2 if tok.endswith("l") else .12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
 def piece():
     global job
