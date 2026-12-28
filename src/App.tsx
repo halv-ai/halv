@@ -9456,6 +9456,10 @@ function App() {
         editableText: options.clearComposerDraft || conversationId === NEW_THREAD ? unsentText : options.editableText,
       }));
     };
+    // The queue must not go out before the message that the composer offers again.
+    const holdQueueBehindUnsent = (id: string | null) => {
+      if (id && queuedRef.current.some((item) => item.conversationId === id)) setQueueHeld(id, true);
+    };
     const returnToComposer = (id: string | null) => {
       if (!composerIsEmpty(id)) return false;
       const savedDraft = conversationsRef.current.find((conversation) => conversation.id === id)?.draft;
@@ -9498,7 +9502,10 @@ function App() {
             queuedAdmission?.durable || (unsentTarget && deletedConversationIdsRef.current.has(unsentTarget))) return;
         unsentReturned = true;
         const fromComposer = options.clearComposerDraft || options.editableText !== undefined;
-        if (fromComposer && unsentViewIsOpen() && returnToComposer(unsentTarget)) return;
+        if (fromComposer && unsentViewIsOpen() && returnToComposer(unsentTarget)) {
+          holdQueueBehindUnsent(unsentTarget);
+          return;
+        }
         // The card of the guided task offers its own retry.
         if (options.guidedTask && !startingConversation?.draftOnly) return;
         const id = queuedMessageId();
@@ -9759,7 +9766,7 @@ function App() {
         }
         setComposerFocusSignal((current) => current + 1);
       }
-      if (queuedRef.current.some((item) => item.conversationId === id)) setQueueHeld(id, true);
+      holdQueueBehindUnsent(id);
     };
     const storageHasMessage = async (conversationId: string | null) => {
       const storedText = inputRoute.kind === "shell" ? `!${inputRoute.command}` : trimmedText;

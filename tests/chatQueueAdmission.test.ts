@@ -1367,6 +1367,27 @@ test("a stopped message returns to its conversation after the user leaves", asyn
   assert.equal(drafts.get("b") ?? "", "");
 });
 
+for (const place of ["a", "b"]) {
+  for (const stopped of [true, false]) {
+    test(`messages queued behind a refused message wait: "${place}" on screen, ${stopped ? "after" : "without"} Stop`, async (t) => {
+      const { app, handlers, send, composer, queued, saved, flush } = stoppedChat(t, 2, ordinary("TAIL"));
+      void send("FIRST");
+      await setImmediate();
+      app.scope.currentConversationIdRef.current = place;
+      if (stopped) await handlers.handleCancel();
+      app.calls[0].result.reject(new Error("storage refused the message"));
+      await flush();
+      assert.deepEqual(app.calls.map((call) => call.text), ["FIRST"]);
+      assert.equal(composer().text, place === "a" ? "FIRST" : "");
+      const waiting = place === "a" ? ["TAIL"] : ["FIRST", "TAIL"];
+      assert.deepEqual(queued(), waiting);
+      assert.deepEqual(await saved(), waiting);
+      assert.equal(app.heldQueues.has("a"), true);
+      assert.equal(handlers.dispatchNextQueuedMessage("a"), false);
+    });
+  }
+}
+
 test("Stop and revert before the CLI has the message returns it to the composer", async (t) => {
   const { app, send, stop, composer, queued } = stoppedChat(t, 2);
   const turnState = app.scope.conversationTurnState;
