@@ -346,6 +346,8 @@ import {
   settleTerminalOpening,
   terminalOpeningNotice,
   terminalOpeningSessionIsCurrent,
+  terminalTookMessage,
+  TerminalAttachTimeout,
   TERMINAL_OPENING_DEADLINE_MS,
   type TerminalOpeningEvent,
   type TerminalOpeningState,
@@ -5992,6 +5994,12 @@ function App() {
       ),
     [currentConversationId, queuedMessages],
   );
+  // A message that its terminal did not take waits in the composer or in the
+  // held queue. Both must stay in view under the ended terminal.
+  const unsentUnderTerminal = !shellTabVisible && currentConversationId !== null &&
+    (terminalOpeningByConversation[currentConversationId]?.phase === "error" ||
+      (heldQueueConversationIds.has(currentConversationId) &&
+        queuedMessages.some((item) => item.conversationId === currentConversationId)));
   const turnDiffs = currentConversationId
     ? (turnDiffsByConversation[currentConversationId] ?? [])
     : [];
@@ -8369,27 +8377,27 @@ function App() {
       const deadline = Date.now() + 15_000;
       for (;;) {
         const attached = await terminalAttachWithin(sessionId, deadline);
-        if (attached.session.status !== "running") {
+        const took = terminalTookMessage(attached);
+        // The exit can fail the opening before this read. The surface then
+        // shows an error, so the message must come back with it.
+        const exitShown = attached.session.status !== "running" &&
+          terminalOpeningRef.current[conversationId]?.phase === "error";
+        if (took === false || exitShown) {
           throw new Error(t("The agent terminal exited while opening."));
         }
-        if (
-          attached.sequence > 0 ||
-          attached.scrollback.length > 0 ||
-          Date.now() > deadline
-        ) {
-          break;
-        }
+        if (took || Date.now() > deadline) break;
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
       updateTerminalOpening(conversationId, { type: "attach" });
       return true;
     } catch (error) {
-      // The session already settled the opening, for example with its exit.
-      // A later timeout of this watcher is no news.
       const phase = terminalOpeningRef.current[conversationId]?.phase;
-      if (phase !== "opening") return phase === "attached";
+      // The pane reads the session by itself. A slow read here is no news.
+      if (phase === "attached" && error instanceof TerminalAttachTimeout) return true;
+      // The exit of the session already failed the opening.
+      if (phase !== "opening" && phase !== "attached") return false;
       const message = errorMessage(error);
-      updateTerminalOpening(conversationId, { type: "fail", message });
+      updateTerminalOpening(conversationId, { type: "undelivered", message });
       reportChatError(message);
       return false;
     }
@@ -8404,7 +8412,7 @@ function App() {
       ipc.terminal.attach({ sessionId }),
       new Promise<never>((_, reject) => {
         timer = window.setTimeout(
-          () => reject(new Error(t("The terminal service did not answer in time."))),
+          () => reject(new TerminalAttachTimeout(t("The terminal service did not answer in time."))),
           waitMs,
         );
       }),
@@ -8459,7 +8467,7 @@ function App() {
       // opening handed to the pane still reports the lost message.
       if (terminalOpeningRef.current[conversationId]?.phase === "error") return false;
       const message = errorMessage(error);
-      updateTerminalOpening(conversationId, { type: "fail", message });
+      updateTerminalOpening(conversationId, { type: "undelivered", message });
       reportChatError(message);
       return false;
     } finally {
@@ -15450,7 +15458,7 @@ function App() {
           toolCalls={toolCalls}
         />
 
-        {showProTerminalSurface ||
+        {(showProTerminalSurface && !unsentUnderTerminal) ||
         showFirstRunCard ||
         guidedTaskPhase === "prepared" ||
         launcherShown ||

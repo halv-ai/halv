@@ -17,6 +17,10 @@ import {
 } from "../src/heldQueue.ts";
 import { holdForSend } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
+import {
+  IDLE_TERMINAL_OPENING, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout,
+  type TerminalOpeningEvent, type TerminalOpeningMap,
+} from "../src/terminalOpening.ts";
 import { NEW_THREAD, type QueuedMessage } from "../src/types.ts";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -222,6 +226,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     agentKindForBackend: () => "claude", agentSupportsInitialPrompt: () => true, agentLaunchCwd: () => "/fixture",
     resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
+    terminalTookMessage, TerminalAttachTimeout,
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
     signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
@@ -2597,6 +2602,111 @@ for (const point of SEND_POINTS) {
       assert.deepEqual(app.calls.map((call) => call.text), ["MESSAGE"]);
     }
     assert.deepEqual(table.copies(), []);
+    assert.deepEqual(table.errors(), []);
+  });
+}
+
+/** A message that opens a terminal. By default, its pane attaches while the agent is still silent. */
+async function silentTerminal(t: test.TestContext, paneAttached = true) {
+  const table = sendTable(t, { name: "", messageCount: 2, terminal: "new", start: compose("a") }, "during");
+  const { scope } = table.app;
+  const opening: { current: TerminalOpeningMap } = { current: {} };
+  const silent = { session: { status: "running" }, sequence: 0, scrollback: "" };
+  let references = ["b"];
+  const terminal = { read: () => Promise.resolve<object>(silent) };
+  Object.assign(scope, {
+    terminalOpeningRef: opening,
+    updateTerminalOpening: (id: string, event: TerminalOpeningEvent) => {
+      opening.current[id] = reduceTerminalOpening(opening.current[id] ?? IDLE_TERMINAL_OPENING, event);
+    },
+    setReferenceIds: (change: string[] | ((current: string[]) => string[])) => {
+      references = typeof change === "function" ? change(references) : change;
+    },
+  });
+  Object.assign(scope.ipc, { terminal: { attach: () => terminal.read() } });
+  table.drafts.set("a", "MESSAGE");
+  void table.app.rebuild().sendMessage("MESSAGE", "a", { clearComposerDraft: true, referenceIds: ["b"] });
+  await table.flush();
+  table.spawn.resolve({ id: "session" });
+  await table.flush();
+  if (paneAttached) scope.updateTerminalOpening("a", { type: "attach" });
+  assert.equal(opening.current.a.phase, paneAttached ? "attached" : "opening");
+  assert.deepEqual(table.copies(), []);
+  assert.deepEqual(references, []);
+  return { table, opening, terminal, silent, references: () => references };
+}
+
+// The exit event raises the sequence of a terminal that wrote nothing.
+const failedStarts: [string, () => Promise<object>][] = [
+  ["exits with an error and no output", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 1, scrollback: "" })],
+  ["exits cleanly and with no output", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 1, scrollback: "" })],
+  ["prints a start error and exits", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 2, scrollback: "Not logged in" })],
+  ["is closed while silent", () => Promise.reject(new Error("terminal session `session` was not found"))],
+];
+for (const [end, read] of failedStarts) {
+  test(`an agent that ${end} before its pane attaches gives the message back once`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t, false);
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.copies(), ["composer"]);
+    assert.deepEqual(references(), ["b"]);
+    assert.deepEqual(table.draftDrops, []);
+    assert.equal(opening.current.a.phase, "error");
+    assert.notDeepEqual(table.errors(), []);
+  });
+
+  test(`an agent that ${end} after its pane attached gives the message back once`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.copies(), ["composer"]);
+    assert.deepEqual(references(), ["b"]);
+    assert.deepEqual(table.draftDrops, []);
+    assert.equal(opening.current.a.phase, "error", "the terminal surface shows the error");
+    assert.notDeepEqual(table.errors(), []);
+  });
+
+  test(`an agent that ${end} while another conversation is open leaves the message in its own queue`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    table.app.scope.currentConversationIdRef.current = "b";
+    table.drafts.set("b", "OTHER");
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.app.queuedRef.current.map((item) => [item.conversationId, item.text, item.referenceIds]), [["a", "MESSAGE", ["b"]]]);
+    assert.deepEqual(table.copies(), ["queue"]);
+    assert.equal(table.drafts.get("b"), "OTHER");
+    assert.deepEqual(references(), [], "the open conversation gets no reference");
+    assert.equal(table.handlers.dispatchNextQueuedMessage("a"), false, "the message waits for the user");
+    assert.deepEqual(await table.saved(), ["MESSAGE"], "a restart keeps the message");
+    assert.equal(opening.current.a.phase, "error");
+  });
+}
+
+test("a message comes back when the exit of its agent failed the opening before the last read", async (t) => {
+  const { table, opening, terminal } = await silentTerminal(t);
+  opening.current.a = { phase: "error", message: "The agent terminal exited while opening." };
+  terminal.read = () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 2, scrollback: "Run /login" });
+  await table.settle(() => table.copies().length > 0);
+  assert.deepEqual(table.copies(), ["composer"]);
+  assert.deepEqual(table.draftDrops, []);
+  assert.equal(opening.current.a.phase, "error");
+});
+
+const deliveries: [string, () => Promise<object>][] = [
+  ["answers", () => Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "" })],
+  ["answers and exits cleanly between two reads", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 2, scrollback: "Done" })],
+  ["is alive but slow to read", () => Promise.reject(new TerminalAttachTimeout("no answer in time"))],
+];
+for (const [end, read] of deliveries) {
+  test(`an agent that ${end} after its pane attached keeps the message`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    terminal.read = read;
+    await table.settle(() => table.draftDrops.length > 0);
+    assert.deepEqual(table.draftDrops, ["consumed"]);
+    assert.deepEqual(table.copies(), []);
+    assert.equal(table.spawns, 1);
+    assert.deepEqual(references(), []);
+    assert.equal(opening.current.a.phase, "attached");
     assert.deepEqual(table.errors(), []);
   });
 }

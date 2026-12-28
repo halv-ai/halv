@@ -1,4 +1,4 @@
-import type { TerminalSession } from "./types.ts";
+import type { TerminalAttach, TerminalSession } from "./types.ts";
 
 export type PlainTerminalOpenRequest = {
   projectId: number;
@@ -41,6 +41,8 @@ export type TerminalOpeningEvent =
   | { type: "start"; at?: number }
   | { type: "attach" }
   | { type: "fail"; message: string }
+  // The agent never got the message. Its pane can already be attached.
+  | { type: "undelivered"; message: string }
   | { type: "clear" };
 
 export const IDLE_TERMINAL_OPENING: TerminalOpeningState = { phase: "idle" };
@@ -59,6 +61,11 @@ export function reduceTerminalOpening(
   }
   if (event.type === "fail") {
     return state.phase === "opening"
+      ? { phase: "error", message: event.message }
+      : state;
+  }
+  if (event.type === "undelivered") {
+    return state.phase === "opening" || state.phase === "attached"
       ? { phase: "error", message: event.message }
       : state;
   }
@@ -153,4 +160,24 @@ export function settleTerminalOpening(
     return { type: "attach" };
   }
   return null;
+}
+
+/** The terminal service did not answer. The session can still be alive. */
+export class TerminalAttachTimeout extends Error {}
+
+/** Tells whether the agent took the message it started with, or null while
+ *  a live agent is still silent. An agent that ended took it only if it
+ *  wrote something and exited cleanly. An error right after the first output
+ *  is a failed start, such as an expired login. If that agent did read the
+ *  message, the user can send it twice, but nothing sends it again by itself.
+ *  The exit also raises the sequence, so only the scrollback shows what an
+ *  ended agent wrote. */
+export function terminalTookMessage(
+  { session, sequence, scrollback }: Pick<TerminalAttach, "sequence" | "scrollback"> & {
+    session: Pick<TerminalSession, "status" | "exitCode">;
+  },
+): boolean | null {
+  const wrote = scrollback.length > 0;
+  if (session.status !== "running") return wrote && session.exitCode === 0;
+  return wrote || sequence > 0 || null;
 }

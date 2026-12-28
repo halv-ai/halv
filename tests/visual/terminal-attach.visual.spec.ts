@@ -1,3 +1,4 @@
+import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openInterruptedCodexPane(page: Page, failEveryAttempt: boolean) {
@@ -341,4 +342,92 @@ test("the GUI → terminal switch shows the exit of its new terminal after an ea
   await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
   await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
   await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
+});
+
+/** Sends a message that opens a terminal. Its agent stays silent. */
+async function sendToSilentAgent(page: Page, text: string, exitsAtOnce = false) {
+  await page.goto("/ux-audit.html?scenario=normal&ghostty=off");
+  await openConversation(page, "Audit agent refactor");
+  await continueInTerminal(page);
+  await page.evaluate(async (path) => {
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const attach = ipc.terminal.attach;
+    ipc.terminal.attach = async (args) => ({ ...await attach(args), sequence: 0, scrollback: "" });
+  }, "/src/ipc.ts");
+  if (exitsAtOnce) {
+    await page.evaluate(async ({ ipcPath, mockPath }) => {
+      const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+      const { exitHarnessTerminal } = (await import(mockPath)) as typeof import("../../src/harness/mock-ipc");
+      const create = ipc.agent.terminalCreate;
+      ipc.agent.terminalCreate = async (args) => {
+        const session = await create(args);
+        await exitHarnessTerminal(session.id, { exitCode: 1 });
+        return session;
+      };
+    }, { ipcPath: "/src/ipc.ts", mockPath: "/src/harness/mock-ipc.ts" });
+  }
+  await composerField(page).fill(text);
+  await page.getByRole("button", { name: "Send" }).first().click();
+  const pane = page.locator(".terminal-pane");
+  if (exitsAtOnce) return "";
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  await expect(composerField(page)).toHaveCount(0);
+  return (await pane.getAttribute("data-terminal-session-id"))!;
+}
+
+const composerField = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
+
+async function openConversation(page: Page, title: string) {
+  await page.locator(".group button", { hasText: title }).first().click({ timeout: 30_000 });
+}
+
+async function exitAgent(page: Page, sessionId: string) {
+  await page.evaluate(async ({ path, sessionId }) => {
+    const { exitHarnessTerminal } = (await import(path)) as typeof import("../../src/harness/mock-ipc");
+    await exitHarnessTerminal(sessionId, { exitCode: 1 });
+  }, { path: "/src/harness/mock-ipc.ts", sessionId });
+}
+
+const SILENT_EXIT = "Terminal failed to open — The agent terminal exited while opening.";
+
+test("a message shows again under its terminal when the agent exits without output", async ({ page }) => {
+  const sessionId = await sendToSilentAgent(page, "Check the release notes");
+  await exitAgent(page, sessionId);
+  await expect(page.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  await expect(composerField(page)).toBeVisible();
+  await expect(composerField(page)).toHaveValue("Check the release notes");
+  await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toHaveCount(0);
+
+  // A new opening ignores only sessions that are more than two seconds old.
+  await page.waitForTimeout(2_500);
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(composerField(page)).toHaveCount(0);
+  await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(0);
+});
+
+test("a message shows again under its terminal when the agent exits at once", async ({ page }) => {
+  await sendToSilentAgent(page, "Check the release notes", true);
+  await expect(page.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  await expect(composerField(page)).toHaveValue("Check the release notes");
+  await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toHaveCount(0);
+});
+
+test("a message waits under its terminal when the agent exits while another conversation is open", async ({ page }) => {
+  const sessionId = await sendToSilentAgent(page, "Check the release notes");
+  await openConversation(page, "Streaming markdown polish");
+  await composerField(page).fill("Other text");
+  await exitAgent(page, sessionId);
+  // The refusal comes with the next read of the terminal. Until then, a
+  // return to the first conversation puts the message in its composer.
+  await expect.poll(() => page.evaluate(async (path) => {
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    return (await ipc.storage.listHeldQueues()).map((item) => item.queue).join();
+  }, "/src/ipc.ts")).toContain("Check the release notes");
+  await expect(composerField(page)).toHaveValue("Other text");
+  await openConversation(page, "Audit agent refactor");
+  await expect(page.getByText("Check the release notes").filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toBeVisible();
+  await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(1);
 });
