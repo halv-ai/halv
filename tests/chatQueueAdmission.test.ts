@@ -30,6 +30,8 @@ function queueItem(conversationId: string | null, id = `item:${conversationId ??
 }
 
 // Disk tests execute all of sendMessage with fake IPC. Other tests stop after preflight.
+type ChatResult = { conversationId: string; promptNotDelivered?: boolean };
+
 function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: string, database?: ReturnType<typeof sqliteProfile>) {
   const source = (name: string) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
@@ -52,7 +54,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const held = new Set<string | null>();
   const heldQueueStateRef = { current: { ...emptyHeldQueueState, held: new Set<string>() } };
 
-  const calls: Array<{ heldQueueId?: string; heldQueueConversationId?: string; workspaceId?: string | null; text: string; conversationId: string | null; result: ReturnType<typeof deferred<{ conversationId: string }>> }> = [];
+  const calls: Array<{ heldQueueId?: string; heldQueueConversationId?: string; workspaceId?: string | null; text: string; conversationId: string | null; result: ReturnType<typeof deferred<ChatResult>> }> = [];
   const dispatches = new Map<string, ReturnType<typeof createChatDispatch>>();
   const cancelled = new Set<string>();
   const remoteStops: string[] = [];
@@ -120,13 +122,14 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     draftsByConversationRef: { current: composerDrafts },
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
     restoreComposerDraftLocally: (_id: string, _text: string) => {}, scheduleConversationDraftSave: noOp,
-    setReferenceIds: noOp,
+    setReferenceIds: noOp as (change: string[] | ((current: string[]) => string[])) => void,
+    persistConversationDraft: (_id: string, _text: string) => Promise.resolve(null), setComposerFocusSignal: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
     createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
     markFailedHead, parseHeldQueue, queuedMessageIsSaved, restoredQueueAppends, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
     setHeldQueueConversationIds: noOp, createChatDispatch,
     ipc: { storage, chat: { send({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
-      const result = deferred<{ conversationId: string }>();
+      const result = deferred<ChatResult>();
       calls.push({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId, result });
       return result.promise;
     } }, workspace: { bindConversation: () => Promise.resolve() } },
@@ -1215,6 +1218,160 @@ test("a message in transfer stays out of the queue on screen when the user sends
   await flush();
   assert.deepEqual(app.calls.map((call) => call.text), ["NEXT", "NEXT", "LATER"]);
   assert.deepEqual(await saved(), ["LATER", "TAIL"]);
+});
+
+/** A composer that keeps its text, its attachments and its references. */
+function stoppedChat(t: test.TestContext, messageCount: number, items: QueuedMessage[] = []) {
+  const busy = busyWorkspace(t, messageCount, items);
+  const { scope } = busy.app;
+  const drafts = scope.draftsByConversationRef.current;
+  const files = scope.draftAttachmentsByConversationRef.current;
+  const savedDrafts: string[] = [];
+  let references = ["reference"];
+  Object.assign(scope, {
+    clearComposerDraftLocally: (id: string) => { drafts.set(id, ""); files.set(id, []); },
+    restoreComposerDraftLocally: (id: string, text: string, attachments: unknown[]) => {
+      drafts.set(id, text);
+      files.set(id, attachments);
+    },
+    setReferenceIds: (change: string[] | ((current: string[]) => string[])) => {
+      references = typeof change === "function" ? change(references) : change;
+    },
+    persistConversationDraft: (id: string, text: string) => {
+      savedDrafts.push(text);
+      return Promise.resolve(null);
+    },
+  });
+  const handlers = busy.app.rebuild();
+  const send = async (text: string, options: object = {}) => {
+    drafts.set("a", text);
+    const sent = handlers.sendMessage(text, "a", {
+      clearComposerDraft: true, attachments: [PICTURE], referenceIds: ["reference"], ...options,
+    });
+    await busy.flush();
+    return sent;
+  };
+  /** Stop finds the message in the app, or in the backend before the CLI has it. */
+  const stop = async (place: StopPlace) => {
+    await handlers.handleCancel();
+    if (place === "backend") {
+      busy.app.calls.at(-1)?.result.resolve({ conversationId: "a", promptNotDelivered: true });
+    }
+    await busy.flush();
+  };
+  const composer = () => ({ text: drafts.get("a"), attachments: files.get("a") as unknown, references });
+  return { ...busy, handlers, drafts, savedDrafts, send, stop, composer };
+}
+type StopPlace = "app" | "backend";
+
+for (const place of ["app", "backend"] as const) {
+  for (const messageCount of [0, 2]) {
+    const where = `${messageCount ? "an ongoing" : "a new"} conversation, Stop in the ${place}`;
+    const holdInApp = (app: ReturnType<typeof stoppedChat>["app"]) => {
+      if (place === "app") app.workspace.result = deferred<null>().promise;
+    };
+
+    test(`a message that did not reach the CLI returns to the composer: ${where}`, async (t) => {
+      const { app, send, stop, composer, savedDrafts, queued } = stoppedChat(t, messageCount);
+      holdInApp(app);
+      const sent = send("FIRST");
+      await setImmediate();
+      assert.deepEqual(composer(), { text: "", attachments: [], references: [] });
+      await stop(place);
+      assert.notEqual(await sent, true, "the message is not reported as sent");
+      assert.deepEqual(composer(), { text: "FIRST", attachments: [PICTURE], references: ["reference"] });
+      assert.deepEqual(savedDrafts, ["FIRST"]);
+      assert.deepEqual(queued(), []);
+      assert.equal(app.calls.length, place === "app" ? 0 : 1);
+    });
+
+    test(`text typed after Send stays, and the stopped message waits once: ${where}`, async (t) => {
+      const { app, handlers, drafts, send, stop, composer, queued, saved, flush } = stoppedChat(t, messageCount);
+      holdInApp(app);
+      void send("FIRST");
+      await setImmediate();
+      drafts.set("a", "TYPED");
+      await stop(place);
+      assert.equal(composer().text, "TYPED");
+      assert.deepEqual(queued(), ["FIRST"]);
+      assert.deepEqual(await saved(), ["FIRST"]);
+      const [waiting] = app.queuedRef.current;
+      assert.deepEqual([waiting.attachments, waiting.referenceIds, waiting.editableText], [[PICTURE], ["reference"], "FIRST"]);
+      assert.equal(app.heldQueues.has("a"), true);
+      assert.equal(handlers.dispatchNextQueuedMessage("a"), false);
+
+      const before = app.calls.length;
+      app.workspace.result = Promise.resolve(null);
+      void handlers.sendMessage("TYPED", "a", { clearComposerDraft: true });
+      for (let turn = 0; turn < 50 && app.calls.length === before; turn += 1) await flush();
+      assert.deepEqual(app.calls.slice(before).map((call) => call.text), ["FIRST"]);
+      assert.deepEqual(queued(), ["FIRST", "TYPED"]);
+    });
+
+    test(`messages queued behind a stopped message wait: ${where}`, async (t) => {
+      const { app, handlers, send, stop, composer, queued, saved } = stoppedChat(t, messageCount, ordinary("TAIL"));
+      holdInApp(app);
+      void send("FIRST");
+      await setImmediate();
+      await stop(place);
+      assert.equal(composer().text, "FIRST");
+      assert.deepEqual(queued(), ["TAIL"]);
+      assert.deepEqual(await saved(), ["TAIL"]);
+      assert.equal(app.heldQueues.has("a"), true);
+      assert.equal(handlers.dispatchNextQueuedMessage("a"), false);
+    });
+  }
+
+  test(`a queued message that did not reach the CLI stays once in its queue: Stop in the ${place}`, async (t) => {
+    const { app, handlers, drafts, stop, composer, queued, saved, flush } = stoppedChat(t, 2, ordinary("NEXT", "TAIL"));
+    drafts.set("a", "");
+    if (place === "app") app.workspace.result = deferred<null>().promise;
+    handlers.dispatchNextQueuedMessage("a");
+    await flush();
+    await stop(place);
+    assert.equal(composer().text, "");
+    assert.deepEqual(queued(), ["NEXT", "TAIL"]);
+    assert.deepEqual(await saved(), ["NEXT", "TAIL"]);
+    assert.equal(app.heldQueues.has("a"), true);
+    assert.equal(app.calls.length, place === "app" ? 0 : 1);
+  });
+}
+
+test("a stopped message returns to its conversation after the user leaves", async (t) => {
+  const { app, drafts, send, stop, composer } = stoppedChat(t, 2);
+  void send("FIRST", { referenceIds: [] });
+  await setImmediate();
+  const { currentConversationIdRef } = app.scope;
+  currentConversationIdRef.current = "a";
+  await app.handleCancel();
+  currentConversationIdRef.current = "b";
+  app.calls[0].result.resolve({ conversationId: "a", promptNotDelivered: true });
+  await stop("app");
+  assert.equal(composer().text, "FIRST");
+  assert.equal(drafts.get("b") ?? "", "");
+});
+
+test("Stop and revert before the CLI has the message returns it to the composer", async (t) => {
+  const { app, send, stop, composer, queued } = stoppedChat(t, 2);
+  const turnState = app.scope.conversationTurnState;
+  app.scope.conversationTurnState = (id) => ({ ...turnState(id), cancelAndRevertTurn: true });
+  app.rebuild();
+  void send("FIRST");
+  await setImmediate();
+  await stop("backend");
+  assert.equal(composer().text, "FIRST");
+  assert.deepEqual(queued(), []);
+});
+
+test("Stop after the CLI has the message leaves the composer empty and sends the queue", async (t) => {
+  const { app, handlers, send, composer, flush } = stoppedChat(t, 2, ordinary("TAIL"));
+  void send("FIRST");
+  await setImmediate();
+  await handlers.handleCancel();
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await flush();
+  assert.equal(composer().text, "");
+  assert.deepEqual(app.calls.map((call) => call.text), ["FIRST", "TAIL"]);
 });
 
 type StorageState = { draft: string; draftRevision: number; drafts: Record<string, string>; rows: { conversationId: string; queue: string }[] };

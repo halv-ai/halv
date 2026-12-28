@@ -5123,6 +5123,16 @@ export class FixtureTransport implements Transport {
     if (revert) {
       this.state.turnDiffs[conversationId] = clone(task.snapshotTurnDiffs);
     }
+    if (!revert && (window as HarnessChatStreamWindow).__harnessStopBeforePrompt) {
+      // Mirrors Rust `take_back_message`: the CLI did not get the prompt.
+      this.state.messages[conversationId]?.pop();
+      syncConversationSummary(this.state, conversationId);
+      const conversation = this.requireConversation(conversationId);
+      conversation.draftOnly = conversation.messageCount === 0;
+      void this.emitChatDelta({ conversationId, kind: "done" });
+      task.resolve({ conversationId, assistantMessage: "", promptNotDelivered: true });
+      return 0;
+    }
     // A Stop keeps the streamed text and adds no failed reply, as the app does.
     if (task.assistantText) (this.state.messages[conversationId] ??= []).push({
       id: `audit-cancelled-${Date.now()}`,
@@ -5982,6 +5992,7 @@ function clonePullRequest(pullRequest: PullRequestStatus): PullRequestStatus {
 type HarnessChatStreamWindow = typeof window & {
   __harnessHoldLiveHandoff?: boolean;
   __harnessHoldOrdinaryChat?: boolean;
+  __harnessStopBeforePrompt?: boolean;
   __harnessChatStreamFailures?: Array<HarnessChatStreamFailure | null>;
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
   __harnessStreamTurnDiff?: string | null;

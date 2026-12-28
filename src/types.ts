@@ -1453,6 +1453,8 @@ export type ChatSendResponse = {
   skippedMentions?: string[];
   serviceTier?: string;
   fastModeFallback?: boolean;
+  /** Stop ended the turn before the CLI had the prompt. Storage does not have the message. */
+  promptNotDelivered?: boolean;
 };
 
 export type UiMessage = StoredMessage & {
