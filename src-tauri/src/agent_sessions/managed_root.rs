@@ -326,10 +326,8 @@ mod tests {
 
     #[cfg(unix)]
     fn write_cli(path: &Path, contents: &str) {
-        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(path.parent().expect("cli parent")).expect("cli folder");
-        fs::write(path, contents).expect("cli should write");
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("cli mode");
+        crate::test_env::write_executable(path, contents);
     }
 
     fn write_record(agent_root: &Path, version: &str, binary: &str, installed_at: &str) {

@@ -4076,13 +4076,10 @@ mod tests {
         net::TcpListener,
         sync::{
             atomic::{AtomicUsize, Ordering as AtomicOrdering},
-            Mutex as StdMutex, OnceLock,
+            Mutex as StdMutex,
         },
         thread::{self, JoinHandle},
     };
-
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
 
     const CAPTURED_STATS: &str = include_str!("../../tests/fixtures/headroom_stats.json");
     const TEST_ALLOWED_BASE_URLS: &str = "localhost,127.0.0.1,[::1],api.anthropic.com";
@@ -4695,26 +4692,18 @@ mod tests {
 
     #[cfg(unix)]
     fn write_executable(path: &Path, contents: &str) {
-        write_file(path, contents);
-        let mut permissions = fs::metadata(path)
-            .expect("script metadata should read")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).expect("script should be executable");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("parent dir should create");
+        }
+        crate::test_env::write_executable(path, contents);
     }
 
     /// A test that picks free ports holds this lock. Two such tests at once
     /// can take the same port from each other.
     static PORT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
-    fn env_lock() -> &'static StdMutex<()> {
-        static LOCK: OnceLock<StdMutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| StdMutex::new(()))
-    }
-
     #[test]
     fn locate_headroom_binary_prefers_override_then_bundle_then_legacy_locations() {
-        let _guard = env_lock().lock().expect("env lock should not be poisoned");
         let root = temp_dir("resolver-precedence");
         let app_data = root.join("app-data");
         let resources = root.join("resources");

@@ -5180,11 +5180,10 @@ mod tests {
 
     #[test]
     fn spawned_terminals_drop_inherited_claude_code_session_markers() {
-        // Serialized test runner: set_var cannot race another test.
-        unsafe { std::env::set_var("CLAUDE_CODE_CHILD_SESSION", "1") };
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        process_env.set("CLAUDE_CODE_CHILD_SESSION", "1");
         let resolved = build_terminal_command(Path::new("/tmp"), None);
         let command = portable_pty_command(&resolved, Path::new("/tmp"));
-        unsafe { std::env::remove_var("CLAUDE_CODE_CHILD_SESSION") };
 
         for name in CLAUDE_CODE_SESSION_MARKERS {
             assert_eq!(command.get_env(name), None, "{name} should be scrubbed");
@@ -5194,12 +5193,10 @@ mod tests {
 
     #[test]
     fn spawned_terminals_drop_orca_variables_and_shells_drop_pane_variables() {
-        // Serialized test runner: set_var cannot race another test.
-        unsafe {
-            std::env::set_var("ORCA_PANE_KEY", "tab:leaf");
-            std::env::set_var("ORCA_TEST_ONLY_MARK", "1");
-            std::env::set_var("HALV_AGENT_SESSION_ID", "outer-pane");
-        }
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        process_env.set("ORCA_PANE_KEY", "tab:leaf");
+        process_env.set("ORCA_TEST_ONLY_MARK", "1");
+        process_env.set("HALV_AGENT_SESSION_ID", "outer-pane");
         let shell = portable_pty_command(
             &build_terminal_command(Path::new("/tmp"), None),
             Path::new("/tmp"),
@@ -5220,11 +5217,6 @@ mod tests {
             ),
             Path::new("/tmp"),
         );
-        unsafe {
-            std::env::remove_var("ORCA_PANE_KEY");
-            std::env::remove_var("ORCA_TEST_ONLY_MARK");
-            std::env::remove_var("HALV_AGENT_SESSION_ID");
-        }
 
         for command in [&shell, &agent] {
             assert_eq!(command.get_env("ORCA_PANE_KEY"), None);

@@ -318,13 +318,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn discovery_runs_codex_in_a_private_directory() {
-        use std::os::unix::fs::PermissionsExt;
-
         let bin =
             std::env::temp_dir().join(format!("halv-fake-codex-{}", crate::storage::new_uuid_v4()));
         std::fs::create_dir_all(&bin).expect("fake codex directory should exist");
         let codex = bin.join("codex");
-        std::fs::write(
+        crate::test_env::write_executable(
             &codex,
             r#"#!/bin/sh
 read -r _
@@ -333,10 +331,7 @@ read -r _
 read -r _
 printf '{"id":2,"result":{"data":[{"model":"fake","displayName":"%s"}]}}\n' "$(pwd -P)"
 "#,
-        )
-        .expect("fake codex should write");
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755))
-            .expect("fake codex should be executable");
+        );
 
         let models = discover(&codex, false)
             .await

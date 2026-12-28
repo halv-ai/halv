@@ -1389,8 +1389,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fallback_git_diff_disables_external_diff_commands() {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = std::env::temp_dir().join(format!(
             "halv-shell-external-diff-{}",
             storage::new_uuid_v4()
@@ -1402,14 +1400,10 @@ mod tests {
 
         let sentinel = root.join("external-diff-ran");
         let external_diff = root.join("external-diff.sh");
-        std::fs::write(
+        crate::test_env::write_executable(
             &external_diff,
-            format!("#!/bin/sh\n: > '{}'\n", sentinel.display()),
-        )
-        .expect("external diff should write");
-        let mut permissions = std::fs::metadata(&external_diff).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&external_diff, permissions).unwrap();
+            &format!("#!/bin/sh\n: > '{}'\n", sentinel.display()),
+        );
         run_git(
             &root,
             &[

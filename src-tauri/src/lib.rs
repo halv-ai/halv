@@ -52,6 +52,8 @@ mod task_routing;
 mod terminal;
 mod terminal_links;
 mod terminal_state;
+#[cfg(test)]
+mod test_env;
 #[cfg(desktop)]
 mod tray;
 mod wallet;

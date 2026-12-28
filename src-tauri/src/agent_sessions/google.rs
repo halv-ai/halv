@@ -1838,11 +1838,8 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_agy(directory: &TestDirectory, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = directory.path.join("agy");
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("fake agy should be written");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-            .expect("fake agy should be executable");
+        crate::test_env::write_executable(&path, &format!("#!/bin/sh\n{script}\n"));
         path
     }
 

@@ -481,6 +481,8 @@ struct SavingsReader {
     /// from it before each brief, so a "no" in Settings stops a running
     /// session at once (ADR 0023).
     preferences_path: PathBuf,
+    /// Asks each provider for the quota that is left in its lane.
+    probes_lane_quotas: bool,
 }
 
 impl SavingsReader {
@@ -514,6 +516,8 @@ impl SavingsReader {
             claude_projects_root: workflow_receipts::claude_projects_root(),
             runtime: OnceLock::new(),
             session_token: SessionTokenVault::new(session_token::default_store()),
+            probes_lane_quotas: !std::env::var(QUOTA_PROBE_ENVIRONMENT_VARIABLE)
+                .is_ok_and(|value| value.trim().eq_ignore_ascii_case("off")),
         })
     }
 
@@ -710,10 +714,7 @@ impl SavingsReader {
 
     /// Reads both lane quotas, best effort. A probe failure counts as unknown.
     fn lane_quotas(&self) -> (Option<f64>, Option<f64>) {
-        if std::env::var(QUOTA_PROBE_ENVIRONMENT_VARIABLE)
-            .map(|value| value.trim().eq_ignore_ascii_case("off"))
-            .unwrap_or(false)
-        {
+        if !self.probes_lane_quotas {
             return (None, None);
         }
         let Ok(runtime) = self.runtime() else {
@@ -2818,6 +2819,7 @@ mod tests {
         // The temporary folder is shared, so each fixture has its own
         // preferences file. The routing tests start with a "yes".
         reader.preferences_path = path.with_extension("preferences.json");
+        reader.probes_lane_quotas = false;
         set_fixture_brief_sharing(&reader, Some("allowed"));
         (reader, path)
     }
@@ -3071,7 +3073,6 @@ mod tests {
     }
 
     fn routing_fixture_with_worker_lane(worker_lane: WorkerLane) -> (SavingsReader, PathBuf) {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (reader, path) = fixture_reader_with_worker_lane(worker_lane);
         let server_url = spawn_route_server();
         let connection = Connection::open(&path).expect("fixture database should reopen");
@@ -3360,6 +3361,7 @@ mod tests {
         drop(reader);
         let mut reader = SavingsReader::open(args).unwrap();
         reader.preferences_path = preferences_path;
+        reader.probes_lane_quotas = false;
         // Completed research persisted by an older build must not block a new
         // user task, and its evidence must remain available for a later L1.
         let next = call_tool(
@@ -4584,7 +4586,6 @@ mod tests {
 
     #[test]
     fn route_task_without_halv_cloud_tells_the_coordinator_to_do_the_task() {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (reader, path) = fixture_reader();
         // A signed-out user and an expired session must sign in. They do not
         // hear that a paid plan is missing.
@@ -4621,7 +4622,6 @@ mod tests {
 
     #[test]
     fn hierarchy_without_halv_cloud_executes_in_the_parent() {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (mut reader, path) = fixture_reader_with_worker_lane(WorkerLane::Fixed(Lane::Codex));
         reader.coordinator_model = Some("gpt-6-astra".into());
         let investigation = call_tool(
@@ -4661,7 +4661,6 @@ mod tests {
 
     #[test]
     fn route_tasks_without_halv_cloud_lets_every_stage_inherit() {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (reader, path) = fixture_reader();
         let response = call_tool(
             &reader,
@@ -4713,7 +4712,6 @@ mod tests {
         PathBuf,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ) {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (reader, path) = fixture_reader();
         let (server_url, requests) =
             spawn_workflow_route_server(std::time::Duration::from_millis(0));
@@ -4898,7 +4896,6 @@ mod tests {
 
     #[test]
     fn a_signed_out_user_hears_about_sign_in_before_brief_sharing() {
-        std::env::set_var(QUOTA_PROBE_ENVIRONMENT_VARIABLE, "off");
         let (reader, path) = fixture_reader();
         set_fixture_brief_sharing(&reader, Some("unset"));
         let response = call_tool(&reader, 1, "route_task", json!({ "brief": "Fix one bug." }));

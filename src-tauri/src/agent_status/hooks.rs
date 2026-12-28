@@ -635,15 +635,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_hook_command_runs_the_helper_and_always_exits_with_0() {
-        use std::os::unix::fs::PermissionsExt;
         let scratch = Scratch::new("command");
         // The shell must not read any character of the app path.
         let folder = scratch.0.join("My \"Apps\" $HOME `false`; it's (1) & | *");
         fs::create_dir_all(&folder).unwrap();
         let helper = folder.join("halv-supervisor");
         let write_helper = |body: &str| {
-            fs::write(&helper, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_env::write_executable(&helper, &format!("#!/bin/sh\n{body}\n"));
         };
 
         // The helper gets the arguments and the payload, and its output

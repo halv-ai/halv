@@ -338,24 +338,19 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn memory_extraction_runs_claude_in_a_private_directory() {
-        use std::os::unix::fs::PermissionsExt;
-
         let bin = std::env::temp_dir().join(format!(
             "halv-fake-claude-{}",
             crate::storage::new_uuid_v4()
         ));
         std::fs::create_dir_all(&bin).expect("fake claude directory should exist");
         let claude = bin.join("claude");
-        std::fs::write(
+        crate::test_env::write_executable(
             &claude,
             r#"#!/bin/sh
 cat >/dev/null
 printf '{"result":"%s"}\n' "$(pwd -P)"
 "#,
-        )
-        .expect("fake claude should write");
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-            .expect("fake claude should be executable");
+        );
 
         let response = run_claude_memories(
             claude,
