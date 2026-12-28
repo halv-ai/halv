@@ -2150,6 +2150,7 @@ mod tests {
                 Err(error) => panic!("{error}"),
             }
         };
+        eprintln!("QA3867 {finished:?}");
         assert!(matches!(
             finished,
             AgentEvent::CommandFinished {
