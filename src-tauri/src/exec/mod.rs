@@ -3450,6 +3450,60 @@ impl ProcessFamily {
             }
         }
     }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn qa_active(&self) -> u32 {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            JobObjectBasicAccountingInformation, QueryInformationJobObject,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                std::mem::size_of_val(&info) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+        info.ActiveProcesses
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn qa_pids(&self) -> Vec<u32> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            JobObjectBasicProcessIdList, QueryInformationJobObject,
+        };
+        #[repr(C)]
+        struct List {
+            assigned: u32,
+            listed: u32,
+            pids: [usize; 64],
+        }
+        let mut list = List {
+            assigned: 0,
+            listed: 0,
+            pids: [0; 64],
+        };
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectBasicProcessIdList,
+                (&raw mut list).cast(),
+                std::mem::size_of_val(&list) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+        list.pids[..list.listed as usize]
+            .iter()
+            .map(|p| *p as u32)
+            .collect()
+    }
 }
 
 pub(crate) struct BoundedProcessOutput {
