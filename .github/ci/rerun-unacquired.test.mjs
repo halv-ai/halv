@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decide, MAX_ATTEMPTS } from "./rerun-unacquired.mjs";
+import { decide, MAX_ATTEMPTS, WARN_BELOW } from "./rerun-unacquired.mjs";
 
 // The runs, jobs and annotations below are copied from the GitHub API of halv-ai/halv.
 const NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const SUPERSEDED = "Canceling since a higher priority waiting request for halv-ci-push-refs/heads/main exists";
 const CAPACITY = "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.";
 const halv = { full_name: "halv-ai/halv", owner: { login: "halv-ai" } };
-const build = { workflow_id: 390937210, head_repository: halv, run_attempt: 1, event: "push", head_branch: "main", conclusion: "failure" };
+const build = { workflow_id: 390937210, repository: halv, head_repository: halv, run_attempt: 1, event: "push", head_branch: "main", conclusion: "failure" };
 const passed = [
   { id: 156115609572, name: "Visual (1/2)", conclusion: "success", runner_id: 1000005446, steps: Array(14).fill({}) },
   { id: 156115610434, name: "Lint baseline", conclusion: "skipped", runner_id: null, steps: [] },
@@ -53,8 +53,33 @@ const pullRequest = {
   ],
 };
 
+const at = (item, completed_at) => ({ ...item, started_at: completed_at, completed_at });
+const qaMissing = {
+  run: { ...build, id: 52334512309, workflow_id: 471582999, run_number: 8, head_branch: "qa/pr461-shortcut-surfaces",
+    head_sha: "984faa5f96933d2da0cffceb1fd4f22afdb68d4f", updated_at: "2026-12-28T16:33:41Z" },
+  jobs: [at(job(161861784954, "macOS app (main-26)", "cancelled", 0, 0, NO_RUNNER), "2026-12-28T16:33:40Z")],
+};
+const qaMixed = {
+  run: { ...build, id: 51134861949, workflow_id: 464232505, run_number: 5, head_branch: "qa/linux-focus-ring-after-click",
+    head_sha: "8642e4cd33f8b53da76b68dc04526ebf82f7843e", updated_at: "2026-12-22T18:45:15Z" },
+  jobs: [
+    job(157914946430, "Visual spec (ubuntu-latest, chromium)", "failure", 1000010291, 13, "Process completed with exit code 1."),
+    job(157914946922, "Visual spec (ubuntu-latest, webkit)", "failure", 1000010292, 13, "Process completed with exit code 1."),
+    at(job(157914947144, "Visual spec (macos-15, webkit)", "cancelled", 0, 0, NO_RUNNER), "2026-12-22T18:45:14Z"),
+    at(job(157914947103, "Visual spec (macos-15, chromium)", "cancelled", 0, 0, NO_RUNNER), "2026-12-22T18:43:34Z"),
+  ],
+};
+const qaCancelled = {
+  run: { ...build, id: 52363831442, run_number: 1307, head_branch: "qa/3909-fixed", conclusion: "cancelled" },
+  jobs: [job(161962346773, "Rust tests (macos-15)", "cancelled", 0, 0, "The run was canceled by @pedr0v.")],
+};
+const qaBadLabel = {
+  run: { ...build, id: 52315312258, workflow_id: 471582999, run_number: 5, head_branch: "qa/pr461-shortcut-surfaces", conclusion: "cancelled" },
+  jobs: [job(161795943793, "macOS app (after-14)", "cancelled", 0, 0, "The configuration 'macos-14-arm64-us-default' is not supported")],
+};
+
 // Answers like the API. By default the commit is current and no other run is active.
-function api({ run, jobs }, { tip = run.head_sha, others = [], attempt = run.run_attempt, pulls } = {}) {
+function api({ run, jobs }, { tip = run.head_sha, others = [], attempt = run.run_attempt, pulls, branches = [run.head_branch], earlier = {} } = {}) {
   pulls ??= [{ head: { sha: run.head_sha, repo: run.head_repository } }];
   const all = [...passed, ...jobs];
   const routes = {
@@ -67,13 +92,17 @@ function api({ run, jobs }, { tip = run.head_sha, others = [], attempt = run.run
     },
     [`actions/runs/${run.id}`]: () => ({ ...run, run_attempt: attempt }),
     "git/ref/heads/main": () => ({ object: { sha: tip } }),
+    [`git/matching-refs/heads/${run.head_branch}`]: () => branches.map(name => ({ ref: `refs/heads/${name}` })),
     pulls: query => {
       assert.equal(query.get("state"), "open");
       assert.equal(query.get("head"), `${run.head_repository.owner.login}:${run.head_branch}`);
       return pulls;
     },
   };
-  for (const { id, messages } of jobs) routes[`check-runs/${id}/annotations`] = () => messages.map(message => ({ message }));
+  for (const [number, list] of Object.entries(earlier)) {
+    routes[`actions/runs/${run.id}/attempts/${number}/jobs`] = () => ({ total_count: list.length, jobs: list });
+  }
+  for (const { id, messages } of [...jobs, ...Object.values(earlier).flat()]) routes[`check-runs/${id}/annotations`] = () => messages.map(message => ({ message }));
   return async path => {
     const url = new URL(path, "https://api.github.com/");
     const route = routes[url.pathname.slice(1)];
@@ -161,12 +190,60 @@ test("a jobs API that lags gets three more reads", async () => {
   assert.equal(waits.length, 3);
 });
 
+test("a QA run with only missing runners is re-run while its branch has no newer run", async () => {
+  const { action: result, path } = await decide(qaMissing.run, api(qaMissing), noWait);
+  assert.deepEqual([result, path], ["rerun", "actions/runs/52334512309/rerun-failed-jobs"]);
+  // The tip of the branch does not matter, and an older run does not stop the re-run.
+  assert.equal(await action(qaMissing, { tip: "newer", others: [{ id: 1, run_number: 7, status: "queued" }] }), "rerun");
+  assert.equal(await action(qaMissing, { others: [{ id: 2, run_number: 9, status: "completed" }] }), "skip");
+  assert.equal(await action(qaMissing, { branches: [] }), "skip");
+  assert.equal(await action(qaMissing, { branches: ["qa/pr461-shortcut-surfaces-2"] }), "skip");
+  assert.equal(await action(qaMissing, { attempt: 2 }), "skip");
+});
+
+test("a mixed QA run re-runs only the job that waits the longest for a runner", async () => {
+  const { action: result, path, reason } = await decide(qaMixed.run, api(qaMixed), noWait);
+  assert.deepEqual([result, path], ["rerun", "actions/jobs/157914947103/rerun"]);
+  assert.match(reason, /only Visual spec \(macos-15, chromium\) again.*\(ubuntu-latest, webkit\) did not pass and stays as it is/);
+});
+
+test("a copied job without annotations gets its cause from the earlier attempt", async () => {
+  // The re-run of the chromium job copies the webkit job with a new id and without annotations.
+  const webkit = qaMixed.jobs[2];
+  const copy = { ...webkit, id: 1, messages: [] };
+  const next = { run: { ...qaMixed.run, run_attempt: 3 }, jobs: [qaMixed.jobs[0], copy] };
+  const earlier = { 1: qaMixed.jobs, 2: [{ ...copy, id: 2 }] };
+  assert.equal((await decide(next.run, api(next, { earlier }), noWait)).path, "actions/jobs/1/rerun");
+  // Another job of that name, with other times, proves nothing.
+  const other = { 1: [], 2: [at({ ...webkit, id: 2 }, "2026-12-22T18:00:00Z")] };
+  assert.equal(await action(next, { earlier: other }), "skip");
+});
+
+test("a QA run that a person cancelled, a real failure and a run of a fork are never re-run", async () => {
+  for (const { run, jobs } of [qaCancelled, qaBadLabel]) {
+    assert.equal(await action({ run, jobs }), "skip");
+    // The jobs alone must also refuse it.
+    assert.equal(await action({ run: { ...run, conclusion: "failure" }, jobs }), "skip");
+  }
+  assert.equal(await action({ ...qaMixed, jobs: qaMixed.jobs.slice(0, 2) }), "skip");
+  const fork = { full_name: "fork/halv", owner: { login: "fork" } };
+  for (const change of [{ head_repository: fork }, { head_repository: null }, { event: "repository_dispatch" }, { event: "workflow_dispatch" }]) {
+    assert.equal(await action({ ...qaMissing, run: { ...qaMissing.run, ...change } }), "skip", JSON.stringify(change));
+  }
+});
+
 test("the last attempt reports the limit", async () => {
   const at = run_attempt => ({ ...noRunner, run: { ...noRunner.run, run_attempt } });
-  assert.equal(await action(at(MAX_ATTEMPTS - 1)), "rerun");
-  const { action: last, reason } = await decide(at(MAX_ATTEMPTS).run, api(at(MAX_ATTEMPTS)));
+  assert.equal(await action(at(7)), "rerun");
+  const rerun = async attempt => decide(at(attempt).run, api(at(attempt)));
+  assert.equal((await rerun(MAX_ATTEMPTS - WARN_BELOW)).warn, false);
+  assert.equal((await rerun(MAX_ATTEMPTS - WARN_BELOW + 1)).warn, true);
+  const final = await rerun(MAX_ATTEMPTS - 1);
+  assert.deepEqual([final.action, final.warn], ["rerun", true]);
+  assert.match(final.reason, /attempt 51 of 51.*only 0 more re-runs/);
+  const { action: last, reason } = await rerun(MAX_ATTEMPTS);
   assert.equal(last, "limit");
-  assert.match(reason, /no runner for Visual \(1\/2\).*limit is 6 attempts/);
+  assert.match(reason, /no runner for Visual \(1\/2\).*accepts no more re-runs/);
   assert.equal(await action(at(MAX_ATTEMPTS), { tip: "newer" }), "skip");
 });
 
@@ -176,7 +253,7 @@ test("a job name cannot write a log command or Markdown", async () => {
   assert.ok(!/[\n:[\]`]/.test(reason), reason);
 });
 
-async function runScript(t, fixture, broken = false) {
+async function runScript(t, fixture, broken = false, sweep = null) {
   const dir = mkdtempSync(join(tmpdir(), "rerun-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const get = api(fixture);
@@ -188,13 +265,22 @@ async function runScript(t, fixture, broken = false) {
     else if (request.method === "POST") {
       posts.push(path);
       response.writeHead(201).end("{}");
-    } else response.end(JSON.stringify(await get(path)));
+    } else if (sweep && path.startsWith("actions/runs?")) {
+      const query = new URL(path, "https://api.github.com/").searchParams;
+      assert.deepEqual([query.get("event"), query.get("status")], ["push", "failure"]);
+      const page = Number(query.get("page"));
+      response.end(JSON.stringify({ total_count: sweep.length, workflow_runs: sweep.slice(page - 1, page) }));
+    } else {
+      const body = await get(path).catch(() => null);
+      if (body) response.end(JSON.stringify(body));
+      else response.writeHead(404).end();
+    }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const event = join(dir, "event.json");
   const summary = join(dir, "summary.md");
-  writeFileSync(event, JSON.stringify({ workflow_run: fixture.run }));
+  writeFileSync(event, JSON.stringify(sweep ? { schedule: "7,22,37,52 * * * *" } : { workflow_run: fixture.run }));
   writeFileSync(summary, "");
   const child = spawn(process.execPath, [".github/ci/rerun-unacquired.mjs"], { env: { PATH: process.env.PATH,
     GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: "halv-ai/halv", GH_TOKEN: "token",
@@ -208,7 +294,7 @@ async function runScript(t, fixture, broken = false) {
 test("the script starts one re-run, stays green on a skip and goes red at the limit of main", async t => {
   const rerun = await runScript(t, noRunner);
   assert.deepEqual([rerun.code, rerun.posts], [0, ["actions/runs/51008021779/rerun-failed-jobs"]]);
-  assert.match(rerun.summary, /attempt 2 of 6/);
+  assert.match(rerun.summary, /attempt 2 of 51/);
 
   const skipped = await runScript(t, realFailure);
   assert.deepEqual([skipped.code, skipped.posts], [0, []]);
@@ -227,6 +313,18 @@ test("the script starts one re-run, stays green on a skip and goes red at the li
 
   const broken = await runScript(t, noRunner, true);
   assert.deepEqual([broken.code, broken.posts, broken.summary], [1, [], ""]);
+});
+
+test("the schedule re-runs the recent QA runs and one error does not stop the others", async t => {
+  const now = new Date().toISOString();
+  const recent = { ...qaMissing, run: { ...qaMissing.run, updated_at: now } };
+  const unknown = { ...qaMixed.run, updated_at: now };
+  const old = { ...recent.run, id: 3, updated_at: "2026-12-01T00:00:00Z" };
+  const main = { ...noRunner.run, updated_at: now };
+  const { code, posts, log } = await runScript(t, recent, false, [main, old, unknown, recent.run]);
+  assert.deepEqual([code, posts], [0, ["actions/runs/52334512309/rerun-failed-jobs"]]);
+  assert.match(log, /^::warning::Run 51134861949: .*HTTP 404$/m);
+  assert.ok(!log.includes(main.id) && !/[Rr]un 3\b/.test(log), log);
 });
 
 test("the workflow has minimal permissions and checks out only main", () => {
