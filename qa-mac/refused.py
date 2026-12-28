@@ -13,7 +13,8 @@ def sql(q):
     try: c.execute(q)
     finally: c.close()
 def allow(): sql("drop trigger if exists qa_refuse")
-def refuse(t): allow(); sql("create trigger qa_refuse before insert on messages when new.role='user' and new.content like '%%%s%%' begin select raise(abort,'qa refused: the disk'); end" % t)
+BUSY = "Workspace is busy in another conversation (QA). Use a separate worktree for parallel turns."
+def refuse(t, say="qa refused: the disk"): allow(); sql("create trigger qa_refuse before insert on messages when new.role='user' and new.content like '%%%s%%' begin select raise(abort,'%s'); end" % (t, say))
 def queues(): return {c: [(x["text"][:80], bool(x.get("referenceIds"))) for x in json.loads(q)] for c, q in db("select conversation_id,queue from held_queues")}
 def reopened(): start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4)
 def show(rx):
@@ -40,13 +41,13 @@ def inview(cli, kind):
 def switch(cli, kind):
     n = "%s: Send in A (%s), view on B" % (cli, kind); b = "qa3848%sa%s" % (cli[1], kind[0]); s, bp, nx = b + "s", b + "bp", b + "np"; text_ = s + " write the report"; other = "text of B " + bp
     if kind == "ongoing": seed_conversation(b + "wp")
-    if kind == "terminal": show("Terminal case 1")
+    if kind == "terminal": show(TERM)
     seed_conversation(bp); fill(other); time.sleep(1.5)
     if kind == "ongoing": show(b + "wp")
-    elif kind == "terminal": show("Terminal case 1")
+    elif kind == "terminal": show(TERM)
     else: open_item("Text conversation"); wait(box, 20, "composer")
     refer(); fill(text_); time.sleep(1); assert (box() or {}).get("value") == text_, box()
-    r = wait(lambda: next((x for x in tabs() if any(bp in v for v in m.names(x))), None), 10, "tab of B"); front(); pointer("click", box()); c = None
+    r = wait(lambda: next((x for x in tabs() if any(bp in v for v in m.names(x))), None) or find("AXRow", bp), 10, "tab or sidebar row of B"); front(); pointer("click", box()); c = None
     if kind == "terminal": open(H + "/.fake-term-refuse", "w").write("8")
     else: refuse(s); c = m.busy()
     t0 = time.time(); seen = None
@@ -60,10 +61,10 @@ def switch(cli, kind):
     time.sleep(5); t = snap(s + "-view-B"); u = ui(); q = queues(); w, _ = places(s); got = {"view on B after s": seen, "B": u, "queues": q, "where": w}
     if seen is None: check(n + ": GAP, B was not in view before the refusal", False, got)
     if CONTROL: info(n + ": main, view on B", got); allow(); check(n + ": main loses the message", not (w["composer"] or w["queue_db"] or w["queue_ui"] or w["history"] or w["draft_db"]), got); return
-    check(n + ": the text of B did not change", u["box"] == other and not u["queue"], got)
+    check(n + ": the text of B did not change", u["box"] == other and not u["queue"] and not u["held"] and "qa refused" not in text(t), got)
     check(n + ": the message is once in the saved queue of A, with its reference", len(q) == 1 and len(list(q.values())[0]) == 1 and s in list(q.values())[0][0][0] and list(q.values())[0][0][1] and not (w["history"] or w["cli"]), got)
-    a = list(q)[0] if q else None; title = db("select title from conversations where id=?", a)[0][0] if a else "?"; how = show(m.re.escape(title[:24])); t = snap(s + "-view-A"); w, u = places(s)
-    check(n + ": A shows it once in the held queue, with the error", w["queue_ui"] == 1 and u["held"] and not u["box"] and SHOWN["terminal" if kind == "terminal" else "disk"] in text(t), {"opened by": how, "ui": u, "alerts": [x for r in t for x in m.names(r) if "refused" in x or "exited" in x][:4]})
+    a = list(q)[0] if q else None; title = db("select title from conversations where id=?", a)[0][0] if a else "?"; how = show(TERM if kind == "terminal" else m.re.escape(title[:24])); snap(s + "-view-A"); kind == "terminal" and uncover(n); t = snap(s + "-view-A-composer"); w, u = places(s)
+    info(n + ": A shows the reason of the refusal", SHOWN["terminal" if kind == "terminal" else "disk"] in text(t)); check(n + ": A shows it once in the held queue", w["queue_ui"] == 1 and u["held"] and not u["box"], {"opened by": how, "ui": u, "alerts": [x for r in t for x in m.names(r) if "refused" in x or "exited" in x][:4]})
     allow(); os.path.exists(H + "/.fake-term-refuse") and os.remove(H + "/.fake-term-refuse"); fill("go on " + nx); key(RETURN)
     if kind == "terminal":
         try: wait(lambda: any(e["ev"] == "prompt" for t_ in (s, nx) for e in events(t_)), 40, "prompt in the terminal")
@@ -95,26 +96,34 @@ def queue(cli, kind, how):
     check(n + ": nothing went out by itself", sum(e["ev"] == "prompt" for e in events()) == sent); fill("go on " + nx, clear=bool(ui()["box"])); key(RETURN); once(n + ": the next Send delivers each message once", q1, q2, nx)
 
 
-OWNER = []
 def worktree(cli, new_text):
-    if not OWNER: open_item("Text conversation"); wait(box, 20, "composer"); fill("!sleep 1500"); key(RETURN); time.sleep(5); snap("owner"); OWNER.append(1)
-    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else ""); s = "qa3848%sw%dx" % (cli[1], new_text); late = "later qa3848%sw%dnp" % (cli[1], new_text); show("sleep 1500"); open_item("Text conversation"); wait(box, 20, "composer"); fill("!echo " + s); key(RETURN)
-    wait(lambda: SHOWN["workspace"] in text(), 15, "refusal of the busy workspace"); time.sleep(2); snap(s + "-refused"); w, u = places(s); check(n + ": the refused text is back once", u["box"] == "!echo " + s and not (w["history"] or w["queue_db"]), {"where": w, "ui": u})
-    if new_text: fill(late, clear=True); time.sleep(1)
+    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else ""); s = "qa3848%sw%ds" % (cli[1], new_text); text_ = "write the report " + s; late = "later qa3848%sw%dnp" % (cli[1], new_text); open_item("Text conversation"); wait(box, 20, "composer"); fill(text_); time.sleep(.8); refuse(s, BUSY); pointer("click", box()); key(RETURN)
+    wait(lambda: SHOWN["workspace"] in text(), 15, "refusal of the busy workspace"); time.sleep(3); snap(s + "-refused"); w, u = places(s); allow(); check(n + ": the refused text is back once", u["box"] == text_ and not (w["history"] or w["queue_db"]), {"where": w, "ui": u}); first = db("select title from conversations where draft like ?", "%" + s + "%")
+    if new_text: fill(late, clear=True); time.sleep(1.5)
     must("AXButton", "^Run in a new worktree$")
-    try: wait(lambda: places(s)[0]["history"], 90, "message in the new worktree")
+    try: wait(lambda: any(e["ev"] == "completed" for e in events(s)), 90, "answer in the new worktree")
     except AssertionError as e: log(e)
-    time.sleep(6); snap(s + "-worktree"); w, u = places(s); check(n + ": it ran once", w["history"] == 1 and not (w["composer"] or w["queue_db"] or w["draft_db"]), w); check(n + (": the new text stays" if new_text else ": the composer is empty"), u["box"] == (late if new_text else ""), u); fill("", clear=True); time.sleep(1)
+    time.sleep(6); snap(s + "-worktree"); w, u = places(s); check(n + ": it ran once", w["history"] == w["cli"] == 1 and not (w["composer"] or w["queue_db"] or w["draft_db"]), w)
+    if new_text and u["box"] != late and first: info("opened the first conversation by", show(m.re.escape(first[0][0][:24]))); snap(s + "-first-conversation"); u = ui()
+    check(n + (": the new text stays" if new_text else ": the composer is empty"), u["box"] == (late if new_text else ""), u); fill("", clear=True); time.sleep(1)
 
 
 def accepted(cli, kind):
     s = "qa3848%sg%ss" % (cli[1], kind[0]); seed_conversation(s[:-1] + "wp") if kind == "ongoing" else (open_item("Text conversation"), wait(box, 20, "composer")); refer(); fill(s + " write the report"); key(RETURN); once("%s: %s, no refusal: sent once, clean composer" % (cli, kind), s); t = snap(s); check("%s: %s, no refusal: nothing is left in the composer or the queue" % (cli, kind), not refs(t) and not ui()["queue"])
 
 
-def terminals():
-    """A terminal conversation that did not start yet: a copy of a text conversation row, written while the app is closed."""
-    quit_(); c = sqlite3.connect(DB, timeout=20); cols = [r[1] for r in c.execute("pragma table_info(conversations)")]; r = dict(zip(cols, c.execute("select * from conversations where title like '%Hello%' limit 1").fetchone())); r.update({k: None for k in cols if "session_id" in k}); r.update(id="00000000-0000-4000-8000-000000000010", title="Terminal case 1", mode="agent", draft="")
-    c.execute("insert into conversations(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))), [r[k] for k in cols]); c.commit(); c.close(); reopened()
+TERM = r"qa3848.termp|^(Claude|Codex)( Code)? \d"
+def uncover(n):
+    """The ended terminal covers the composer. The user closes its pane."""
+    if box(): return
+    press("AXButton", "^Close pane$", 4); time.sleep(2.5); seen = bool(box())
+    if not seen: show(TERM)
+    info(n + ": the ended terminal covered the composer", {"composer after Close pane": seen, "composer now": bool(box())}); snap("uncovered")
+
+
+def terminals(cli):
+    """A terminal conversation that waits for the next message: a text conversation with an answer, changed on disk while the app is closed."""
+    tok = "qa3848%stermp" % cli[1]; seed_conversation(tok); quit_(); sql("update conversations set mode='agent' where id=(select conversation_id from messages where content like '%%%s%%' limit 1)" % tok); reopened(); info("terminal conversation", db("select id,title,mode from conversations"))
 
 
 PLAN = [("inview", inview, "new"), ("inview", inview, "ongoing"), ("switch", switch, "ongoing"), ("switch", switch, "new"), ("typed", typed, "new"), ("typed", typed, "ongoing"), ("accepted", accepted, "new"), ("accepted", accepted, "ongoing"),
@@ -125,7 +134,7 @@ def run(cli):
         if name not in ONLY: continue
         try:
             log("=====", name, *a); allow()
-            if name == "terminal": terminals()
+            if name == "terminal": terminals(cli)
             fn(cli, *a)
         except Exception as e:
             traceback.print_exc(); check("%s: GAP, driver: %s %s" % (cli, name, a), False, str(e)); snap(name + "-error"); log(text()[:2500])

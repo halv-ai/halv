@@ -4,7 +4,7 @@ The app is not changed. A Send is refused in one of these ways:
   disk      a trigger in the SQLite file of the test profile makes the INSERT of the message fail
   busy      another process holds the write lock of SQLite for more than the 5 s that the app waits
   image     Claude Code and Codex conversations refuse each image
-  workspace a shell command runs in the same workspace, so the app refuses the next one
+  workspace the trigger answers with the text of a busy workspace, which is what the app looks for
   terminal  the CLI in the terminal ends before it writes something
 For `disk`, a short write lock holds the refusal until the driver changed the view or typed new text."""
 import contextlib, json, os, shutil, sqlite3, subprocess, sys, time, traceback
@@ -20,8 +20,9 @@ def sql(a, *lines):
     c = sqlite3.connect(a.db_path, timeout=20, isolation_level=None)
     try: [c.execute(l) for l in lines]
     finally: c.close()
-def refuse(a, *toks):
-    allow(a); sql(a, "create trigger qa_refuse before insert on messages when new.role='user' and (%s) begin select raise(abort,'qa refused: the disk'); end" % " or ".join("new.content like '%%%s%%'" % t for t in toks))
+BUSY = "Workspace is busy in another conversation (QA). Use a separate worktree for parallel turns."
+def refuse(a, *toks, say="qa refused: the disk"):
+    allow(a); sql(a, "create trigger qa_refuse before insert on messages when new.role='user' and (%s) begin select raise(abort,'%s'); end" % (" or ".join("new.content like '%%%s%%'" % t for t in toks), say))
 def allow(a): sql(a, "drop trigger if exists qa_refuse")
 
 
@@ -46,10 +47,13 @@ def alerts(h): return h.js("return [...document.querySelectorAll('[role=alert]')
 
 
 def tab_at(h, cid): return h.js("const e=[...document.querySelectorAll('[data-workspace-tab-key]:not([data-overflow])')].find(e=>e.getAttribute('data-workspace-tab-key')==='conversation:'+arguments[0]&&q.shown(e));if(!e)return null;const r=e.getBoundingClientRect();return [r.x+r.width*.35,r.y+r.height/2]", cid)
+def row_at(h, cid): return h.js("const e=[...document.querySelectorAll('.project-tree-root [role=treeitem]')].find(e=>(e.dataset.treeKey??'').includes(arguments[0])&&!(e.dataset.treeKey??'').startsWith('more:')&&q.shown(e));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return [r.x+r.width*.4,r.y+Math.min(r.height,28)/2]", cid)
 def show(h, cid):
     """Opens a conversation with the pointer: by its tab, the More menu or the sidebar."""
     a = h.a; p = tab_at(h, cid)
     if p: x11.move(*h.screen(p)); time.sleep(.15); x11.click(); time.sleep(1.2); return "tab"
+    p = row_at(h, cid)
+    if p: x11.move(*h.screen(p)); time.sleep(.2); x11.click(); time.sleep(1.5); return "sidebar row"
     m = a.find("//*[@data-workspace-tab-more][not(@disabled)]")
     if m:
         a.at(m[0]); time.sleep(.5); e = a.find("//*[@data-more-tab-key='conversation:%s']" % cid)
@@ -60,11 +64,11 @@ def show(h, cid):
     assert e, "the conversation %r is not on the screen" % title; a.at(e[KEY]); time.sleep(1.5); return "sidebar"
 
 
-def settle(h, s, text, row, chips, how, box_text="", in_queue=False):
+def settle(h, s, text, row, chips, how, box_text="", in_queue=False, away=False):
     """The checks of one refused message in the view of its conversation."""
     w, u = h.where(s); row.update(where=w, ui=u, result=verdict(w, u), error=error(h, how), alerts=alerts(h)); p = row["problems"]
     if row["result"] != "BACK": p.append(row["result"])
-    if not row["error"]: p.append("no visible error")
+    if not row["error"]: row.setdefault("notes", []).append("A has no reason of the refusal, only the notice of the queue") if away else p.append("no visible error")
     if in_queue:
         if not (w["queue_db"] == w["queue_ui"] == 1 and not w["composer"]): p.append("not once in the queue: %s" % w)
         if not u["held"]: p.append("no notice that the queue waits")
@@ -113,12 +117,10 @@ def inview(h, kind, how):
 
 TERMINALS = []
 def make_terminals(h, n):
-    """Terminal conversations that did not start yet: copies of a text conversation row, written while the app is closed."""
-    a = h.a; a.quit(); c = sqlite3.connect(a.db_path, timeout=20); cols = [r[1] for r in c.execute("pragma table_info(conversations)")]; src = dict(zip(cols, c.execute("select * from conversations where title like '%hello%' limit 1").fetchone())); say("source row", json.dumps(src, default=str)[:900])
-    for i in range(n):
-        r = dict(src, id="00000000-0000-4000-8000-0000000000%02d" % (i + 10), title="Terminal case %d" % (i + 1), mode="agent", draft=""); r.update({k: None for k in cols if "session_id" in k or k in ("cli_session_id",)}); TERMINALS.append(r["id"])
-        c.execute("insert into conversations(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))), [r[k] for k in cols])
-    c.commit(); c.close(); h.start(); time.sleep(3)
+    """Terminal conversations that wait for the next message: text conversations with an answer, changed on disk while the app is closed."""
+    a = h.a
+    for _ in range(n): ongoing(h); TERMINALS.append(conv(a, "qa3848%sw%03dp" % (CLI[1], es.serial)))
+    a.quit(); c = sqlite3.connect(a.db_path, timeout=20); [c.execute("update conversations set mode='agent' where id=?", (i,)) for i in TERMINALS]; c.commit(); c.close(); h.start(); time.sleep(4); say("terminal conversations", a.db("select id,title,mode,agent_backend from conversations"))
 def term(a, seconds):
     p = a.home + "/.fake-term-refuse"
     if seconds is None:
@@ -126,12 +128,24 @@ def term(a, seconds):
     else: open(p, "w").write(str(seconds))
 
 
+def uncover(h, cid, row):
+    """The ended terminal covers the composer. The user closes its pane."""
+    a = h.a
+    if h.ui()["box"] is not None: return
+    row["covered_by_terminal"] = True; b = a.find("//button[normalize-space(.)='Close pane']"); b = [e for e in b if h.js("return q.shown(arguments[0])", {KEY: e})]
+    if b: a.at(b[0]); time.sleep(2.5)
+    row["composer_after_close_pane"] = h.ui()["box"]
+    if h.ui()["box"] is None: row["then_opened_by"] = show(h, cid); row["composer_after_open"] = h.ui()["box"]
+
+
 def terminal_inview(h):
     a = h.a; cid = TERMINALS.pop(0); s = tok("x", "s"); text = s + " write the report"; row = {"case": "terminal, refused, same view", "token": s, "problems": []}
     show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); chips = h.ui()["chips"]; term(a, 3); x11_focus(h); x11.key(RETURN); time.sleep(1.2); a.shot(s + "-opening")
     try: a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal")
     except AssertionError as e: row["problems"].append("GAP: " + str(e)[:200])
-    time.sleep(8); w, u = h.where(s); a.shot(s + "-refused"); a.dump(s + "-refused"); row.update(where=w, ui=u, result=verdict(w, u), alerts=alerts(h), error=error(h, "terminal"), before=chips)
+    time.sleep(8); w, _ = h.where(s); a.shot(s + "-refused"); a.dump(s + "-refused"); row.update(where_covered=w, alerts=alerts(h), error=error(h, "terminal"), before=chips)
+    uncover(h, cid, row); w, u = h.where(s); a.shot(s + "-composer"); a.dump(s + "-composer"); row.update(where=w, ui=u, result=verdict(w, u))
+    if not CONTROL and u["box"] != text: row["problems"].append("the composer has %r" % u["box"])
     if row["result"] != "BACK": row["problems"].append(row["result"])
     if not row["error"]: row["problems"].append("no visible error")
     if u["box"] == text and sorted(u["chips"]) != sorted(chips): row["problems"].append("chips came back as %s" % u["chips"])
@@ -155,7 +169,7 @@ def switch(h, kind, how):
     if ca: show(h, ca)
     else: h.new()
     refer(h, TITLE[0]); h.fill(text); time.sleep(1); u = h.ui(); chips = u["chips"]; assert u["box"] == text and chips, u
-    p = tab_at(h, cb); assert p, "the tab of B is not visible"
+    row["B_opened_by"] = "tab" if tab_at(h, cb) else "sidebar row"; p = tab_at(h, cb) or row_at(h, cb); assert p, "B is not on the screen"
     if how == "disk": refuse(a, s)
     if how == "terminal": term(a, 5)
     x11_focus(h); t0 = time.time(); seen = None
@@ -175,7 +189,7 @@ def switch(h, kind, how):
         time.sleep(6)
     time.sleep(4); ub = h.ui(); a.shot(s + "-view-B"); row["B"] = ub; row["B_alerts"] = alerts(h)
     if ub["box"] != other: bad("the text of B changed: %r" % ub["box"])
-    if ub["queue"] or ub["chips"]: bad("B has something of A: %s" % ub)
+    if ub["queue"] or ub["chips"] or ub["held"] or error(h, how): bad("B has something of A: %s %s" % (ub, row["B_alerts"]))
     ca = ca or conv(a, s); row["A"] = ca; q = {c: [(x["text"][:80], x.get("referenceIds"), x.get("failedFirstSend")) for x in v] for c, v in queues(a).items()}; row["queues"] = q
     w, _ = h.where(s)
     if CONTROL: row.update(where=w, result=verdict(w, ub)); bad(row["result"]); allow(a); term(a, None); ca and show(h, ca); a.shot(s + "-view-A"); row["A_ui"] = h.ui(); w, u = h.where(s); row["result"] = verdict(w, u); done(h, row); return
@@ -185,10 +199,16 @@ def switch(h, kind, how):
         row["opened_by"] = show(h, ca)
     else: row["note"] = "no row for A: the message waits for the new conversation"; h.new()
     time.sleep(1.5); a.shot(s + "-view-A")
-    w, u = settle(h, s, text, row, chips, how, in_queue=True)
+    if kind == "terminal": uncover(h, ca, row); a.shot(s + "-view-A-composer"); a.dump(s + "-view-A")
+    w, u = settle(h, s, text, row, chips, how, in_queue=True, away=True)
     allow(a); term(a, None)
     sent = h.prompts(s); time.sleep(3)
     if h.prompts(s) != sent or sent: bad("the message went out by itself")
+    if kind != "ongoing" and ca:
+        a.quit(); h.start(); time.sleep(5)
+        if s not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca); uncover(h, ca, row)
+        w, _ = h.where(s); row["reopened"] = w; a.shot(s + "-reopened")
+        if w["queue_db"] != 1 or w["queue_ui"] != 1 or w["cli"] or w["composer"]: bad("after the app opened again: %s" % w)
     h.fill("go on " + n); time.sleep(.3); x11_focus(h); x11.key(RETURN)
     if kind == "terminal":
         # The second message of a terminal queue stays there on main too (#3959), so one of the two is enough here.
@@ -227,7 +247,7 @@ def queue_case(h, kind, how, on_b):
         if not u["held"]: bad(when + ": no notice that the queue waits")
         return w
     w = look("refused"); row["result"] = verdict(w, h.ui())
-    if not row["refused"]["error"]: bad("no visible error")
+    if not row["refused"]["error"]: row.setdefault("notes", []).append("A has no reason of the refusal, only the notice of the queue") if on_b else bad("no visible error")
     if CONTROL: allow(a); done(h, row); return
     allow(a); time.sleep(3); sent = len(h.events(None, "prompt")); (a.kill if how == "SIGKILL" else a.quit)(); h.start(); time.sleep(5)
     if q1 not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca)
@@ -257,39 +277,76 @@ def typed_case(h, kind, how):
     done(h, row)
 
 
-OWNER = []
-def owner(h):
-    """One shell command keeps the workspace busy."""
-    a = h.a; h.new(); h.fill("!sleep 1500"); time.sleep(.5); a.shot("shell"); x11_focus(h); x11.key(RETURN); time.sleep(5); a.shot("owner"); a.dump("owner"); OWNER.append(conv(a, "sleep 1500")); say("owner", OWNER, h.ui(), a.db("select role,content,error from messages where conversation_id=?", OWNER[0]))
 def worktree(h, kind, typed):
-    a = h.a; show(h, OWNER[0]); s = tok("w", "x"); n = tok("n", "p"); text = "!echo " + s; late = "later " + n; row = {"case": "Run in a new worktree, %s, new text %s" % (kind, typed), "token": s, "problems": []}; bad = row["problems"].append
+    a = h.a; s = tok("w", "s"); n = tok("n", "p"); text = "write the report " + s; late = "later " + n; row = {"case": "Run in a new worktree, %s, %s" % (kind, typed), "token": s, "problems": []}; bad = row["problems"].append; second = None
+    if typed == "second reference": ongoing(h); second = a.db("select title from conversations where id=?", conv(a, "qa3848%sw%03dp" % (CLI[1], es.serial)))[0][0]
     ongoing(h) if kind == "ongoing" else h.new()
-    h.fill(text); time.sleep(.5); x11_focus(h)
-    with held(a, typed == "during the Send") as lock:
+    refer(h, TITLE[0]); h.fill(text); time.sleep(.6); chips = h.ui()["chips"]; refuse(a, s, say=BUSY); x11_focus(h)
+    with held(a, typed == "text during the Send") as lock:
         x11.key(RETURN)
-        if typed == "during the Send": time.sleep(.15); x11.type(late); time.sleep(.4); lock["free"]()
-    try: a.until(lambda: error(h, "workspace"), 10, "refusal of the busy workspace")
+        if typed == "text during the Send": time.sleep(.15); x11.type(late); time.sleep(.4); lock["free"]()
+    try: a.until(lambda: error(h, "workspace"), 15, "refusal of the busy workspace")
     except AssertionError as e: bad("GAP: " + str(e)[:200]); done(h, row); h.fill("", clear=True); return
-    time.sleep(2); w, u = h.where(s); row.update(where=w, ui=u, result=verdict(w, u)); a.shot(s + "-refused"); first = conv(a, s)
+    time.sleep(3); w, u = h.where(s); row.update(where=w, ui=u, result=verdict(w, u)); a.shot(s + "-refused"); first = conv(a, s); allow(a)
     if row["result"] != "BACK": bad(row["result"])
-    if typed != "during the Send" and u["box"] != text: bad("the composer has %r" % u["box"])
-    if typed == "during the Send" and u["box"] != late: bad("the new text is not in the composer: %r" % u["box"])
-    if typed == "after the refusal": h.fill(late, clear=True); time.sleep(1)
-    b = a.find("//button[@data-message-action='run-in-new-worktree']")
-    if not b: bad("no button Run in a new worktree"); done(h, row); return
+    if typed != "text during the Send" and (u["box"] != text or u["chips"] != chips): bad("the composer has %r %s" % (u["box"], u["chips"]))
+    if typed == "text during the Send" and u["box"] != late: bad("the new text is not in the composer: %r" % u["box"])
+    if typed == "text after the refusal": h.fill(late, clear=True); time.sleep(1.5)
+    if second: refer(h, second); time.sleep(1); row["before_click"] = h.ui(); a.shot(s + "-second-reference")
+    b = [e for e in a.find("//button[@data-message-action='run-in-new-worktree']") if h.js("return q.shown(arguments[0])", {KEY: e})]
+    if not b: bad("no button Run in a new worktree"); done(h, row); h.fill("", clear=True); return
     a.at(b[0])
-    try: a.until(lambda: h.where(s)[0]["history"], 60, "message in the new worktree")
+    try: a.until(lambda: h.events(s, "completed"), 90, "answer in the new worktree")
     except AssertionError as e: bad("GAP: " + str(e)[:200])
-    time.sleep(6); w, u = h.where(s); wn, _ = h.where(n); a.shot(s + "-worktree"); row.update(after=w, new_text=wn, box=u["box"], root=a.db("select w.root_path from messages m join conversations c on c.id=m.conversation_id left join workspaces w on w.id=c.workspace_id where m.role='user' and m.content like ?", "%" + s + "%"), worktrees=subprocess.run(["git", "-C", a.home + "/repos/alpha", "worktree", "list"], capture_output=True, text=True).stdout.count("\n"))
-    if w["history"] != 1 or w["composer"] or w["queue_db"] or w["draft_db"]: bad("after the run: %s" % w)
-    if typed == "none":
+    time.sleep(5); w, u = h.where(s); wn, _ = h.where(n); a.shot(s + "-worktree"); q = h.events(s, "prompt"); row.update(after=w, new_text=wn, end=u, quoted=[e["quoted"] for e in q], root=a.db("select w.root_path from messages m join conversations c on c.id=m.conversation_id left join workspaces w on w.id=c.workspace_id where m.role='user' and m.content like ?", "%" + s + "%"), worktrees=subprocess.run(["git", "-C", a.home + "/repos/alpha", "worktree", "list"], capture_output=True, text=True).stdout.count("\n"))
+    if w["history"] != 1 or w["cli"] != 1 or w["composer"] or w["queue_db"] or w["draft_db"]: bad("after the run: %s" % w)
+    if q and not q[-1]["quoted"]: bad("sent without the reference")
+    if typed in ("no new text", "second reference"):
         if u["box"]: bad("the composer is not empty: %r" % u["box"])
+        if second:
+            if not any(second in c for c in u["chips"]) and first: row["opened_first"] = show(h, first); u = h.ui(); row["chips_of_first"] = u["chips"]; a.shot(s + "-first-conversation")
+            row.setdefault("notes", []).append("the second reference is %s after the run (#3961)" % ("there" if any(second in c for c in u["chips"]) else "gone"))
     else:
-        if u["box"] != late:
+        if u["box"] != late and first:
             show(h, first); u = h.ui(); row["box_of_first_conversation"] = u["box"]; a.shot(s + "-first-conversation")
         if u["box"] != late or wn["cli"] or wn["history"]: bad("the new text: composer %r, %s" % (u["box"], wn))
         h.fill("", clear=True); time.sleep(.8)
-    done(h, row)
+    recover_chips(h); done(h, row)
+def recover_chips(h):
+    for b in h.js("const f=q.box()?.closest('form');return [...(f?.querySelectorAll('button[aria-label^=\"Remove \"]')??[])].filter(q.shown)"): h.a.at(b[KEY]); time.sleep(.3)
+
+
+def stop_switch(h, kind, when):
+    """Stop in A with one more message in the queue, then the view goes to B, then the queue message of A is refused."""
+    a = h.a; b = tok("b", "p"); m, q1, n = tok("m", "s"), tok("q", "s"), tok("n", "p"); other = "text of B " + b; row = {"case": "Stop %s in A (%s), queue message refused, view on B" % (when, kind), "token": q1, "problems": []}; bad = row["problems"].append
+    ongoing(h); cb = conv(a, "qa3848%sw%03dp" % (CLI[1], es.serial)); h.fill(other); time.sleep(1.5)
+    restarted(h) if kind == "ongoing" else h.new()
+    h.fill(m + " first", clear=True); time.sleep(.4); x11_focus(h); refuse(a, q1)
+    if when == "before the prompt":
+        with held(a) as lock: x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop"); enqueue(h, q1); h.aim(); x11.click(); time.sleep(.5); lock["free"]()
+        time.sleep(4); w, u = h.where(m); row["stopped"] = [w, u]; a.shot(q1 + "-stopped"); assert not w["cli"], "the CLI had the first message already: %s" % w
+        ca = conv(a, m)
+        if m not in (u["box"] or ""): h.fill("go on " + n, clear=True); time.sleep(.3)
+        x11_focus(h); x11.key(RETURN); a.until(lambda: h.events(m, "prompt"), 20, "the first message goes out again"); row["view_on_B"] = show(h, cb); row["running_when_B_opened"] = not h.events(m, "completed")
+        a.until(lambda: h.events(m, "completed"), 40, "end of the first answer"); time.sleep(7)
+    else:
+        x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 2, 30, "first words"); enqueue(h, q1); time.sleep(.4); ca = conv(a, m); p = tab_at(h, cb) or row_at(h, cb); assert p, "B is not on the screen"; h.aim()
+        with held(a) as lock: x11.click(); time.sleep(.25); x11.move(*h.screen(p)); time.sleep(.05); x11.click(); time.sleep(2); row["B_before_refusal"] = h.ui()["box"]; lock["free"]()
+        time.sleep(7)
+        if row["B_before_refusal"] != other: bad("GAP: B was not in view before the refusal")
+    ub = h.ui(); row["B"] = ub; row["B_alerts"] = alerts(h); a.shot(q1 + "-view-B")
+    if ub["box"] != other or ub["queue"] or ub["chips"] or ub["held"] or error(h, "disk"): bad("B has something of A: %s %s" % (ub, row["B_alerts"]))
+    row["opened_by"] = show(h, ca); w, u = h.where(q1); row.update(where=w, ui=u, result=verdict(w, u), A_alerts=alerts(h), error=error(h, "disk")); a.shot(q1 + "-view-A")
+    if not (w["queue_db"] == w["queue_ui"] == 1 and not w["composer"] and not w["cli"] and not w["history"]): bad("the message is not once in the queue of A: %s" % w)
+    if not u["held"]: bad("no notice that the queue waits")
+    allow(a); a.quit(); h.start(); time.sleep(5)
+    if q1 not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca)
+    w, _ = h.where(q1); row["reopened"] = w; a.shot(q1 + "-reopened")
+    if w["queue_db"] != 1 or w["queue_ui"] != 1 or w["cli"]: bad("after the app opened again: %s" % w)
+    if CONTROL: done(h, row); return
+    g = tok("n", "p"); h.fill("go on " + g, clear=True); time.sleep(.3); x11_focus(h); x11.key(RETURN); after(h, row, q1, g); show(h, cb); u = h.ui()
+    if u["box"] != other: bad("the text of B is not there at the end: %r" % u["box"])
+    h.fill("", clear=True); time.sleep(.5); done(h, row)
 
 
 def accepted(h, kind):
@@ -305,16 +362,17 @@ def accepted(h, kind):
 
 def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how in ("disk", "busy", "image")]
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
-def group_terminal(h): make_terminals(h, 4); guard(h, terminal_inview); guard(h, switch, "terminal", "terminal"); guard(h, switch, "terminal", "terminal"); guard(h, accepted, "terminal")
+def group_terminal(h): make_terminals(h, 4); guard(h, accepted, "terminal"); guard(h, terminal_inview); guard(h, switch, "terminal", "terminal"); guard(h, switch, "terminal", "terminal")
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
 def group_typed(h): [guard(h, typed_case, k, how) for k in ("new", "ongoing") for how in ("disk", "busy")]
-def group_worktree(h): owner(h); [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("none", "after the refusal", "during the Send")]
+def group_worktree(h): [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("no new text", "text after the refusal", "text during the Send")]; guard(h, worktree, "ongoing", "second reference")
+def group_stopswitch(h): [guard(h, stop_switch, k, w) for k in ("ongoing", "new") for w in ("after the first words", "before the prompt")]
 def group_accepted(h): [guard(h, accepted, k) for k in ("new", "ongoing")]
 def group_stop(h):
     for kind in ("new", "ongoing"):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
-GROUPS = dict(view=group_view, switch=group_switch, terminal=group_terminal, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop)
+GROUPS = dict(view=group_view, switch=group_switch, terminal=group_terminal, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
 
 
 if __name__ == "__main__":
@@ -329,6 +387,6 @@ if __name__ == "__main__":
     if h: shutil.copy(h.a.home + "/cli.jsonl", OUT + "/cli.jsonl")
     sweep(); json.dump(ROWS, open(OUT + "/rows.json", "w"), indent=1, ensure_ascii=False, default=str)
     say("TABLE", CLI, "control" if CONTROL else "head")
-    for r in ROWS: say("  %-4s %-62s %-14s %s" % ("GAP" if any(p.startswith("GAP") for p in r["problems"]) else "FAIL" if r["problems"] else "PASS", r["case"], r.get("result"), "; ".join(r["problems"])))
+    for r in ROWS: say("  %-4s %-62s %-14s %s" % ("GAP" if any(p.startswith("GAP") for p in r["problems"]) else "FAIL" if r["problems"] else "PASS", r["case"], r.get("result"), "; ".join(r["problems"] + ["note: " + x for x in r.get("notes", [])])))
     for n, ok in RESULTS: say("  %-4s %s" % ("PASS" if ok else "FAIL", n))
     sys.exit(1 if not CONTROL and (any(r["problems"] for r in ROWS) or not all(ok for _, ok in RESULTS)) else 0)

@@ -38,7 +38,7 @@ PAGE = """
 if(!window.__qa){const q=window.__qa={log:[],labels:arguments[0]};
  q.shown=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};
  q.button=()=>[...document.querySelectorAll('button[aria-label]')].find(b=>q.labels.includes(b.getAttribute('aria-label'))&&q.shown(b));
- q.box=()=>[...document.querySelectorAll('textarea[aria-label="Message"]')].find(q.shown);
+ q.box=()=>[...document.querySelectorAll('textarea[aria-label="Message"],textarea[aria-label="Direct shell command"]')].find(q.shown);
  q.rows=()=>[...document.querySelectorAll('button[aria-label="Remove queued message"]')].filter(q.shown);
  q.rect=e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]};
  const add=o=>q.log.push(Object.assign({t:performance.timeOrigin+performance.now()},o));
