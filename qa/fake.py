@@ -15,11 +15,12 @@ if "--version" in a: print("2.1.100 (Claude Code)" if KIND == "claude" else "cod
 if a[:2] in (["auth", "status"], ["login", "status"]): print("Logged in (Halv QA fixture)" if KIND == "claude" else "Logged in using ChatGPT"); sys.exit(0)
 if not ("stream-json" in a if KIND == "claude" else "app-server" in a):
     if not (sys.stdin.isatty() and sys.stdout.isatty()): print("QA fixture"); sys.exit(0)
-    # The terminal CLI. The message is the positional argument, or typed text. HOME/.fake-term-refuse holds the seconds of silence before it exits with code 1. With a second value, it writes a line first and exits with that code.
+    # The terminal CLI. The message is the positional argument, or typed text. HOME/.fake-term-refuse holds the seconds of silence before it exits with code 1. With a second value, it writes a line first and exits with that code. A third value is the silence before that line.
     found = re.findall(r"qa3848[a-z0-9]+", " ".join(a)); arg = ([x for x in found if x.endswith(("s", "l"))] or found or [None])[-1]
     if os.path.exists(HOME + "/.fake-term-refuse"): 
         end = open(HOME + "/.fake-term-refuse").read().split(); note("terminal refused", token=arg, output=len(end) > 1)
-        if len(end) > 1: os.write(1, b"QA terminal output\r\n")
+        if len(end) > 2: time.sleep(float(end[2]))
+        if len(end) > 1: os.write(1, b"QA terminal output\r\n"); note("terminal output", token=arg)
         time.sleep(float(end[0])); sys.exit(int(end[1]) if len(end) > 1 else 1)
     import tty; tty.setraw(0); os.write(1, b"\x1b[?2004hQA terminal fixture\r\n> ")
     if arg: note("prompt", token=arg, quoted="Quoted conversation" in " ".join(a), images=0, terminal="argument"); os.write(1, b"got " + arg.encode() + b"\r\n> ")

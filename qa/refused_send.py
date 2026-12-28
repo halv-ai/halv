@@ -184,19 +184,50 @@ def terminal_inview(h, delay=3):
     done(h, row)
 
 
-def terminal_output(h, delay, code):
+def terminal_output(h, delay, code, silence=0):
     """The CLI writes a line and then exits. Live output counts as a delivery. An exit at once can also return the message, with an error."""
-    a = h.a; cid = TERMINALS.pop(0); s = tok("y", "s"); text = s + " write the report"; row = {"case": "terminal, the CLI writes and exits with %d after %s s" % (code, delay), "token": s, "problems": []}; bad = row["problems"].append
-    show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, "%s %s" % (delay, code)); x11_focus(h); x11.key(RETURN)
+    a = h.a; cid = TERMINALS.pop(0); s = tok("y", "s"); text = s + " write the report"; row = {"case": "terminal, the CLI is silent for %s s, writes, and exits with %d after %s s" % (silence, code, delay), "token": s, "problems": []}; bad = row["problems"].append
+    show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, "%s %s %s" % (delay, code, silence)); x11_focus(h); x11.key(RETURN)
     try: a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal")
     except AssertionError as e: bad("GAP: " + str(e)[:200])
-    time.sleep(delay + 6); w, u = h.where(s); err = error(h, "terminal"); a.shot(s + "-ended"); row.update(where=w, ui=u, error=err, alerts=alerts(h), starts=len(h.events(s, "terminal refused")))
+    time.sleep(silence + delay + 6); w, u = h.where(s); err = error(h, "terminal"); a.shot(s + "-ended"); row.update(where=w, ui=u, error=err, alerts=alerts(h), starts=len(h.events(s, "terminal refused")))
     back = u["box"] == text; row["result"] = "BACK" if back else "DELIVERED"
     if back and (not err or w["queue_db"]): bad("returned without an error, or twice: %s" % w)
     if not back and (err or u["box"] or w["composer"] or w["queue_db"] or w["draft_db"]): bad("not returned, but it left something: %s, error %s" % (w, err))
-    if back and delay: bad("returned after the live terminal wrote output")
+    if code and not delay and not back: bad("the CLI failed right after its output, and the message did not come back")
+    if back and delay >= 1: bad("returned after the live terminal wrote output")
     if row["starts"] != 1: bad("the CLI started %d times with it" % row["starts"])
-    term(a, None); h.fill("", clear=True) if back else None; time.sleep(.5); done(h, row)
+    term(a, None); (h.fill("", clear=True), recover_chips(h)) if back else None; time.sleep(.5); done(h, row)
+
+
+def card_buttons(h): return h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).map(e=>e.innerText.trim())")
+def terminal_resume(h, delay, way):
+    """The CLI refuses the message, then the user presses Resume (or Open shell here) on the exit card. A live pane that ended has no Resume, so the user goes to another conversation and back, or opens the app again, to get the saved pane. What stays on the screen is recorded, not judged."""
+    a = h.a; cid = TERMINALS.pop(0); s = tok("z", "s"); text = s + " write the report"; row = {"case": "terminal, the CLI ends after %s s, then %s" % (delay, way), "token": s, "problems": []}; bad = row["problems"].append
+    show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, delay); x11_focus(h); x11.key(RETURN)
+    a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal"); time.sleep(delay + 6)
+    def look(k):
+        w, u = h.where(s); row[k] = {"where": w, "box": u["box"], "chips": u["chips"], "queue": u["queueText"], "alerts": alerts(h), "error": error(h, "terminal"), "failed_to_open": "failed to open" in a.text().lower(), "card": card_buttons(h), "pane": h.js("return [...document.querySelectorAll('.terminal-pane')].filter(q.shown).length")}
+        a.shot(s + "-" + k); a.dump(s + "-" + k); return row[k]
+    r = look("refused"); term(a, None); n = len(h.events(None, "start")); t = time.time()
+    if way == "Resume after another conversation": row["other"] = show(h, a.db("select id from conversations where title=? and id<>?", TITLE[0], cid)[0][0]); time.sleep(3); row["back"] = show(h, cid); time.sleep(4); r = look("back-in-view")
+    if way == "Resume after an app restart": a.quit(); h.start(); time.sleep(5); row["back"] = show(h, cid); time.sleep(4); r = look("back-in-view")
+    if way != "Open shell here" and not r["card"]: row["result"] = "NO CARD"; row["starts"] = [e["argv"] for e in h.events(None, "start")[n:]]; row.setdefault("notes", []).append("no exit card after the way back, box %r, error %s" % (r["box"], r["error"])); done(h, row); return
+    b = h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).find(e=>e.innerText.trim()===arguments[0])??null", "Open shell here" if way == "Open shell here" else "Resume")
+    if not b: row["result"] = "NO BUTTON"; row.setdefault("notes", []).append("the card has only %s" % r["card"]); done(h, row); return
+    row["pressed"] = h.js("return arguments[0].innerText.trim()", {KEY: b[KEY]}); a.at(b[KEY])
+    try: way == "Open shell here" or a.until(lambda: [e for e in h.events(None, "start") if e["t"] / 1000 > t and "--version" not in e["argv"] and "status" not in e["argv"]], 20, "new start of the CLI")
+    except AssertionError as e: bad("GAP: " + str(e)[:200])
+    time.sleep(5); r = look("resumed"); row["starts"] = [e["argv"] for e in h.events(None, "start")[n:]]
+    row["result"] = "LEFT ON THE SCREEN" if r["error"] or r["failed_to_open"] else "CLEAN"
+    if r["card"]: bad("GAP: the exit card is still there: %s" % r["card"])
+    sent = h.prompts(s); row["sent_by_resume"] = sent
+    if not CONTROL and sent + r["where"]["composer"] + r["where"]["queue_db"] != 1: bad("the message is not once in one place after Resume: %s" % r["where"])
+    if r["box"] == text and way != "Open shell here":
+        x11_focus(h); x11.key(RETURN); time.sleep(8); r = look("sent"); row["starts_after_send"] = len(h.events(None, "start")) - n
+        if r["where"]["cli"] != 1 or r["where"]["composer"] or r["where"]["queue_db"]: bad("Send with the live terminal: %s" % r["where"])
+        if r["error"] or r["failed_to_open"]: row.setdefault("notes", []).append("the error is still on the screen after the Send")
+    done(h, row)
 
 
 def switch(h, kind, how, delay=5):
@@ -427,6 +458,7 @@ def accepted(h, kind):
 def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how in ("disk", "busy", "image")]
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
 def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
+def group_resume(h): make_terminals(h, 11); [guard(h, terminal_resume, *c) for c in ((3, "Resume in the same view"), (3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (3, "Open shell here"))]; [guard(h, terminal_output, *c) for c in ((0, 1, 1), (0, 1, 1), (.1, 1, 1), (.5, 1, 1), (3, 1, 1), (0, 0, 1))]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
 def group_typed(h): [guard(h, typed_case, k, how) for k in ("new", "ongoing") for how in ("disk", "busy")]
 def group_worktree(h): [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("no new text", "text after the refusal", "text during the Send")]; guard(h, worktree, "ongoing", "second reference")
@@ -437,7 +469,7 @@ def group_stop(h):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
 def group_stoptime(h): [guard(h, es.later, k, 0, True) for _ in range(4) for k in ("new", "ongoing")]
-GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
+GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
 
 
 if __name__ == "__main__":
