@@ -199,6 +199,7 @@ mod tests {
 
     #[test]
     fn without_a_launch_value_the_process_folder_applies() {
+        let _process_env = crate::test_env::ProcessEnv::lock();
         assert_eq!(claude_config_dir_for_launch(&[], &[]), system_config_dir());
     }
 

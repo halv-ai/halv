@@ -3545,6 +3545,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn started_agent_reads_the_engine_route_only_while_the_engine_is_on() {
+        let _process_env = crate::test_env::ProcessEnv::lock();
         let inherited = ROUTE_VARIABLES
             .iter()
             .chain(&["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
