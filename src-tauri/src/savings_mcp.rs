@@ -2824,6 +2824,46 @@ mod tests {
         (reader, path)
     }
 
+    /// The arguments that open the database of `reader` again.
+    fn reopen_args(reader: &SavingsReader) -> SavingsMcpArgs {
+        SavingsMcpArgs {
+            database_path: reader.database_path.clone(),
+            session_id: reader.session_id.clone(),
+            rtk_database_path: reader.rtk_database_path.clone(),
+            coordinator_model: reader.coordinator_model.clone(),
+            conversation_id: reader.conversation_id.clone(),
+            worker_lane: reader.worker_lane,
+            tier_agents: reader.tier_agents.clone(),
+            task_routing: reader.task_routing,
+            workflow_routing: reader.workflow_routing,
+        }
+    }
+
+    #[test]
+    fn only_the_value_off_stops_the_quota_probe() {
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        let (reader, path) = fixture_reader();
+        let args = reopen_args(&reader);
+        drop(reader);
+        let probes = || {
+            SavingsReader::open(args.clone())
+                .expect("fixture reader should open again")
+                .probes_lane_quotas
+        };
+
+        process_env.remove("HALV_ROUTING_QUOTA_PROBE");
+        assert!(probes(), "the probe is on by default");
+        for value in ["off", "OFF", " off "] {
+            process_env.set("HALV_ROUTING_QUOTA_PROBE", value);
+            assert!(!probes(), "{value:?} must stop the probe");
+        }
+        for value in ["", "on", "0", "false", "offline"] {
+            process_env.set("HALV_ROUTING_QUOTA_PROBE", value);
+            assert!(probes(), "{value:?} must keep the probe");
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     /// Writes the task brief answer of a fixture. `None` removes the file.
     fn set_fixture_brief_sharing(reader: &SavingsReader, answer: Option<&str>) {
         match answer {
@@ -3346,17 +3386,7 @@ mod tests {
             )["result"]["isError"],
             true
         );
-        let args = SavingsMcpArgs {
-            database_path: path.clone(),
-            session_id: reader.session_id.clone(),
-            rtk_database_path: reader.rtk_database_path.clone(),
-            coordinator_model: reader.coordinator_model.clone(),
-            conversation_id: reader.conversation_id.clone(),
-            worker_lane: reader.worker_lane,
-            tier_agents: reader.tier_agents.clone(),
-            task_routing: reader.task_routing,
-            workflow_routing: reader.workflow_routing,
-        };
+        let args = reopen_args(&reader);
         let preferences_path = reader.preferences_path.clone();
         drop(reader);
         let mut reader = SavingsReader::open(args).unwrap();
