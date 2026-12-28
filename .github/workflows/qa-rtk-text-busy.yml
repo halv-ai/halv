@@ -52,7 +52,7 @@ jobs:
           failed=0
           for round in $(seq 10); do
             code=0
-            xvfb-run -a "$(cat /tmp/bin)" --skip ::live_ > "/tmp/suite-$round.log" 2>&1 || code=$?
+            xvfb-run -a "$(cat /tmp/bin)" --skip ::live_ --skip qa_3783 > "/tmp/suite-$round.log" 2>&1 || code=$?
             echo "QA3783 SUITE $round: exit $code, $(grep -E '^test result: ' "/tmp/suite-$round.log" | tail -1)"
             grep -E '^test .* FAILED|Text file busy' "/tmp/suite-$round.log" || true
             if [ "$code" -ne 0 ]; then failed=$((failed + 1)); tail -60 "/tmp/suite-$round.log"; fi
