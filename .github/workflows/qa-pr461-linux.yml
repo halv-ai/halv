@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr461-linux
+  group: qa-pr461-linux-findbar
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5
+  HEAD_UNDER_TEST: 9c6d816480459014592606b00daccea90c7527a9
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -29,9 +29,9 @@ jobs:
       matrix:
         include:
           - build: before
-            sha: 1d887f8ea65d3ea69a261064d12c23bee1a12a9c
-          - build: after
             sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5
+          - build: after
+            sha: 9c6d816480459014592606b00daccea90c7527a9
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +105,7 @@ jobs:
         timeout-minutes: 40
         env:
           QA_BUILD: ${{ matrix.build }}
-          QA_SCRIPT: surfaces.py
+          QA_SCRIPT: findbar.py
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
