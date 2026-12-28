@@ -1,0 +1,166 @@
+name: Freeze a Headroom runtime
+
+# Saves the frozen Headroom runtime of one platform when the cache has none.
+# release-caches.yml calls it on main. The steps and the cache key are those of
+# the build jobs in build.yml, and .github/ci/release-caches.test.mjs compares them.
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: The runner that freezes the runtime
+        required: true
+        type: string
+      target:
+        description: The Rust target of the runtime
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    name: Look up ${{ inputs.target }}
+    # A Linux runner finds the macOS entries, so a macOS runner is used only to
+    # freeze. Windows entries are visible only to Windows, where the key is also
+    # different: its checkout has CRLF line endings.
+    runs-on: ${{ startsWith(inputs.platform, 'windows') && inputs.platform || 'ubuntu-22.04' }}
+    timeout-minutes: 10
+    outputs:
+      cached: ${{ steps.runtime.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Look up the frozen Headroom runtime
+        id: runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: headroom-runtime-v1-${{ inputs.platform }}-${{ inputs.target }}-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+          lookup-only: true
+
+      - name: Report the result
+        shell: bash
+        env:
+          CACHED: ${{ steps.runtime.outputs.cache-hit }}
+          KEY: ${{ steps.runtime.outputs.cache-primary-key }}
+        run: |
+          if [[ "$CACHED" == true ]]; then
+            echo "In the cache: \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Missing, so this run freezes it: \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  freeze:
+    name: Freeze ${{ inputs.target }}
+    needs: lookup
+    if: needs.lookup.outputs.cached != 'true'
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore frozen Headroom runtime
+        id: headroom-runtime-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: headroom-runtime-v1-${{ inputs.platform }}-${{ inputs.target }}-${{ hashFiles('scripts/headroom-runtime.lock.json', 'scripts/build-headroom-runtime.mjs', 'scripts/headroom-runtime-lib.mjs', 'scripts/headroom-runtime/**/*') }}
+
+      - name: Preserve LF in immutable Headroom checkout
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # The pinned uv.lock digest is computed from the repository's LF bytes.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout immutable Headroom fork
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: halv-ai/headroom
+          ref: 284912cf4f65de8f6084b2a2fbffefcd85b6b1ca
+          fetch-depth: 0
+          path: .headroom-source
+          persist-credentials: false
+
+      - name: Install Linux system dependencies
+        if: inputs.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2 \
+            rpm \
+            cpio
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ inputs.target }}
+
+      # The freeze is rare, so its uv downloads do not get a cache entry here.
+      - name: Setup uv for frozen Headroom
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          enable-cache: false
+
+      - name: Install uv-managed Python for frozen Headroom
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        env:
+          UV_PYTHON_PREFERENCE: only-managed
+          UV_PYTHON_DOWNLOADS: automatic
+        run: uv python install 3.12.7
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build frozen Headroom runtime from the pinned fork
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        env:
+          UV_PYTHON_PREFERENCE: only-managed
+          UV_PYTHON_DOWNLOADS: automatic
+        run: >-
+          node scripts/build-headroom-runtime.mjs
+          --source .headroom-source
+          --target ${{ inputs.target }}
+          --ephemeral
+
+      - name: Smoke-test frozen first-request Responses compression
+        run: >-
+          python scripts/smoke-headroom-runtime.py
+          src-tauri/resources/headroom-runtime
+
+      - name: Save verified unsigned Headroom runtime
+        if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: ${{ steps.headroom-runtime-cache.outputs.cache-primary-key }}
+
+      # A failed save is only a warning. This makes the job fail instead.
+      - name: Check that the cache has the runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/resources/headroom-runtime
+          key: ${{ steps.headroom-runtime-cache.outputs.cache-primary-key }}
+          lookup-only: true
+          fail-on-cache-miss: true

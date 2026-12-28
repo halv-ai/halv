@@ -1,0 +1,85 @@
+name: Release caches
+
+# Keeps what the next release restores from the cache of main: the frozen
+# Headroom runtime of each platform. GitHub removes an entry after 7 days without
+# access, and removes the least recently used ones when the repository is full.
+# So the daily run looks up the four runtimes, which renews them, and freezes
+# only the missing ones. It also deletes the old Rust caches that fill the space.
+#
+# This workflow has no secrets and no environment, and nothing here is signed.
+# It must never run for a pull request: a release restores what it saves.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/freeze-runtime.yml
+      - .github/workflows/release-caches.yml
+      - scripts/build-headroom-runtime.mjs
+      - scripts/headroom-runtime-lib.mjs
+      - scripts/headroom-runtime.lock.json
+      - scripts/headroom-runtime/**
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  # Build saves the Rust caches, so prune after it. GitHub gives this event no
+  # write access to the caches of main, so it never freezes a runtime.
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# A waiting run replaces another one of its group. A prune must not replace a freeze.
+concurrency:
+  group: release-caches-${{ github.event_name == 'workflow_run' && 'prune' || 'freeze' }}
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Delete old Rust caches
+    if: github.repository == 'halv-ai/halv' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # Delete the caches that .github/ci/prune-caches.mjs lists.
+      contents: read # Check out the script.
+    steps:
+      # This job has a write token. It must never check out or run the code of
+      # the Build run.
+      - name: Check out the script from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/ci
+
+      - name: Delete all but the newest entry of each Rust cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/prune-caches.mjs
+
+  runtime:
+    name: Headroom runtime
+    # The prune makes room first, but its failure does not stop a freeze.
+    needs: prune
+    if: ${{ !cancelled() && github.repository == 'halv-ai/halv' && github.ref == 'refs/heads/main' && github.event_name != 'workflow_run' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15
+            target: aarch64-apple-darwin
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - platform: windows-2025
+            target: x86_64-pc-windows-msvc
+    uses: ./.github/workflows/freeze-runtime.yml
+    with:
+      platform: ${{ matrix.platform }}
+      target: ${{ matrix.target }}

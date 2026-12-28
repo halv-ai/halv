@@ -223,7 +223,22 @@ Do these checks before each release:
    git -C ../oss push origin v1.0.2
    ```
 
-4. Dispatch the trusted default-branch workflow with the matching tag:
+4. Make sure that the cache has the four frozen Headroom runtimes. Without one,
+   the release still works, but it freezes the runtime again and is slower. Run
+   the `Release caches` workflow after the last `main` commit of the release:
+
+   ```sh
+   gh workflow run release-caches.yml -R halv-ai/halv --ref main
+   gh run list -R halv-ai/halv -w release-caches.yml -e workflow_dispatch -L 1
+   gh run watch <run-id> -R halv-ai/halv --exit-status
+   ```
+
+   A green run means that the cache has all four. The summary of the run gives
+   each exact key and tells whether the run found or froze the runtime. When
+   the Intel runtime is missing, the run takes about 30 minutes, plus the wait
+   for a runner.
+
+   Then dispatch the trusted default-branch workflow with the matching tag:
 
    ```sh
    gh api --method POST repos/halv-ai/halv/dispatches --input - <<'JSON'
@@ -589,6 +604,18 @@ Rosetta. Before the DMG goes to Apple and the files go to the draft,
 `.github/scripts/check-macos-architecture.sh` checks the architecture of each
 binary in both macOS packages.
 
+The `Release caches` workflow (`.github/workflows/release-caches.yml`) keeps the
+four runtimes in the cache of `main`. GitHub removes an entry after 7 days
+without access, and removes the least recently used entries when the repository
+has more than 10 GB. The workflow runs each day, when a runtime input changes
+on `main`, and when you start it. It looks up each runtime, which counts as an
+access, and freezes, smoke-tests, and saves only the missing ones with
+`.github/workflows/freeze-runtime.yml`. It has no secrets and signs nothing.
+It runs only on `main`, because a release restores what it saves. Before that,
+and after each Build run on `main`, it deletes the old entries of the Rust
+caches in `.github/ci/prune-caches.mjs` and shows the space in use. Only that
+job can delete caches, and it keeps the newest entry of each one.
+
 Release builds also keep compiled Rust dependencies per target, for the app and
 the supervisor. Only release runs save these entries, on the default branch, so
 pull requests cannot write what a signed build restores. The last step of each
@@ -605,7 +632,8 @@ To update the fork coupled to Halv:
    build a local-only commit.
 2. Update the commit, versions, and `uv.lock` digest in
    `scripts/headroom-runtime.lock.json`.
-3. Update the matching immutable checkout `ref` in `.github/workflows/build.yml`.
+3. Update the matching immutable checkout `ref` in `.github/workflows/build.yml`
+   and `.github/workflows/freeze-runtime.yml`.
 4. Run `pnpm test:headroom-runtime`. For a local native freeze, run:
 
    ```sh
