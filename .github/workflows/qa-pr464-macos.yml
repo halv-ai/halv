@@ -1,16 +1,16 @@
-name: QA of the shortcut surfaces of PR 461 (macOS app)
+name: QA of Plan mode of PR 464 (macOS app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr461-shortcut-surfaces]
-    paths: [qa-mac/**, .github/workflows/qa-pr461-macos.yml]
+    branches: [qa/pr464-plan-mode]
+    paths: [.github/workflows/qa-pr464-macos.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr461-macos-findbar-26
+  group: qa-pr464-macos-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -26,8 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: after-26, control: 0, arch: arm64, runner: macos-26, sha: 9c6d816480459014592606b00daccea90c7527a9 }
-          - { build: main-26, control: 1, arch: arm64, runner: macos-26, sha: 1d887f8ea65d3ea69a261064d12c23bee1a12a9c }
+          - { build: head-15, control: 0, arch: arm64, runner: macos-15, sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25 }
+          - { build: head-26, control: 0, arch: arm64, runner: macos-26, sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25 }
+          - { build: main-15, control: 1, arch: arm64, runner: macos-15, sha: 032b504e0820a24bfd59a0db3b4cbab77142f2d4 }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
@@ -41,7 +42,7 @@ jobs:
         id: pkg
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr461-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+          key: qa-pr464-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Check out the tested commit
         if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,29 +81,68 @@ jobs:
         if: steps.pkg.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr461-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
-      - name: Block the production services and compile the test tools
+          key: qa-pr464-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+      - name: Unpack the app and block the production services
+        id: pkgok
         run: |
           set -euo pipefail
           sw_vers
           node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
           sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
-          mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/fix"
-          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-mac/qax.m -o "$RUNNER_TEMP/tools/qax"
-          clang -fobjc-arc -framework Cocoa -framework Carbon -Wno-deprecated-declarations qa-mac/ime.m -o "$RUNNER_TEMP/tools/ime"
-          "$RUNNER_TEMP/tools/qax" perms
+          mkdir -p "$RUNNER_TEMP/fix"
           ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
-      - name: Drive the app
-        if: always()
+          echo ok=1 >> "$GITHUB_OUTPUT"
+      - name: Round 1, with the newest QA scripts
+        id: r1
+        if: always() && steps.pkgok.outputs.ok == '1'
+        continue-on-error: true
+        timeout-minutes: 45
         env:
           TOOLS: ${{ runner.temp }}/tools
+          QA_ROUND: "1"
+          QA_BUILD: ${{ matrix.build }}
         run: |
-          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/fix"
-          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q pillow==11.3.0
-          "$RUNNER_TEMP/venv/bin/python" -u qa-mac/findbar.py findbar "$RUNNER_TEMP/out/fix" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/fix/driver.log"
+          git clone -q --depth 1 -b qa/pr464-plan-mode "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/scripts-1"
+          bash "$RUNNER_TEMP/scripts-1/qa-mac/round.sh"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.r1.outcome != 'skipped'
         with:
-          name: macos-${{ matrix.build }}
-          path: ${{ runner.temp }}/out
+          name: macos-${{ matrix.build }}-r1-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out-1
+          retention-days: 30
+      - name: Round 2, with the newest QA scripts
+        id: r2
+        if: always() && steps.pkgok.outputs.ok == '1' && steps.r1.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+          QA_ROUND: "2"
+          QA_BUILD: ${{ matrix.build }}
+        run: |
+          git clone -q --depth 1 -b qa/pr464-plan-mode "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/scripts-2"
+          bash "$RUNNER_TEMP/scripts-2/qa-mac/round.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.r2.outcome != 'skipped'
+        with:
+          name: macos-${{ matrix.build }}-r2-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out-2
+          retention-days: 30
+      - name: Round 3, with the newest QA scripts
+        id: r3
+        if: always() && steps.pkgok.outputs.ok == '1' && steps.r2.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+          QA_ROUND: "3"
+          QA_BUILD: ${{ matrix.build }}
+        run: |
+          git clone -q --depth 1 -b qa/pr464-plan-mode "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/scripts-3"
+          bash "$RUNNER_TEMP/scripts-3/qa-mac/round.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.r3.outcome != 'skipped'
+        with:
+          name: macos-${{ matrix.build }}-r3-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out-3
           retention-days: 30

@@ -1,21 +1,21 @@
-name: QA of the shortcut surfaces of PR 461 (Linux app)
+name: QA of Plan mode of PR 464 (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr461-shortcut-surfaces]
-    paths: [qa/**, .github/workflows/qa-pr461-linux.yml]
+    branches: [qa/pr464-plan-mode]
+    paths: [qa/**, .github/workflows/qa-pr464-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr461-linux-findbar
+  group: qa-pr464-linux-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 9c6d816480459014592606b00daccea90c7527a9
+  HEAD_UNDER_TEST: 0b1fc6dde459364a28a76f6b3e318a93c6203a25
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -28,12 +28,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: before
-            sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5
-          - build: after
-            sha: 9c6d816480459014592606b00daccea90c7527a9
+          - build: main
+            sha: 032b504e0820a24bfd59a0db3b4cbab77142f2d4
+          - build: head
+            sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25
     steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pkg
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-pr464-linux-${{ matrix.sha }}
       - name: Checkout the tested commit
+        if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.sha }}
@@ -47,11 +53,13 @@ jobs:
           execute_install_scripts: true
 
       - name: Install Rust stable
+        if: steps.pkg.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
 
       - name: Read the Rust cache of main
+        if: steps.pkg.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
@@ -63,6 +71,7 @@ jobs:
           save-if: false
 
       - name: Setup pnpm
+        if: steps.pkg.outputs.cache-hit != 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.0.9
@@ -74,6 +83,7 @@ jobs:
           node-version: 22
 
       - name: Build the app
+        if: steps.pkg.outputs.cache-hit != 'true'
         run: |
           test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
           pnpm install --frozen-lockfile
@@ -87,6 +97,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/builds"
           rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/examples target/debug/.fingerprint
           mv target/debug "$RUNNER_TEMP/builds/${{ matrix.build }}"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-pr464-linux-${{ matrix.sha }}
 
       - name: Checkout the QA scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +121,7 @@ jobs:
         timeout-minutes: 40
         env:
           QA_BUILD: ${{ matrix.build }}
-          QA_SCRIPT: findbar.py
+          QA_SCRIPT: plan.py
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
