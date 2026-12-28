@@ -150,7 +150,7 @@ def fill(s, clear=False):
 def send(s="", clear=False): fill(s, clear); key(RETURN)
 def ui():
     t = tree(); b = box(t); rows = [r for r in t if r["role"] == "AXButton" and "Remove queued message" in names(r)]
-    q = [next((x["value"] for x in t if x["role"] == "AXStaticText" and x["value"].lower() not in ("queued", "edit", "×") and abs(x["y"] + x["h"] / 2 - r["y"] - r["h"] / 2) < 8 and x["x"] < r["x"]), "?") for r in sorted(rows, key=lambda r: r["y"])]
+    q = [next((x["value"] for x in t if x["role"] == "AXStaticText" and x["value"].lower() not in ("queued", "edit", "×") and abs(x["y"] + x["h"] / 2 - r["y"] - r["h"] / 2) < 8 and (b or {"x": 5})["x"] - 5 <= x["x"] < r["x"]), "?") for r in sorted(rows, key=lambda r: r["y"])]
     return {"queue": q, "box": (b or {}).get("value"), "held": "The first message did not send. The queue waits" in text(t), "running": bool(find("AXButton", "^Stop response$", t))}
 def tab(rx):
     """Selects a tab with the pointer. The accessibility press action closes a tab here, see ax_press_on_a_tab."""
@@ -302,16 +302,27 @@ def back_then_end(cli, how):
 def restarted(tok):
     """An ongoing conversation after the app opened again. In a live session Enter steers the running turn, and the queue is not used."""
     seed_conversation(tok); quit_(); start("start again"); wait(box, 60, "composer"); time.sleep(4)
-def enqueue(q):
-    fill("queued " + q); log("label:", button(tree())); wait(lambda: button(tree()) == "Queue message after the current response", 8, "queue button"); key(RETURN); wait(lambda: any(q in x for x in ui()["queue"]), 10, "queued message")
+def run_and_queue(kind, b, qs):
+    """The first message runs and the others wait in the queue. Once the app lists the live session, Enter steers, so they are typed
+    at once, with no read of the screen between them. If one was steered, the setup starts again in another conversation."""
+    for again in ("", "v", "w"):
+        m, now_ = b + again + "al", [b + again + q for q in qs]
+        if kind == "ongoing": restarted(b + again + "p")
+        else: open_item("Text conversation"); wait(box, 20, "composer")
+        send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 1, 30, "first words", .05)
+        for q in now_: qax("text", "queued " + q); time.sleep(.15); key(RETURN)
+        time.sleep(.8); u = ui(); log("queue:", u)
+        if len(u["queue"]) == len(now_) and all(q in x for q, x in zip(now_, u["queue"])) and not u["box"]: return [m, *now_]
+        snap(b + again + "-setup-again"); log("the setup did not queue the messages, CLI prompts:", [e["token"] for e in events() if e["ev"] == "prompt"][-4:])
+        for _ in range(4): key(ESC); time.sleep(1)
+        fill("", clear=True)
+    raise AssertionError("driver: the messages did not enter the queue in 3 tries")
 
 
 def queue_case(cli, kind, ms, how):
     """The first message runs, two wait. It is stopped, and the next one again when it leaves the queue."""
-    n = "%s: %s, queue message, Stop at %d ms, then %s" % (NAMES[cli], kind, ms, how); b = "qa3848%sq%s%d%s" % (cli[1], kind[0], ms, how[0].lower()); m, q1, q2, nxt = b + "al", b + "bs", b + "cp", b + "dp"
-    if kind == "ongoing": restarted(b + "p")
-    else: open_item("Text conversation"); wait(box, 20, "composer")
-    send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05); [enqueue(q) for q in (q1, q2)]; snap(b + "-queue"); front()
+    n = "%s: %s, queue message, Stop at %d ms, then %s" % (NAMES[cli], kind, ms, how); b = "qa3848%sq%s%d%s" % (cli[1], kind[0], ms, how[0].lower()); nxt = b + "dp"
+    m, q1, q2 = run_and_queue(kind, b, ("bs", "cp")); snap(b + "-queue"); front()
     c, out = cmd(BIN + "/stopclick", str(pid()), str(ms), "3000", "queue", t=40); log("stopclick", c, out); assert '"stop"' in out, "the second Stop was not pressed"
     time.sleep(6); wm, _ = places(m); w, u = places(q1); w2, _ = places(q2); snap(b + "-stopped"); back = w["composer"] + max(w["queue_ui"], w["queue_db"]); d = {"first": wm, "stopped": w, "waiting": w2, "ui": u}
     check(n + ": the first message stays in the history only", wm["history"] == wm["cli"] == 1 and not wm["composer"] and not wm["queue_db"], wm)
@@ -329,8 +340,7 @@ def queue_case(cli, kind, ms, how):
 
 
 def after_prompt(cli):
-    n = NAMES[cli] + ": Stop after the prompt"; b = "qa3848%se" % cli[1]; m, q = b + "l", b + "queuep"; open_item("Text conversation"); wait(box, 20, "composer"); send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05)
-    enqueue(q); key(ESC)
+    n = NAMES[cli] + ": Stop after the prompt"; b = "qa3848%se" % cli[1]; m, q = run_and_queue("new", b, ("queuep",)); key(ESC)
     try: answered(q, 40)
     except AssertionError as e: log(e)
     time.sleep(2); w, u = places(m); wq, _ = places(q); snap(b); part = [h["content"] for i in convs(m) for h in history(i) if h["role"] == "assistant" and m in h["content"]]

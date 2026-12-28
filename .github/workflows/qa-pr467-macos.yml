@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr467-macos-queue
+  group: qa-pr467-macos-split
   cancel-in-progress: false
 
 env:
@@ -18,14 +18,16 @@ env:
 
 jobs:
   mac:
-    name: macOS app (${{ matrix.build }}, ${{ matrix.cli }}, queue)
+    name: macOS app (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { build: head, cli: claude, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, cli: codex, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, cli: claude, part: text, repeat: 3, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150' }
+          - { build: head, cli: codex, part: text, repeat: 3, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150' }
+          - { build: head, cli: claude, part: queue, repeat: 1, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'typed_after_send,back_then_end,after_prompt,queue_case' }
+          - { build: head, cli: codex, part: queue, repeat: 2, arch: arm64, runner: macos-26, sha: 177e2fe485cc69da94ce8951707ebae4769ef399, only: 'typed_after_send,back_then_end,after_prompt,queue_case,new-0-reference,new-60-reference,ongoing-0-reference,ongoing-60-reference' }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
@@ -93,8 +95,8 @@ jobs:
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
-          ONLY: queue_case,after_prompt,new-0-reference,new-60-reference,ongoing-0-reference,ongoing-60-reference
-          REPEAT: 2
+          ONLY: ${{ matrix.only }}
+          REPEAT: ${{ matrix.repeat }}
           QA_CLI: ${{ matrix.cli }}
         run: |
           set -o pipefail; mkdir -p "$RUNNER_TEMP/out"
@@ -102,6 +104,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: macos-${{ matrix.build }}-${{ matrix.cli }}-queue
+          name: macos-${{ matrix.build }}-${{ matrix.cli }}-${{ matrix.part }}
           path: ${{ runner.temp }}/out
           retention-days: 30
