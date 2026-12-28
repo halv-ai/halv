@@ -108,6 +108,7 @@ impl LaunchRegistry {
         self.records.get(session_id).map(|record| &record.home)
     }
 
+    #[cfg(any(unix, test))]
     pub(super) fn pinned_home(
         &self,
         session_id: &str,

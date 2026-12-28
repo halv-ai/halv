@@ -2946,8 +2946,10 @@ mod tests {
 
     /// Adds config entries to each review git command on this thread until
     /// the guard drops.
+    #[cfg(unix)]
     struct InjectedReviewGitConfig;
 
+    #[cfg(unix)]
     impl InjectedReviewGitConfig {
         fn set(entries: Vec<(String, String)>) -> Self {
             REVIEW_GIT_TEST_CONFIG.with(|current| *current.borrow_mut() = entries);
@@ -2955,6 +2957,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for InjectedReviewGitConfig {
         fn drop(&mut self) {
             REVIEW_GIT_TEST_CONFIG.with(|current| current.borrow_mut().clear());

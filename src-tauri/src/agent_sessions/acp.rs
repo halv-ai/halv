@@ -1243,9 +1243,13 @@ pub(super) fn exit_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::{
         io::{BufRead, BufReader},
-        sync::{mpsc, Arc, Mutex},
+        sync::{Arc, Mutex},
+    };
+    use std::{
+        sync::mpsc,
         thread,
         time::{Duration, SystemTime},
     };
@@ -1412,7 +1416,7 @@ mod tests {
     fn file_methods_refuse_paths_outside_the_project() {
         let base = project("outside");
         let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
-        let mut escapes = vec![
+        let escapes = vec![
             base.join("outside.txt"),
             base.join("project/../outside.txt"),
             base.join("project/src/../../outside.txt"),
@@ -1420,18 +1424,19 @@ mod tests {
             PathBuf::from("/etc/hosts"),
         ];
         #[cfg(unix)]
-        {
+        let escapes = {
             use std::os::unix::fs::symlink;
             symlink(base.join("outside.txt"), base.join("project/link.txt")).unwrap();
             symlink(&base, base.join("project/up")).unwrap();
             symlink(base.join("gone.txt"), base.join("project/dangling.txt")).unwrap();
-            escapes.extend([
+            let links = vec![
                 base.join("project/link.txt"),
                 base.join("project/up/outside.txt"),
                 base.join("project/up/new.txt"),
                 base.join("project/dangling.txt"),
-            ]);
-        }
+            ];
+            [escapes, links].concat()
+        };
         for path in &escapes {
             let (read, _) = call(
                 &mut state,
@@ -1622,6 +1627,7 @@ mod tests {
         (reply["result"].clone(), events)
     }
 
+    #[cfg(unix)]
     fn card_output(events: &[AgentEvent]) -> String {
         events
             .iter()

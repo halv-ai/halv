@@ -2,7 +2,7 @@ use crate::{projects, storage::Storage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -713,7 +713,7 @@ fn lifecycle_command(script: &str) -> EnvironmentResult<Command> {
     }
     #[cfg(not(windows))]
     {
-        let shell = env::var_os("SHELL")
+        let shell = std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute() && path.is_file())
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));

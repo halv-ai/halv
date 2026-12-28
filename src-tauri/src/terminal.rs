@@ -829,9 +829,13 @@ impl ManagedTerminal {
         manager: &TerminalManager,
         completion: TerminalFinish,
     ) {
-        if let Backend::InProcess { writer, killer, .. } = &self.backend {
-            writer.lock().expect("terminal writer lock poisoned").take();
-            killer.lock().expect("terminal killer lock poisoned").take();
+        match &self.backend {
+            Backend::InProcess { writer, killer, .. } => {
+                writer.lock().expect("terminal writer lock poisoned").take();
+                killer.lock().expect("terminal killer lock poisoned").take();
+            }
+            #[cfg(unix)]
+            Backend::Supervised => {}
         }
         self.finish_record(
             completion.status,
@@ -2257,6 +2261,7 @@ impl TerminalManager {
         }
     }
 
+    #[cfg(unix)]
     fn persist_scrollback_snapshot_now(&self, session_id: &str, scrollback: &str) {
         let mut persistence = self
             .persistence
@@ -2498,15 +2503,19 @@ impl TerminalManager {
             .collect::<Vec<_>>();
         for session in sessions {
             self.persist_scrollback(&session);
-            if let Backend::InProcess { killer, .. } = &session.backend {
-                session.closing.store(true, Ordering::SeqCst);
-                if let Some(killer) = killer
-                    .lock()
-                    .expect("terminal killer lock poisoned")
-                    .as_mut()
-                {
-                    let _ = killer.kill();
+            match &session.backend {
+                Backend::InProcess { killer, .. } => {
+                    session.closing.store(true, Ordering::SeqCst);
+                    if let Some(killer) = killer
+                        .lock()
+                        .expect("terminal killer lock poisoned")
+                        .as_mut()
+                    {
+                        let _ = killer.kill();
+                    }
                 }
+                #[cfg(unix)]
+                Backend::Supervised => {}
             }
         }
         if let Err(error) = self
@@ -4214,8 +4223,10 @@ fn check_input(session: &ManagedTerminal, data: &str) -> TerminalResult<()> {
 
 fn write_in_process_input(session: &ManagedTerminal, data: &str) -> TerminalResult<()> {
     check_input(session, data)?;
-    let Backend::InProcess { writer, .. } = &session.backend else {
-        return Err("terminal input is closed".to_string());
+    let writer = match &session.backend {
+        Backend::InProcess { writer, .. } => writer,
+        #[cfg(unix)]
+        Backend::Supervised => return Err("terminal input is closed".to_string()),
     };
     let mut writer = writer.lock().expect("terminal writer lock poisoned");
     let writer = writer
@@ -4562,6 +4573,7 @@ pub struct TerminalForegroundBusy {
 
 /// The probe stops after this time. Each shell that it did not read is
 /// unknown, and the close prompt counts unknown as busy.
+#[cfg(unix)]
 const FOREGROUND_PROBE_LIMIT: Duration = Duration::from_secs(1);
 
 /// A shell is busy while a foreground job runs. On Unix, the foreground
@@ -4614,6 +4626,7 @@ fn foreground_busy(
 type ProcessGroups = (i64, i64);
 
 /// Reads `pid pgid tpgid` lines from `ps -o pid=,pgid=,tpgid=`.
+#[cfg(any(unix, test))]
 fn parse_process_groups(output: &str) -> HashMap<u32, ProcessGroups> {
     output
         .lines()
@@ -4692,10 +4705,10 @@ fn terminal_size(cols: u16, rows: u16) -> PtySize {
 fn terminal_shell() -> PathBuf {
     #[cfg(windows)]
     {
-        return std::env::var_os("COMSPEC")
+        std::env::var_os("COMSPEC")
             .map(PathBuf::from)
             .filter(|path| path.is_file())
-            .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+            .unwrap_or_else(|| PathBuf::from("powershell.exe"))
     }
     #[cfg(not(windows))]
     {

@@ -1162,6 +1162,7 @@ impl SidecarManager {
     /// Keeps the engine for restored sessions that point at its port. The
     /// caller then calls `startup`. The engine runs until quit, but new
     /// sessions still follow the preference.
+    #[cfg(any(unix, test))]
     pub fn keep_for_restored_sessions(&self) {
         self.inner.restored_sessions.store(true, Ordering::SeqCst);
         if matches!(self.current_status(), SidecarStatus::Off { .. }) {
@@ -2256,13 +2257,8 @@ impl SidecarManager {
     }
 
     fn reap_orphaned_headroom_proxies(&self) {
-        #[cfg(windows)]
-        {
-            // Windows has neither the pgrep/ps inspection contract nor /proc;
-            // skip reaping rather than risk identifying an unrelated process.
-            return;
-        }
-
+        // Windows has neither the pgrep/ps inspection contract nor /proc;
+        // skip reaping rather than risk identifying an unrelated process.
         #[cfg(unix)]
         {
             let mut child_slot = self.inner.child.lock().expect("child lock poisoned");
@@ -6090,8 +6086,10 @@ exit 23
         cleanup_dir(&root);
     }
 
+    #[cfg(unix)]
     struct SilentProgress;
 
+    #[cfg(unix)]
     impl InstallProgressSink for SilentProgress {
         fn emit(&self, _stage: SidecarInstallStage, _line: impl Into<String>) {}
     }

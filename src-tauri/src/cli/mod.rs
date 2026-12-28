@@ -123,6 +123,7 @@ enum Status {
     Waiting,
 }
 impl Status {
+    #[cfg(unix)]
     fn label(self) -> &'static str {
         match self {
             Self::Idle => "idle",
@@ -186,6 +187,7 @@ impl Report {
         ))
     }
 }
+#[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 struct Panes {
     schema: u8,

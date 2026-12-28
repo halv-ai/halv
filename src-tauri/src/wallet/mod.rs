@@ -1347,6 +1347,7 @@ pub(crate) fn record_launch(
 }
 
 /// Conserva a pasta efetiva do Codex se o supervisor manteve o pane vivo.
+#[cfg(any(unix, test))]
 pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
     let home = LAUNCHES
         .lock()

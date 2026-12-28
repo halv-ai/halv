@@ -246,6 +246,7 @@ fn remove_directory(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::exec::WorkspaceRoots;
 
     #[cfg(unix)]
