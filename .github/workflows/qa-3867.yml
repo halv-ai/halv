@@ -1,0 +1,72 @@
+name: QA Linux stopped command signal
+on:
+  push:
+    branches: ["qa/3867-*"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: Measure (load ${{ matrix.load }})
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [0, 4, 16]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
+          version: v1
+          execute_install_scripts: true
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: ubuntu-22.04
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Build
+        working-directory: src-tauri
+        run: |
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 > ../test-binary
+          cat ../test-binary; nproc; uname -r
+      - name: Both failing tests with each order
+        working-directory: src-tauri
+        run: |
+          bin=$(cat ../test-binary)
+          load=${{ matrix.load }}
+          pids=
+          for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
+          for test in agent_sessions::acp::tests::ending_the_session_kills_running_terminals agent_sessions::acp::terminal::tests::release_stops_the_readers_of_a_running_command; do
+            "$bin" --list --exact "$test" | grep -c ': test$' | sed 's/^/QA3867 listed /'
+            for order in old new; do
+              if [ $order = old ]; then export QA_OLD_ORDER=1; else unset QA_OLD_ORDER; fi
+              failed=0; : > ../reasons.txt
+              for i in $(seq 1000); do
+                if ! timeout 60 "$bin" --exact "$test" --nocapture > ../one.log 2>&1; then
+                  failed=$((failed + 1))
+                  grep -E 'QA3867 |panicked at|left:|right:|assertion' ../one.log | sed -E "s/\([0-9]+\) panicked/panicked/; s/wall_time_ms: [0-9]+/wall_time_ms: N/" | tr '\n' '|' >> ../reasons.txt
+                  echo >> ../reasons.txt
+                fi
+              done
+              echo "QA3867 SUMMARY order=$order load=$load rounds=1000 failed=$failed $test"
+              sort ../reasons.txt | uniq -c | sed 's/^/QA3867 reason /'
+            done
+          done
+          for pid in $pids; do kill "$pid"; done

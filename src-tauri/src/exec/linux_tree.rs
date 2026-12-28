@@ -139,6 +139,9 @@ impl Root {
     /// Kills the command with all its processes. When the root already ended,
     /// this kills the processes that stay in its group.
     pub(super) fn terminate(self) {
+        if std::env::var_os("QA_OLD_ORDER").is_some() {
+            return super::terminate_unix_process_family(self.pid as u32);
+        }
         let Some(identity) = self.identity else {
             // SAFETY: the calls take no pointers.
             unsafe {
