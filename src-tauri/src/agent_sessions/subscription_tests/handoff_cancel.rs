@@ -267,6 +267,7 @@ fn a_reply_that_finished_before_the_stop_is_kept_once() {
         .send(Ok(ConversationAgentTurnResult {
             assistant_message: REPLY.to_string(),
             usage: TurnUsage::default(),
+            prompt_not_delivered: false,
         }))
         .unwrap();
     assert!(

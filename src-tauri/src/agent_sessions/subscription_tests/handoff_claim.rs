@@ -344,6 +344,7 @@ fn a_running_handoff_holds_its_conversation_until_the_reply_commits() {
         .send(Ok(ConversationAgentTurnResult {
             assistant_message: REPLY.to_string(),
             usage: TurnUsage::default(),
+            prompt_not_delivered: false,
         }))
         .unwrap();
     assert!(matches!(handoff.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));

@@ -986,6 +986,10 @@ pub struct ChatSendResponse {
     pub service_tier: Option<String>,
     #[serde(skip_serializing_if = "bool_is_false")]
     pub fast_mode_fallback: bool,
+    /// Stop ended the turn before the CLI had the prompt. The message is not
+    /// in the conversation.
+    #[serde(skip_serializing_if = "bool_is_false")]
+    pub prompt_not_delivered: bool,
 }
 
 /// An error of the chat IPC. Keep ordinary errors as strings for existing callers.
@@ -2587,8 +2591,14 @@ async fn send_agent_session_chat_turn(
         project,
         conversation_id,
     )?;
+    let queued_item = queue_head
+        .map(|head| storage.held_queue_item(head))
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten();
+    let mut stored = None;
     if handoff_backend.is_none() {
-        storage
+        let message = storage
             .insert_queued_message(
                 NewMessage {
                     conversation_id,
@@ -2604,8 +2614,9 @@ async fn send_agent_session_chat_turn(
                 queue_head,
             )
             .map_err(|error| error.to_string())?;
+        stored = Some(message.id);
     }
-    run_agent_session_chat_turn(
+    let mut response = run_agent_session_chat_turn(
         app,
         chat,
         agent_sessions,
@@ -2623,7 +2634,19 @@ async fn send_agent_session_chat_turn(
         inputs,
         launch,
     )
-    .await
+    .await?;
+    // A handoff stores its message only when the CLI accepts it.
+    response.prompt_not_delivered &= stored.is_some();
+    if let Some(message_id) = stored.filter(|_| response.prompt_not_delivered) {
+        storage
+            .take_back_message(
+                conversation_id,
+                &message_id,
+                queue_head.zip(queued_item.as_deref()),
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(response)
 }
 
 /// Runs an agent session turn after its user message is in the conversation.
@@ -2697,17 +2720,19 @@ async fn run_agent_session_chat_turn(
         cached_tokens: agent_usage_i64(result.usage.cache_read_tokens),
         reasoning_tokens: 0,
     };
-    schedule_title_generation(
-        app,
-        chat,
-        storage,
-        sidecar,
-        conversation_id,
-        model,
-        text,
-        Some(agent_sessions),
-        preview_only || launch.restricts_billing(),
-    );
+    if !result.prompt_not_delivered {
+        schedule_title_generation(
+            app,
+            chat,
+            storage,
+            sidecar,
+            conversation_id,
+            model,
+            text,
+            Some(agent_sessions),
+            preview_only || launch.restricts_billing(),
+        );
+    }
     Ok(ChatSendResponse {
         conversation_id: conversation_id.to_string(),
         assistant_message: result.assistant_message,
@@ -2715,6 +2740,7 @@ async fn run_agent_session_chat_turn(
         skipped_mentions: Vec::new(),
         service_tier: None,
         fast_mode_fallback: false,
+        prompt_not_delivered: result.prompt_not_delivered,
     })
 }
 
@@ -3040,6 +3066,7 @@ where
                         skipped_mentions: Vec::new(),
                         service_tier: None,
                         fast_mode_fallback: false,
+                        prompt_not_delivered: false,
                     }),
                     Err(error) => Err(error),
                 }
@@ -3700,6 +3727,7 @@ async fn run_registered_chat_turn(
                         skipped_mentions: turn.skipped_mentions.clone(),
                         service_tier: success.service_tier,
                         fast_mode_fallback: success.fast_mode_fallback,
+                        prompt_not_delivered: false,
                     })
                 }
                 Err(error) => Err(error),
