@@ -47,11 +47,11 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/fetch-rtk.mjs
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        shell: pwsh
       - run: node scripts/fetch-crux.mjs
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        shell: pwsh
       - run: node scripts/build-supervisor.mjs
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        shell: pwsh
       - name: Build
         working-directory: src-tauri
         run: |
