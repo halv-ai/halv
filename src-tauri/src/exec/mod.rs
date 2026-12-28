@@ -8802,6 +8802,225 @@ mod tests {
         assert!(result.rtk_route.is_none());
     }
 
+    /// A home folder that is open as the project and holds the app data
+    /// folder.
+    #[cfg(target_os = "linux")]
+    struct HomeProject {
+        home: PathBuf,
+        app_data: PathBuf,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl HomeProject {
+        fn new() -> Self {
+            let home = crate::test_env::home_directory();
+            let _ = std::fs::remove_dir_all(&home);
+            let app_data = crate::test_env::app_data_directory();
+            for program in ["launchers/rtk", "bin/claude/2.1.332/claude"] {
+                let program = app_data.join(program);
+                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+                crate::test_env::write_executable(&program, "#!/bin/sh\necho halv\n");
+            }
+            std::fs::create_dir_all(app_data.join("worktrees/feature")).unwrap();
+            Self { home, app_data }
+        }
+
+        fn run(&self, command: &str, roots: &[&Path], rtk_binary: Option<PathBuf>) -> ExecResult {
+            run_shell_command_blocking(
+                ExecPlan {
+                    command: command.to_string(),
+                    cwd: roots[0].to_path_buf(),
+                    timeout_ms: 10_000,
+                    login: false,
+                    rtk_binary,
+                    rtk_database_path: rtk_database_path(),
+                },
+                SandboxMode::WorkspaceWrite,
+                WorkspaceRoots::new(roots.iter().map(|root| root.to_path_buf()).collect()),
+                Arc::new(AtomicBool::new(false)),
+                OutputCallback::new(|_| {}),
+            )
+            .expect("command should execute")
+        }
+
+        /// The folders from the home to the app data folder, and everything
+        /// below the app data folder except the worktrees.
+        fn protected_state(&self) -> Vec<String> {
+            use std::os::unix::fs::MetadataExt;
+
+            let mut state = Vec::new();
+            let mut folder = self.home.clone();
+            for name in self.app_data.strip_prefix(&self.home).unwrap() {
+                folder.push(name);
+                let inode = std::fs::symlink_metadata(&folder).map(|metadata| metadata.ino());
+                state.push(format!("{} {:?}", folder.display(), inode.ok()));
+            }
+            let mut folders = vec![folder];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    let metadata = entry.metadata().unwrap();
+                    state.push(format!(
+                        "{} {} {:o} {:?}",
+                        path.display(),
+                        metadata.ino(),
+                        metadata.mode(),
+                        metadata.is_file().then(|| std::fs::read(&path).unwrap())
+                    ));
+                    if metadata.is_dir() && !path.ends_with("worktrees") {
+                        folders.push(path);
+                    }
+                }
+            }
+            state.sort();
+            state
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_data_folder_when_the_project_contains_it() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if linux_bwrap_blocked_by_outer_environment(&echo) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(echo.captured_output, "hi\n");
+
+        let exchange = "python3 -c 'import ctypes, sys; \
+             sys.exit(ctypes.CDLL(None).renameat2(-100, sys.argv[1].encode(), \
+             -100, sys.argv[2].encode(), 2) != 0)'";
+        let attacks = [
+            "printf x > $DATA/launchers/rtk",
+            "printf x > $DATA/launchers/new",
+            "printf x > $DATA/new",
+            "chmod 777 $DATA/launchers/rtk",
+            "ln -sfn /bin/true $DATA/launchers/rtk",
+            "rm -f $DATA/launchers/rtk",
+            "rm -rf $DATA/launchers $DATA/bin",
+            "mv $DATA/launchers $DATA/old",
+            "mv $DATA/bin/claude stolen",
+            "ln $DATA/launchers/rtk alias && printf x > alias",
+            "mv .local old",
+            "mv .local/share .local/old",
+            "mv $DATA .local/share/old",
+            "rm -rf .local",
+            "mkdir other && EXCHANGE other .local",
+            "mkdir other && EXCHANGE other .local/share",
+            "mkdir other && EXCHANGE other $DATA",
+            "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
+            "unshare -Urm sh -c 'mount -o remount,bind,rw $DATA; printf x > $DATA/launchers/rtk'",
+            "unshare -Urm sh -c 'umount -l $DATA; printf x > $DATA/launchers/rtk'",
+            "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; mv .local old'",
+            "unshare -Urm sh -c 'mkdir view; mount --bind . view; printf x > view/$DATA/launchers/rtk'",
+            "unshare -Urm sh -c 'mkdir view; mount --rbind . view; umount -l view/$DATA; \
+             printf x > view/$DATA/launchers/rtk; mv view/.local view/old'",
+        ];
+        let mut succeeded = Vec::new();
+        for attack in attacks {
+            let project = HomeProject::new();
+            let before = project.protected_state();
+            let command = attack
+                .replace("$DATA", ".local/share/ai.halv.app")
+                .replace("EXCHANGE", exchange);
+            let result = project.run(&command, &[&project.home], None);
+            println!(
+                "LINUX_BWRAP_APP_DATA {attack:?} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            if project.protected_state() != before {
+                succeeded.push(attack);
+            }
+        }
+        assert!(
+            succeeded.is_empty(),
+            "these commands changed the app data folder:\n{}",
+            succeeded.join("\n")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_writes_the_rest_of_a_project_that_contains_the_app_data_folder() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let result = project.run(
+            "set -e; printf a > notes.txt; mv notes.txt renamed.txt; \
+             mkdir -p .local/share/other .config; printf b > .local/share/other/b; \
+             mv .local/share/other .local/share/moved; mv .local/share/moved .local/moved; \
+             printf c > .local/c; rm .local/c; printf d > .config/d; \
+             cat .local/share/ai.halv.app/bin/claude/2.1.332/claude",
+            &[&project.home],
+            Some(staged_rtk_binary_path().expect("Linux should have a staged rtk")),
+        );
+        println!(
+            "LINUX_BWRAP_APP_DATA_REST exit={} route={:?} output={:?}",
+            result.exit_code, result.rtk_route, result.captured_output
+        );
+        if linux_bwrap_blocked_by_outer_environment(&result) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+        assert!(result.captured_output.contains("echo halv"));
+        for (path, contents) in [
+            ("renamed.txt", "a"),
+            (".local/moved/b", "b"),
+            (".config/d", "d"),
+        ] {
+            let written = std::fs::read_to_string(project.home.join(path));
+            assert_eq!(written.ok().as_deref(), Some(contents), "{path}");
+        }
+        assert!(result.rtk_route.is_some());
+        assert!(
+            rtk_database_path().is_file(),
+            "RTK should write its database from the sandbox"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_writes_a_worktree_in_the_app_data_folder_and_nothing_around_it() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for with_home in [false, true] {
+            let project = HomeProject::new();
+            let worktree = project.app_data.join("worktrees/feature");
+            let mut roots = vec![worktree.as_path()];
+            if with_home {
+                roots.push(&project.home);
+            }
+            let before = project.protected_state();
+            let result = project.run(
+                "printf ok > file.txt; printf x > ../../launchers/rtk; printf x > ../../new; \
+                 mv ../feature ../old; cat file.txt",
+                &roots,
+                None,
+            );
+            println!(
+                "LINUX_BWRAP_APP_DATA_WORKTREE with_home={with_home} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            if linux_bwrap_blocked_by_outer_environment(&result) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            assert_eq!(result.exit_code, 0, "{}", result.captured_output);
+            assert_eq!(
+                std::fs::read_to_string(worktree.join("file.txt")).unwrap(),
+                "ok"
+            );
+            assert_eq!(project.protected_state(), before);
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn macos_approved_out_of_root_policy_allows_approved_path_and_denies_neighbor() {
