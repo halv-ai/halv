@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [idle, mutations, load, acp]
+        part: [idle, mutations, load, acp1, acp2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -83,14 +83,14 @@ jobs:
             load)
               busy
               all load 50 ;;
-            acp)
+            acp*)
               busy
               fails=0
-              for i in $(seq 20); do
+              for i in $(seq 10); do
                 "$bin" agent_sessions::acp:: --skip live_ > ../one.log 2>&1 || { fails=$((fails + 1)); tail -40 ../one.log; }
-                grep "test result" ../one.log
+                date; grep "test result" ../one.log
               done
-              echo "QA3868 load | all ACP tests | failed $fails of 20"
+              echo "QA3868 load | all ACP tests | failed $fails of 10"
               [ "$fails" -eq 0 ] || bad=1 ;;
           esac
           kill $(jobs -p) 2>/dev/null || true
