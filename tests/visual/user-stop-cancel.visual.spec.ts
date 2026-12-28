@@ -103,6 +103,108 @@ for (const project of [null, "Halv Desktop"]) {
   });
 }
 
+async function newConversation(page: Page) {
+  await page
+    .getByRole("complementary", { name: "Conversation navigation" })
+    .getByRole("button", { name: /^(New chat|New task)$/ })
+    .click();
+}
+
+/** Holds the turn. With `inApp`, the workspace lookup before chat_send waits. */
+function holdTurn(page: Page, inApp: boolean) {
+  return page.evaluateHandle(async (hold) => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const state = { sent: [] as string[], release: () => {} };
+    if (hold) {
+      const gate = new Promise<void>((resolve) => { state.release = resolve; });
+      const current = ipc.workspace.current;
+      ipc.workspace.current = async (args) => {
+        await gate;
+        return current(args);
+      };
+    }
+    Reflect.set(window, "__harnessHoldOrdinaryChat", true);
+    Reflect.set(window, "__harnessStopBeforePrompt", true);
+    const send = ipc.chat.send;
+    ipc.chat.send = (request) => {
+      state.sent.push(request.text);
+      return send(request);
+    };
+    return state;
+  }, inApp);
+}
+
+const removePicture = (page: Page) => page.getByRole("button", { name: "Remove stopped.png" });
+
+async function attachPicture(page: Page) {
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "stopped.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(removePicture(page)).toBeVisible();
+}
+
+for (const { conversation, place } of [
+  { conversation: "ongoing", place: "app" },
+  { conversation: "ongoing", place: "backend" },
+  { conversation: "new", place: "backend" },
+] as const) {
+  test(`a Stop in the ${place} before the CLI has the message gives it back, in a conversation that is ${conversation}`, async ({ page }) => {
+    const text = "Stop before the CLI has this message";
+    await openChat(page);
+    if (conversation === "new") await newConversation(page);
+    const messages = page.locator(".markdown-body-user");
+    const before = await messages.count();
+    await composer(page).fill(text);
+    await attachPicture(page);
+    const turn = await holdTurn(page, place === "app");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect(composer(page)).toHaveValue("");
+    if (place === "backend") await expect.poll(() => turn.evaluate((state) => state.sent)).toEqual([text]);
+    await page.getByRole("button", { name: "Stop response" }).first().click();
+
+    await expect(composer(page)).toHaveValue(text);
+    await turn.evaluate((state) => state.release());
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+    await page.waitForTimeout(500);
+    await expect(composer(page)).toHaveValue(text);
+    await expect(removePicture(page)).toHaveCount(1);
+    await expect(messages).toHaveCount(before);
+    expect(await turn.evaluate((state) => state.sent)).toEqual(place === "app" ? [] : [text]);
+    await page.screenshot({ path: test.info().outputPath("stopped-message-in-composer.png") });
+
+    // The next send works as before.
+    await page.evaluate(() => {
+      Reflect.set(window, "__harnessHoldOrdinaryChat", false);
+      Reflect.set(window, "__harnessStopBeforePrompt", false);
+    });
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect(composer(page)).toHaveValue("");
+    await expect(messages.filter({ hasText: text }).first()).toBeVisible();
+    await expect.poll(() => turn.evaluate((state) => state.sent)).toEqual(place === "app" ? [text] : [text, text]);
+  });
+}
+
+test("a Stop before the CLI has the message keeps the text typed after Send", async ({ page }) => {
+  await openChat(page);
+  const turn = await holdTurn(page, false);
+  await composer(page).fill("First message");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(() => turn.evaluate((state) => state.sent)).toEqual(["First message"]);
+  await composer(page).fill("Typed after Send");
+  await composer(page).press("Escape");
+  await expect(composer(page)).toHaveValue("Typed after Send");
+  await expect(page.locator(".markdown-body-user").filter({ hasText: "First message" })).toHaveCount(0);
+  await expect(page.getByText("First message", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("The queue waits until you send again.")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("typed-text-stays.png") });
+});
+
 test("a real failure still shows the error and Retry", async ({ page }) => {
   await openChat(page);
   await page.evaluate(() =>

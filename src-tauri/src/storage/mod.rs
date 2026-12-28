@@ -5038,6 +5038,52 @@ impl Storage {
         Ok(deleted)
     }
 
+    /// The JSON of the first item of a held queue, before a message consumes it.
+    pub(crate) fn held_queue_item(&self, head: HeldQueueHead<'_>) -> StorageResult<Option<String>> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        Ok(connection
+            .query_row(
+                "SELECT json_extract(queue, '$[0]') FROM held_queues
+                 WHERE conversation_id = ?1 AND json_extract(queue, '$[0].id') = ?2",
+                params![head.conversation_id, head.queue_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Removes a user message that did not reach the CLI. A conversation with
+    /// no other message is a draft again. `queued` puts the message back at the
+    /// head of the queue that it came from.
+    pub(crate) fn take_back_message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        queued: Option<(HeldQueueHead<'_>, &str)>,
+    ) -> StorageResult<()> {
+        let mut connection = self.connection.lock().expect("storage lock poisoned");
+        let transaction = connection.transaction()?;
+        delete_message_dependents(&transaction, conversation_id, &[message_id.to_string()])?;
+        let deleted = transaction.execute(
+            "DELETE FROM messages WHERE conversation_id = ?1 AND id = ?2 AND role = 'user'",
+            params![conversation_id, message_id],
+        )?;
+        // The user can delete the conversation while the turn stops.
+        if deleted == 0 {
+            return Ok(());
+        }
+        refresh_conversation_after_message_delete(&transaction, conversation_id)?;
+        transaction.execute(
+            "UPDATE conversations SET draft_only = 1
+             WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id = ?1)",
+            [conversation_id],
+        )?;
+        if let Some((head, item)) = queued {
+            return_held_head(&transaction, head, item)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn delete_trailing_assistant(
         &self,
         conversation_id: &str,
@@ -7357,6 +7403,36 @@ fn consume_held_head(
     tx.execute(
         "INSERT INTO held_queue_receipts (conversation_id, queue_id) VALUES (?1, ?2)",
         params![conversation_id, queue_id],
+    )?;
+    Ok(())
+}
+
+fn return_held_head(
+    tx: &rusqlite::Transaction<'_>,
+    HeldQueueHead {
+        conversation_id,
+        queue_id,
+    }: HeldQueueHead<'_>,
+    item: &str,
+) -> StorageResult<()> {
+    let accepted = tx.execute(
+        "DELETE FROM held_queue_receipts WHERE conversation_id = ?1 AND queue_id = ?2",
+        params![conversation_id, queue_id],
+    )?;
+    if accepted == 0 {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO held_queues (conversation_id, queue) VALUES (?1, json_array(json(?2)))
+         ON CONFLICT(conversation_id) DO UPDATE SET queue = (
+             SELECT json_group_array(json(value)) FROM (
+                 SELECT -1 AS position, ?2 AS value
+                 UNION ALL
+                 SELECT key, value FROM json_each(held_queues.queue)
+                 ORDER BY position
+             )
+         )",
+        params![conversation_id, item],
     )?;
     Ok(())
 }
@@ -14685,6 +14761,102 @@ mod tests {
             accept(&storage).unwrap();
             assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
             assert_eq!(held_queue_receipts(&storage), 1);
+        }
+    }
+
+    fn user_message<'a>(conversation_id: &'a str, content: &'a str) -> NewMessage<'a> {
+        NewMessage {
+            conversation_id,
+            role: "user",
+            content,
+            model: None,
+            input_tokens: None,
+            output_tokens: None,
+            error: false,
+            mentions: None,
+        }
+    }
+
+    #[test]
+    fn undelivered_message_leaves_the_conversation_and_keeps_the_others() {
+        let db = TestDb(test_db_path("take-back-message"));
+        let storage = Storage::open(&db.0).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        storage.set_conversation_draft(&id, "FIRST", true).unwrap();
+        let first = storage.insert_message(user_message(&id, "FIRST")).unwrap();
+        assert!(!storage.conversation_summary(&id).unwrap().draft_only);
+
+        // The conversation is a draft again.
+        storage.take_back_message(&id, &first.id, None).unwrap();
+        assert!(storage.get_messages(&id).unwrap().is_empty());
+        assert!(storage.conversation_summary(&id).unwrap().draft_only);
+
+        let kept = storage.insert_message(user_message(&id, "KEPT")).unwrap();
+        let next = storage.insert_message(user_message(&id, "NEXT")).unwrap();
+        // Another conversation cannot remove the message.
+        storage.take_back_message("other", &next.id, None).unwrap();
+        assert_eq!(storage.get_messages(&id).unwrap().len(), 2);
+        storage.take_back_message(&id, &next.id, None).unwrap();
+        let rows = storage.get_messages(&id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, kept.id);
+        assert!(!storage.conversation_summary(&id).unwrap().draft_only);
+        // A second call finds nothing and changes nothing.
+        storage.take_back_message(&id, &next.id, None).unwrap();
+        assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn undelivered_queued_message_returns_once_to_the_head_of_its_queue() {
+        for tail in [&[][..], &["second", "third"]] {
+            let db = TestDb(test_db_path("take-back-queued"));
+            let storage = Storage::open(&db.0).unwrap();
+            let id = storage
+                .ensure_conversation(None, "FIRST", "model", None)
+                .unwrap();
+            let queue = std::iter::once(&"next")
+                .chain(tail)
+                .map(|item| {
+                    serde_json::json!({
+                        "conversationId": id, "id": item, "text": item, "attachments": [{"sizeBytes": 1}]
+                    })
+                })
+                .collect::<serde_json::Value>();
+            storage
+                .set_held_queue(&id, Some(&queue.to_string()))
+                .unwrap();
+            let head = held_head(&id, "next");
+            let item = storage.held_queue_item(head).unwrap().unwrap();
+            assert!(storage
+                .held_queue_item(held_head(&id, "third"))
+                .unwrap()
+                .is_none());
+            let stored = || {
+                let rows = storage.list_held_queues().unwrap();
+                assert_eq!(rows.len(), 1);
+                serde_json::from_str::<serde_json::Value>(&rows[0].1).unwrap()
+            };
+            for _ in 0..2 {
+                let message = storage
+                    .insert_queued_message(user_message(&id, "next"), &[], Some(head))
+                    .unwrap();
+                assert_eq!(held_queue_receipts(&storage), 1);
+                for _ in 0..2 {
+                    storage
+                        .take_back_message(&id, &message.id, Some((head, &item)))
+                        .unwrap();
+                    assert_eq!(stored(), queue);
+                }
+                assert_eq!(held_queue_receipts(&storage), 0);
+                assert!(storage.get_messages(&id).unwrap().is_empty());
+                // The app saves the queue with the message again, and it stays.
+                storage
+                    .set_held_queue(&id, Some(&queue.to_string()))
+                    .unwrap();
+                assert_eq!(stored(), queue);
+            }
         }
     }
 

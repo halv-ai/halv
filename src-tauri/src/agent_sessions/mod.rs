@@ -2351,6 +2351,8 @@ struct ConversationSessionFacts<'a> {
 pub(crate) struct ConversationAgentTurnResult {
     pub assistant_message: String,
     pub usage: TurnUsage,
+    /// Stop ended the turn before the CLI had the prompt.
+    pub prompt_not_delivered: bool,
 }
 
 // Keep session selection and turn dispatch shared. Only the desktop process
@@ -2425,6 +2427,7 @@ impl ConversationTransport<'_> {
         model: &str,
         ponytail_mode: PonytailMode,
         assistant_message: String,
+        prompt_not_delivered: bool,
     ) -> TurnOutcome {
         if !assistant_message.is_empty() {
             storage
@@ -2447,6 +2450,7 @@ impl ConversationTransport<'_> {
         Ok(ConversationAgentTurnResult {
             assistant_message,
             usage: TurnUsage::default(),
+            prompt_not_delivered,
         })
     }
 
@@ -3667,6 +3671,7 @@ impl ManagedAgentSession {
                             let _ = completion.send(Ok(ConversationAgentTurnResult {
                                 assistant_message: turn.assistant_message,
                                 usage,
+                                prompt_not_delivered: false,
                             }));
                         }
                         has_message_snapshot
@@ -5865,6 +5870,7 @@ impl AgentSessionManager {
                     model,
                     ponytail_mode,
                     String::new(),
+                    true,
                 )
             }
         };
@@ -6225,7 +6231,7 @@ impl AgentSessionManager {
                 Ok(()) = user_stop.changed() => {
                     // Verification precedes dispatch, so there is no running prompt to drain.
                     managed.take_live_turn();
-                    return transport.finish_user_stop(storage, conversation_id, model, ponytail_mode, String::new());
+                    return transport.finish_user_stop(storage, conversation_id, model, ponytail_mode, String::new(), true);
                 }
                 result = &mut completion => return result.map_err(|_| "Codex turn ended without a result".to_string())?,
                 verified = transport.verify_codex(&managed, launch.account_id.as_deref()) => {
@@ -6287,12 +6293,14 @@ impl AgentSessionManager {
                             }
                         }
                         let partial = user_stop.borrow().clone().unwrap_or_default();
+                        let prompt_not_delivered = partial.is_empty();
                         return transport.finish_user_stop(
                             storage,
                             conversation_id,
                             model,
                             ponytail_mode,
                             partial,
+                            prompt_not_delivered,
                         );
                     }
                     transport.cancel_grace(&mut completion).await
@@ -6327,6 +6335,7 @@ impl AgentSessionManager {
                     model,
                     ponytail_mode,
                     assistant_message,
+                    false,
                 );
             }
             return answer

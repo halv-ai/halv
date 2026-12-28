@@ -9623,6 +9623,56 @@ function App() {
       };
     }
     if (startingConversationId && !queuedAdmission) setQueueHeld(startingConversationId, false);
+    // Do not put the unsent message over input composed while its turn was pending.
+    const composerIsEmpty = (id: string) =>
+      !draftsByConversationRef.current.get(id) && !draftAttachmentsByConversationRef.current.get(id)?.length;
+    const queueUnsentMessage = (id: string, conversationId: string) => {
+      replaceQueuedMessages(withFailedFirst(queuedRef.current, {
+        id,
+        text: trimmedText,
+        conversationId,
+        origin: "user",
+        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+        mentions: options.mentions?.length ? options.mentions : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
+      }));
+    };
+    let undelivered = false;
+    let unsentReturned = false;
+    // Stop ended the turn before the CLI had the message. Give it back once.
+    const returnUnsentMessage = (id: string | null) => {
+      if (!id || unsentReturned || handoff || options.origin === "goal" ||
+          deletedConversationIdsRef.current.has(id)) return;
+      unsentReturned = true;
+      if (queuedAdmission?.durable) {
+        // Its queue still has the message, unless a read during the turn took it out.
+        if (queuedAdmission.isCurrent() || !queuedAdmission.heldQueueId || !queueConversationId) return;
+        setQueueHeld(queueConversationId, true);
+        queueUnsentMessage(queuedAdmission.heldQueueId, queueConversationId);
+        return;
+      }
+      // The review card and a retry in a new worktree keep their own copy.
+      if (options.waitForDelivery || options.outcome) return;
+      const isOpen = currentConversationIdRef.current === id;
+      const unsentReferences = options.referenceIds ?? [];
+      if (!composerIsEmpty(id) || (unsentReferences.length > 0 && !isOpen)) {
+        setQueueHeld(id, true);
+        queueUnsentMessage(queuedMessageId(), id);
+        return;
+      }
+      const unsentText = submittedDraft || options.editableText ||
+        (options.clearComposerDraft && unsentReferences.length > 0 ? "" : trimmedText);
+      restoreComposerDraftLocally(id, unsentText, attachments);
+      if (unsentText) void persistConversationDraft(id, unsentText);
+      if (isOpen) {
+        if (unsentReferences.length > 0) {
+          setReferenceIds((current) => [...new Set([...unsentReferences, ...current])]);
+        }
+        setComposerFocusSignal((current) => current + 1);
+      }
+      if (queuedRef.current.some((item) => item.conversationId === id)) setQueueHeld(id, true);
+    };
     try {
       let requestWorkspaceId = newConversationWorkspaceId;
       if (startingConversationId) {
@@ -9732,9 +9782,12 @@ function App() {
         },
       ) : transport);
       responseConversationId = response.conversationId;
-      if (options.outcome) options.outcome.accepted = true;
-      // Release the reservation before the finally block drains the next item.
-      queuedAdmission?.accept();
+      undelivered = response.promptNotDelivered === true;
+      if (!undelivered) {
+        if (options.outcome) options.outcome.accepted = true;
+        // Release the reservation before the finally block drains the next item.
+        queuedAdmission?.accept();
+      }
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
       }
@@ -9769,6 +9822,7 @@ function App() {
       if (turnIsVisible(response.conversationId)) {
         switchComposerDraft(response.conversationId, true);
         void openConversation(response.conversationId, { load: false, preserveChatVisit: pendingNewTurn !== null });
+        if (undelivered) returnUnsentMessage(response.conversationId);
         await loadMessages(response.conversationId, {
           preserveToolCalls: true,
           navigationGeneration: turnNavigationGeneration,
@@ -9928,14 +9982,12 @@ function App() {
       }
       let restoredToComposer = false;
       if (
+        !unsentReturned &&
         !firstMessageStored &&
         (options.clearComposerDraft || (firstSendFailed && options.editableText !== undefined)) &&
         startingConversationId &&
         turnIsVisible(startingConversationId) &&
-        // Do not restore the submitted draft over input composed while this
-        // turn was pending. The queue is separate from that input.
-        !draftsByConversationRef.current.get(startingConversationId) &&
-        !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
+        composerIsEmpty(startingConversationId)
       ) {
         const savedDraft = conversationsRef.current.find(
           (conversation) => conversation.id === startingConversationId,
@@ -9960,7 +10012,7 @@ function App() {
         }
       }
       if (
-        firstSendFailed && !firstMessageStored && !restoredToComposer && startingConversationId &&
+        !unsentReturned && firstSendFailed && !firstMessageStored && !restoredToComposer && startingConversationId &&
         options.origin !== "goal" && !options.handoff &&
         !deletedConversationIdsRef.current.has(startingConversationId)
       ) {
@@ -9968,16 +10020,7 @@ function App() {
         // message waits at the head of the held queue instead of being lost.
         const id = queuedMessageId();
         if (busyRetry) busyRetry.queuedMessageId = id;
-        replaceQueuedMessages(withFailedFirst(queuedRef.current, {
-          id,
-          text: trimmedText,
-          conversationId: startingConversationId,
-          origin: "user",
-          referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-          mentions: options.mentions?.length ? options.mentions : undefined,
-          attachments: attachments.length > 0 ? attachments : undefined,
-          editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
-        }));
+        queueUnsentMessage(id, startingConversationId);
       }
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
@@ -9998,26 +10041,19 @@ function App() {
         liveHandoffStops.current.delete(handoffStopKey);
       }
       const stoppedBeforeSend = chatDispatch?.stopped || (handoffStop?.stopped === true && !handoffDispatched);
-      if (stoppedBeforeSend && optimisticConversationVisible) {
+      if ((stoppedBeforeSend || undelivered) && optimisticConversationVisible) {
         setMessages((current) => current.filter((message) => message.id !== optimisticMessageId));
       }
-      // Typing created the draft row before Send. Nothing reached the CLI, so
-      // the draft goes back to how it was before Send.
-      if (chatDispatch?.stopped && startingConversationId && startingConversation?.draftOnly &&
-          startingConversation.messageCount === 0 &&
-          !deletedConversationIdsRef.current.has(startingConversationId)) {
-        if (firstSubscriptionId) writeChatRouteHold(browserStorage(), startingConversationId, false);
-        if (options.clearComposerDraft &&
-            !draftsByConversationRef.current.get(startingConversationId) &&
-            !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length) {
-          const restored = submittedDraft || trimmedText;
-          restoreComposerDraftLocally(startingConversationId, restored, attachments);
-          void persistConversationDraft(startingConversationId, restored);
-          if (currentConversationIdRef.current === startingConversationId) {
-            if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
-            setComposerFocusSignal((current) => current + 1);
-          }
+      if (chatDispatch?.stopped) {
+        // Typing created the draft row before Send. It goes back to how it was.
+        if (firstSubscriptionId && startingConversationId && startingConversation?.draftOnly &&
+            startingConversation.messageCount === 0 &&
+            !deletedConversationIdsRef.current.has(startingConversationId)) {
+          writeChatRouteHold(browserStorage(), startingConversationId, false);
         }
+        returnUnsentMessage(startingConversationId);
+      } else if (undelivered) {
+        returnUnsentMessage(responseConversationId);
       }
       if (handoff) {
         handoff.outcome.cancelled = handoffStop?.stopped || wasCancelRequested || wasCancelAndRevert;
@@ -10049,12 +10085,12 @@ function App() {
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
       }
-      if (queuedAdmission?.durable && !responseConversationId && queueConversationId &&
+      if (queuedAdmission?.durable && (undelivered || !responseConversationId) && queueConversationId &&
           queueIsReleasing(queueConversationId) &&
           queuedRef.current.some((item) => item.conversationId === queueConversationId)) {
         setQueueHeld(queueConversationId, true);
       }
-      const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !wasCancelAndRevert &&
+      const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !undelivered && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped));
       if (drains && !firstSubscriptionId) {
         dispatchNextQueuedMessage(drainConversationId);
@@ -10062,7 +10098,7 @@ function App() {
         missedDrainsRef.current.add(drainConversationId);
       }
     }
-    return responseConversationId !== null;
+    return responseConversationId !== null && !undelivered;
   }
 
   sendMessageRef.current = sendMessage;

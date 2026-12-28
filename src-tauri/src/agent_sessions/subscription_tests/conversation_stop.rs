@@ -77,6 +77,7 @@ fn stop_before_send_or_during_startup_ends_claude_and_codex_without_a_prompt() {
                 panic!("Stop waited for startup or returned an error")
             };
             assert!(reply.assistant_message.is_empty());
+            assert!(reply.prompt_not_delivered);
             assert_eq!(
                 stored(&storage, &conversation),
                 vec![("user".into(), "Prompt".into(), false)]
@@ -222,6 +223,7 @@ fn claude_stop_keeps_only_the_partial_reply_on_error_success_or_timeout() {
             panic!("Stop did not finish normally: {outcome}")
         };
         assert_eq!(reply.assistant_message, "Partial");
+        assert!(!reply.prompt_not_delivered);
         assert!(!cli.session.has_active_conversation_turn(&conversation));
         assert!(cli.session.stopped_turn.lock().unwrap().is_none());
         chat::chat_cancel_inner(&chat, &manager, &conversation, None, None);
@@ -292,7 +294,10 @@ fn codex_stop_interrupts_the_active_turn_and_keeps_its_text() {
     );
     cli.reply(json!({"id":interrupt["id"],"result":{}}));
     cli.reply(json!({"method":"turn/completed","params":{"threadId":NATIVE_ID,"turn":{"id":"turn-7","status":"interrupted"}}}));
-    assert!(matches!(turn.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));
+    let Poll::Ready(Ok(reply)) = turn.as_mut().poll(&mut cx) else {
+        panic!("Stop did not finish normally")
+    };
+    assert!(!reply.prompt_not_delivered);
     assert_eq!(
         stored(&storage, &conversation),
         vec![("assistant".into(), "Partial".into(), false)]
@@ -312,6 +317,7 @@ fn assert_stopped_without_reply(
         panic!("Stop before the prompt waited for the CLI: {turn:?}")
     };
     assert_eq!(reply.assistant_message, "");
+    assert!(reply.prompt_not_delivered);
     assert!(stored(storage, conversation).is_empty());
     assert_eq!(
         *transport.events.lock().unwrap(),

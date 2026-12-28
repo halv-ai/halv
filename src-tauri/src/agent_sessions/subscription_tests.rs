@@ -83,6 +83,7 @@ impl SessionEventHost for FixtureHost {
                         .send(Ok(ConversationAgentTurnResult {
                             assistant_message: turn.assistant_message,
                             usage,
+                            prompt_not_delivered: false,
                         }))
                         .unwrap();
                 }
