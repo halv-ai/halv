@@ -392,7 +392,7 @@ jobs:
             rows.push(...collectSummary(group, e.GITHUB_EVENT_NAME));
           }
           if (job === 'lint-baseline') {
-            for (const prefix of ['', 'deps-', 'knip-']) {
+            for (const prefix of ['', 'deps-', 'knip-', 'stale-async-']) {
               const count = dir => Object.values(json(dir + '/tools/lint/' + prefix + 'baseline.json').entries)
                 .flatMap(Object.values).flatMap(Object.values).reduce((n, value) => n + Number(value), 0);
               try { rows.push({ kind: 'suppressions', current: count('head'), baseline: count('base') }); }
@@ -1258,6 +1258,7 @@ jobs:
             tools/lint/baseline.json
             tools/lint/deps-baseline.json
             tools/lint/knip-baseline.json
+            tools/lint/stale-async-baseline.json
             tools/lint/baseline-guard.mjs
           sparse-checkout-cone-mode: false
 
@@ -1273,6 +1274,7 @@ jobs:
             node base/tools/lint/baseline-guard.mjs base/tools/lint/baseline.json head/tools/lint/baseline.json
             node base/tools/lint/baseline-guard.mjs base/tools/lint/deps-baseline.json head/tools/lint/deps-baseline.json
             node base/tools/lint/baseline-guard.mjs base/tools/lint/knip-baseline.json head/tools/lint/knip-baseline.json
+            node base/tools/lint/baseline-guard.mjs base/tools/lint/stale-async-baseline.json head/tools/lint/stale-async-baseline.json
           elif [ -e base/tools/lint ]; then
             echo "::error::The base commit has tools/lint but no baseline guard. Restore tools/lint/baseline-guard.mjs on the base branch first."
             exit 1

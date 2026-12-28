@@ -1,4 +1,4 @@
-// Runs the type-aware lint and holds it to tools/lint/baseline.json.
+// Runs the type-aware lint and holds it to the baselines in tools/lint.
 //
 //   pnpm lint                 Fails on any violation that the baseline does not hold,
 //                             and on baseline entries that no longer occur.
@@ -18,6 +18,10 @@
 // A baseline entry is a fingerprint: the file, the rule and a hash of the trimmed
 // source line. Editing a line that holds a recorded violation makes it a new
 // violation, so fix it while you are there.
+//
+// CI refuses every entry that the base branch does not have, so a rule that the
+// code already breaks starts with a baseline file of its own (RULE_BASELINES).
+// Add that file to the "Lint baseline" job too, so that it can only shrink.
 
 import { eslintRows, record as recordMetrics } from "../../.github/ci/records.mjs";
 import { createHash } from "node:crypto";
@@ -27,7 +31,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-export const BASELINE_PATH = join(here, "baseline.json");
+/**
+ * The baseline file of each rule that does not use baseline.json. Only a new rule
+ * may get one: the guard accepts any content in a file that the base branch does
+ * not have, so only the review can stop an old rule that moves to a new file.
+ */
+export const RULE_BASELINES = { "halv/stale-async-result": "stale-async-baseline.json" };
+const BASELINE_FILES = ["baseline.json", ...Object.values(RULE_BASELINES)];
 const TARGETS = ["src", "tests", "scripts", "tools/lint", "*.config.ts", "eslint.config.mjs"];
 
 /** @param {string} line */
@@ -87,6 +97,42 @@ export function sortBaseline(baseline) {
     }
   }
   return { version: 1, entries };
+}
+
+/**
+ * The content of each baseline file. Every rule goes to exactly one file.
+ * @param {{ version: 1, entries: Record<string, Record<string, Record<string, number>>> }} baseline
+ */
+export function splitBaseline(baseline) {
+  return Object.fromEntries(BASELINE_FILES.map((name) => {
+    /** @type {Record<string, Record<string, Record<string, number>>>} */
+    const entries = {};
+    for (const [file, rules] of Object.entries(baseline.entries)) {
+      const own = Object.entries(rules).filter(([rule]) => (RULE_BASELINES[rule] ?? "baseline.json") === name);
+      if (own.length > 0) entries[file] = Object.fromEntries(own);
+    }
+    return [name, sortBaseline({ version: 1, entries })];
+  }));
+}
+
+/**
+ * One baseline with the entries of all files. An entry in the wrong file is an
+ * error, because the guard of another file would accept it.
+ * @param {Record<string, { version: 1, entries: Record<string, Record<string, Record<string, number>>> }>} files
+ */
+export function joinBaselines(files) {
+  /** @type {Record<string, Record<string, Record<string, number>>>} */
+  const entries = {};
+  for (const [name, baseline] of Object.entries(files)) {
+    for (const [file, rules] of Object.entries(baseline.entries)) {
+      for (const [rule, hashes] of Object.entries(rules)) {
+        const owner = RULE_BASELINES[rule] ?? "baseline.json";
+        if (owner !== name) throw new Error(`tools/lint/${name} holds ${rule}, which belongs in tools/lint/${owner}.`);
+        (entries[file] ??= {})[rule] = hashes;
+      }
+    }
+  }
+  return sortBaseline({ version: 1, entries });
 }
 
 /**
@@ -246,7 +292,9 @@ async function main(argv) {
   const { ESLint } = await import("eslint");
   const eslint = new ESLint(options);
   const started = Date.now();
-  let recorded = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+  let recorded = joinBaselines(Object.fromEntries(
+    BASELINE_FILES.map((name) => [name, JSON.parse(readFileSync(join(here, name), "utf8"))]),
+  ));
   let results;
   if (shard) {
     const all = await listTargets(eslint);
@@ -284,8 +332,10 @@ async function main(argv) {
       console.error("\nThe baseline was not updated.");
       return 1;
     }
-    writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`);
-    console.log(`Updated tools/lint/baseline.json: ${fixed.length} entr${fixed.length === 1 ? "y" : "ies"} removed, ${record ? added.length : 0} recorded.`);
+    for (const [name, content] of Object.entries(splitBaseline(baseline))) {
+      writeFileSync(join(here, name), `${JSON.stringify(content, null, 2)}\n`);
+    }
+    console.log(`Updated ${BASELINE_FILES.map((name) => `tools/lint/${name}`).join(" and ")}: ${fixed.length} entr${fixed.length === 1 ? "y" : "ies"} removed, ${record ? added.length : 0} recorded.`);
     return 0;
   }
   if (fixed.length > 0) {

@@ -4,7 +4,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { addedEntries } from "./baseline-guard.mjs";
-import { baselineOfShard, collect, diffBaselines, eslintOptions, lineHash, listTargets, parseShard, shardFiles } from "./lint.mjs";
+import {
+  baselineOfShard, collect, diffBaselines, eslintOptions, joinBaselines, lineHash, listTargets, parseShard, RULE_BASELINES, shardFiles,
+  splitBaseline,
+} from "./lint.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -222,6 +225,29 @@ test("a fresh lint finds the caller that a changed signature in another file bre
   assert.deepEqual(await lintProject(dir, ["--no-cache"]), [["caller.ts", "@typescript-eslint/no-floating-promises"]]);
   // A shard that holds only caller.ts still reads the new type of run.ts.
   assert.deepEqual(await lintProject(dir, ["--no-cache"], ["caller.ts"]), [["caller.ts", "@typescript-eslint/no-floating-promises"]]);
+});
+
+test("a rule with its own baseline file keeps its entries there, and the lint reads all files as one", () => {
+  const stale = "halv/stale-async-result";
+  const all = baseline({ "src/a.ts": { [stale]: { [A]: 2 }, r1: { [B]: 1 } }, "src/b.ts": { r1: { [A]: 1 } } });
+  const files = splitBaseline(all);
+  assert.deepEqual(files, {
+    "baseline.json": baseline({ "src/a.ts": { r1: { [B]: 1 } }, "src/b.ts": { r1: { [A]: 1 } } }),
+    "stale-async-baseline.json": baseline({ "src/a.ts": { [stale]: { [A]: 2 } } }),
+  });
+  assert.deepEqual(joinBaselines(files), all);
+  assert.throws(() => joinBaselines({ "stale-async-baseline.json": baseline({ "src/a.ts": { r1: { [B]: 1 } } }) }),
+    /holds r1, which belongs in tools\/lint\/baseline\.json/);
+});
+
+test("CI guards every baseline file against new entries", async () => {
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(join(root, ".github/workflows/build.yml"), "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  lint-baseline:\n"));
+  for (const name of ["baseline.json", ...Object.values(RULE_BASELINES)]) {
+    assert.ok(job.includes(`            tools/lint/${name}\n`), `the job checks out ${name}`);
+    assert.ok(job.includes(`node base/tools/lint/baseline-guard.mjs base/tools/lint/${name} head/tools/lint/${name}\n`), `the guard reads ${name}`);
+  }
 });
 
 test("CI lints every file again in all shards and keeps no lint results between runs", async () => {
@@ -677,5 +703,117 @@ test("send-keeps-text accepts a receipt and a clear that is not a send", async (
     }`,
   ]) {
     assert.deepEqual(await ruleMessages(code, "send-keeps-text"), [], code);
+  }
+});
+
+const staleAsyncMessages = (code) => ruleMessages(`
+  const [value, setValue] = useState(null);
+  const operations = useOperationScope(owner);
+  ${code}
+`, "stale-async-result");
+
+test("stale-async-result flags a state change after a wait without a check", async () => {
+  for (const code of [
+    `async function load() { const next = await read(); setValue(next); }`,
+    `async function load() { setValue(await read()); }`,
+    `const load = () => read().then((next) => { setValue(next); });`,
+    `const load = () => read().then(setValue);`,
+    `const load = () => read().catch(() => setValue(null));`,
+    `const load = () => read().finally(() => { setValue(null); });`,
+    `async function load() { try { await read(); } catch { setValue(null); } }`,
+    `async function load() { try { await read(); } finally { setValue(null); } }`,
+    `async function load() { for (const item of items) { setValue(item); await save(item); } }`,
+    `async function load() { for await (const item of stream()) setValue(item); }`,
+    `async function load() { const all = await read(); all.forEach((item) => setValue(item)); }`,
+    `async function load() { if (slow) await read(); setValue(1); }`,
+    `async function send() { const text = await read(); chatStore.append(id, text); }`,
+    `async function send() { const text = await read(); app.chatStore.append(id, text); }`,
+    `async function load() { const entry = await read(); limitStore.noteAgentStatus(entry); }`,
+    `async function load() { await read(); const request = diffRailStore.beginSnapshot(key); }`,
+    `async function load() { await read(); await sessionStore.connect(); }`,
+  ]) {
+    assert.equal((await staleAsyncMessages(code)).length, 1, code);
+  }
+});
+
+test("stale-async-result does not take another check, or a check before the last wait", async () => {
+  for (const code of [
+    `async function load() { const next = await read(); if (!mountedRef.current) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (cancelled) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (requestRef.current !== id) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (!isMounted()) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (!screen.isMounted()) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (!isCurrent()) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (!limits.isCurrent(next)) return; setValue(next); }`,
+    `async function load() {
+       const operation = operations.begin("load");
+       const next = await read(); if (!operation.isCurrent()) return;
+       const more = await read(next); setValue(more);
+     }`,
+    `async function load() { const operation = operations.begin("load"); operation.isCurrent(); await read(); setValue(1); }`,
+    `async function load() { const operation = operations.begin("load"); await read(); if (operation.isCurrent()) return; setValue(1); }`,
+    `async function load() { const operation = operations.begin("load"); await read(); if (operation.isCurrent() || force) setValue(1); }`,
+    `async function load() {
+       const operation = operations.begin("load");
+       try { const next = await read(); if (!operation.isCurrent()) return; setValue(next); } finally { setValue(null); }
+     }`,
+  ]) {
+    assert.equal((await staleAsyncMessages(code)).length, 1, code);
+  }
+});
+
+test("stale-async-result accepts a check after the last wait", async () => {
+  for (const code of [
+    `async function load() { const operation = operations.begin("load"); const next = await read(); if (!operation.isCurrent()) return; setValue(next); }`,
+    `async function load() { const operation = operations.begin("load"); const next = await read(); if (operation.isCurrent()) setValue(next); }`,
+    `async function load() { const operation = operations.begin("load"); const next = await read(); if (next && operation.isCurrent()) setValue(next); }`,
+    `async function load() { const operation = operations.begin("load"); const next = await read(); if (!next || !operation.isCurrent()) return; setValue(next); }`,
+    `async function load() { const operation = operations.begin("load"); const next = await read(); operation.isCurrent() && setValue(next); }`,
+    `const load = () => { const operation = operations.begin("load"); return read().then((next) => { if (operation.isCurrent()) setValue(next); }); };`,
+    `async function load() {
+       const operation = operations.begin("load");
+       try { const next = await read(); if (!operation.isCurrent()) return; setValue(next); }
+       catch { if (!operation.isCurrent()) return; setValue(null); }
+       finally { if (operation.isCurrent()) setValue(null); }
+     }`,
+    `async function load() {
+       const operation = operations.begin("load");
+       for (const item of items) { await save(item); if (!operation.isCurrent()) break; setValue(item); }
+     }`,
+  ]) {
+    assert.deepEqual(await staleAsyncMessages(code), [], code);
+  }
+});
+
+test("stale-async-result leaves code without a stale result alone", async () => {
+  for (const code of [
+    `async function load() { setValue(null); await read(); }`,
+    `async function load() { if (cached) { setValue(cached); return; } await read(); }`,
+    `async function load() { await read(); button.onclick = () => setValue(1); }`,
+    `async function load() { await read(); setTitle("done"); }`,
+    `async function load() { await read(); await chatStore.refresh(); }`,
+    `async function load() { await read(); showNote(limitStore.noteFor(id)); }`,
+    `const pick = () => items.map((item) => setValue(item));`,
+  ]) {
+    assert.deepEqual(await staleAsyncMessages(code), [], code);
+  }
+});
+
+test("stale-async-result lets an accepted send write its result to the owner that sent it", async () => {
+  const send = (target) => `async function send() {
+    const operation = operations.begin("send");
+    const reply = await post();
+    chatStore.append(${target}, reply);
+    if (operation.isCurrent()) setValue(reply);
+  }`;
+  assert.deepEqual(await staleAsyncMessages(send("operation.owner")), []);
+  assert.equal((await staleAsyncMessages(send("owner"))).length, 1);
+  assert.equal((await staleAsyncMessages(send("screen.owner"))).length, 1);
+});
+
+test("stale-async-result names the change and teaches the fix", async () => {
+  const [message] = await staleAsyncMessages(`const load = () => read().then(setValue);`);
+  for (const part of ["`setValue`", "scope.begin(key)", "if (!operation.isCurrent()) return;", "mounted check is not enough", "operation.owner"]) {
+    assert.ok(message.includes(part), part);
   }
 });
