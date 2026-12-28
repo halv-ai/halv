@@ -928,9 +928,33 @@ jobs:
       - *collect
       - *upload
 
+  # GitHub has few macOS runners. A pull request asks for two of them only when it
+  # can change what the visual specs test. A push to main always runs the suite.
+  visual-scope:
+    name: Visual scope
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.scope.outputs.skip }}
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci
+
+      - name: Read the files of the pull request
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/visual-scope.mjs
+
   visual:
     name: Visual (${{ matrix.shard }}/2)
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    needs: visual-scope
+    # Without a status function, a failed or skipped Visual scope would skip this job.
+    if: ${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && needs.visual-scope.outputs.skip != 'true')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -981,7 +1005,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FILES: ${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
-          RESTORE_PATHS: ^(src/(App\.tsx|ipc\.ts|(terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?)|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|src-tauri/src/(terminal_state|agent_sessions/)|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
+          RESTORE_PATHS: ^(src/(App\.tsx|ipc\.ts|(terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?)|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
         run: |
           specs="tests/visual/agent-auto-continue.visual.spec.ts"
           changed="$(gh api "repos/$FILES" --paginate --jq '.[].filename')"

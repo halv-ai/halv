@@ -3,33 +3,43 @@ name: Re-run jobs without a runner
 # GitHub cancels a job when it finds no hosted runner for it in 15 to 19 minutes.
 # This happens to the macOS jobs (Visual) when GitHub has no macOS capacity:
 # https://github.com/orgs/community/discussions/211885
-# This workflow re-runs the failed jobs of a Build run only when that is the one
-# cause. The rules and the attempt limit are in .github/ci/rerun-unacquired.mjs.
+# This workflow sends those jobs back to the queue. The rules and the attempt
+# limit are in .github/ci/rerun-unacquired.mjs.
 #
 # A re-run that GITHUB_TOKEN starts also sends workflow_run when it completes,
-# so each attempt gets its own decision and no schedule is necessary.
+# so each attempt of Build gets its own decision.
+#
+# The QA workflows exist only on their qa/* branches, with a different name each.
+# workflow_run needs the name of each workflow, so a schedule finds their runs.
 
 on:
   workflow_run:
     workflows: [Build]
     types: [completed]
+  schedule:
+    - cron: "7,22,37,52 * * * *"
 
 permissions: {}
+
+# Two schedules must not re-run the same QA run. Each Build run has its own group.
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id || 'qa' }}
+  cancel-in-progress: false
 
 jobs:
   rerun:
     name: Re-run jobs without a runner
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'repository_dispatch'
+    if: github.event_name == 'schedule' || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'repository_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
-      actions: write # Re-run the failed jobs.
+      actions: write # Re-run the jobs.
       checks: read # Read why GitHub cancelled a job.
-      contents: read # Check out the script and read the tip of main.
+      contents: read # Check out the script and read the branches.
       pull-requests: read # Find the open pull request of the commit.
     steps:
       # This job has a write token. It must never check out or run the code of
-      # the Build run, which can come from a fork.
+      # the run, which can come from a fork.
       - name: Check out the script from main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +47,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/ci
 
-      - name: Re-run the failed jobs if no runner was the only cause
+      - name: Re-run the jobs that got no runner
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/ci/rerun-unacquired.mjs

@@ -58,6 +58,13 @@ test("an unassigned Mac, a filtered suite and a cancelled job are distinct", () 
   }
 });
 
+test("a Visual job that the pull request does not need is skipped, not without a runner", () => {
+  const rows = absences([], { visual: { result: "skipped" } }, [{ name: "Visual (1/2)", runner_id: null }], "pull_request")
+    .filter(row => row.source_job === "visual");
+  assert.deepEqual(rows.map(row => [row.source, row.source_shard, row.reason]),
+    [["job", 1, "skipped"], ["test", 1, "skipped"], ["job", 2, "skipped"], ["test", 2, "skipped"]]);
+});
+
 test("every job that collects metrics is in the needs of ci-metrics and in the summary", () => {
   const jobs = readFileSync(".github/workflows/build.yml", "utf8").split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m);
   const name = job => /^ {2}([\w-]+):/.exec(job)?.[1];
