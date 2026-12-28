@@ -1,0 +1,263 @@
+[20:24:31] INFO app | {"version": "1.12.1", "sha256": "efddbc0dc64ec533a527a39e6d62d75911eca123298c609e5580bb3e57783389  /Applications/Halv.app/Contents/MacOS/halv", "macOS": "26.7.3"}
+[20:24:33] open: 0 
+[20:24:44] start pid 56090 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:24:44] press AXButton | Choose my first task → | 0
+[20:24:46] press AXButton | No thanks | 0
+[20:24:47] press AXButton | I'll start with my own question | 0
+[20:24:49] press AXButton | New project | 0
+[20:25:01] press AXButton | Open | 0
+[20:25:05] project added: True
+[20:25:06] press AXButton | Text conversation Choose the agent and model as you write | 0
+[20:25:21] PASS Command-Q ends the app | ""
+[20:25:24] INFO template row | {"id": "4c3557b4-2982-4c1c-923d-680237bc9dca", "title": "QA2965-FIRST", "model": "gpt-5.6-sol", "created_at": "2026-12-28T20:25:13.116837+00:00", "updated_at": "2026-12-28T20:25:15.507698+00:00", "goal": null, "project_id": 1, "agent_mode": 1, "title_source": "default", "title_generation_attempted": 1, "workspace_id": "primary-1", "workflow_mode": "default", "associated_worktree_id": null, "approval_policy_override": null, "archived_at": null, "memories_mode": null, "fast_mode": 0, "credential_profile_id": null, "agent_backend": "codex_session", "agent_session_model": "gpt-5.6-sol", "mode": "chat", "pinned": 0, "draft": "", "draft_only": 0, "draft_revision": 2, "subscription_account_id": null, "subscription_read_only": 0}
+[20:25:24] ===== 3 Kimi
+[20:25:26] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798489526, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000030", "Kimi chat", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000030", "00000464-0000-4000-8000-000000000030", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:25:27] open: 0 
+[20:25:37] start pid 57953 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:26:04] PASS 3 Kimi, Plan on: the refusal is on the screen | ["Kimi chat now", "Kimi chat now", "Kimi chat", "Kimi chat", "Kimi chat", "Close tab Kimi chat", "Close tab Kimi chat", "Kimi chat"]
+[20:26:05] PASS 3 Kimi: the message returns to the field | "QA464-K1 keep this text"
+[20:26:05] PASS 3 Kimi: the message is not in the history | [["user", "QA464-SEED-0 question"], ["assistant", "Old answer 0 of the fixture"]]
+[20:26:05] PASS 3 Kimi: the CLI got no prompt | []
+[20:26:18] PASS 3 Kimi, Retry in Plan: refused, and the old answer stays in the history and on the screen | [[["user", "QA464-SEED-0 question"], ["assistant", "Old answer 0 of the fixture"]], true]
+[20:26:18] PASS 3 Kimi, Retry in Plan: the CLI got no prompt | []
+[20:26:30] PASS 3 Kimi, Plan off: the send works with the saved access | "--yolo"
+[20:26:32] ===== 4 Claude terminal
+[20:26:34] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798489594, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000040", "Plan terminal", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000040", "00000464-0000-4000-8000-000000000040", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:26:34] open: 0 
+[20:26:45] start pid 60406 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:27:10] INFO chat turn | ["read-only", {"pid": 61693, "session": "97641b71-ef4b-494d-9a43-54da26fb13dd", "at": "20:27:07.725", "times": 1}]
+[20:27:22] INFO terminal | [61880, "--permission-mode plan --disallowedTools=ExitPlanMode --resume 97641b71-ef4b-494d-9a43-54da26fb13dd", ["plan", "skip_all"], [["agent"]]]
+[20:27:22] PASS 4 Claude terminal, Plan on: it opens read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume 97641b71-ef4b-494d-9a43-54da26fb13dd"]
+[20:27:33] PASS 4 Claude terminal, Plan off: the terminal stays open and is not replaced | [[61880], []]
+[20:27:50] PASS 4 Claude terminal, Plan off: /init reaches that terminal one time | [[61880, "Create or improve the AGENTS.md for this project. Inspect the repository first, "]]
+[20:28:17] the page is not up, once more
+[20:28:40] the page is not up, once more
+[20:29:02] the page is not up, once more
+[20:29:53] PASS 4 Claude terminal, Plan off: the browser annotation reaches that terminal one time | [[61880, "Create or improve the AGENTS.md for this project. Inspect the repository first, preserve useful existing instructions, and document only durable commands, conventions, and verification steps that future coding agents need."], [61880, "Address these browser annotations on http://127.0.0.1:8464/. Keep the requested scope narrow.\n\n1. [data-halv-annotation-id=\"a83eaececa63170d8\"] (body)\n   Visible text: QA464 page Save order\n   Comment: QA464 annotation: make this bigger\n   Viewport rect: x=8, y=43, width=964, height=226"]]
+[20:29:53] PASS 4 Claude terminal: still one terminal process, never stopped | [[61880], []]
+[20:29:55] ===== 4 Codex terminal
+[20:29:57] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798489797, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000041", "Plan terminal", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000041", "00000464-0000-4000-8000-000000000041", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:29:58] open: 0 
+[20:30:08] start pid 67670 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:30:33] INFO chat turn | ["read-only", {"pid": 68938, "session": "4df1ac5d-f0f1-4abc-974e-a7f0b427b69d", "at": "20:30:31.064", "times": 1}]
+[20:30:46] INFO terminal | [69176, "--sandbox read-only --ask-for-approval never resume", ["plan", "skip_all"], [["agent"]]]
+[20:30:46] PASS 4 Codex terminal, Plan on: it opens read-only | ["read-only", "--sandbox read-only --ask-for-approval never resume"]
+[20:30:57] PASS 4 Codex terminal, Plan off: the terminal stays open and is not replaced | [[69176], []]
+[20:31:14] PASS 4 Codex terminal, Plan off: /init reaches that terminal one time | [[69176, "Create or improve the AGENTS.md for this project. Inspect the repository first, "]]
+[20:31:41] the page is not up, once more
+[20:32:04] the page is not up, once more
+[20:32:26] the page is not up, once more
+[20:33:18] PASS 4 Codex terminal, Plan off: the browser annotation reaches that terminal one time | [[69176, "Create or improve the AGENTS.md for this project. Inspect the repository first, preserve useful existing instructions, and document only durable commands, conventions, and verification steps that future coding agents need."], [69176, "Address these browser annotations on http://127.0.0.1:8464/. Keep the requested scope narrow.\n\n1. [data-halv-annotation-id=\"ace86c653b5413adb\"] (body)\n   Visible text: QA464 page Save order\n   Comment: QA464 annotation: make this bigger\n   Viewport rect: x=8, y=43, width=964, height=226"]]
+[20:33:18] PASS 4 Codex terminal: still one terminal process, never stopped | [[69176], []]
+[20:33:20] ===== 5 Claude queue
+[20:33:22] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490002, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000050", "Queued", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000050", "00000464-0000-4000-8000-000000000050", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:33:22] open: 0 
+[20:33:32] start pid 75130 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:34:02] PASS 5 Claude Full access: the second message waits in the queue | {"queue": ["QA464-Q2"], "box": "", "held": false, "running": true}
+[20:34:10] PASS 5 Claude Full access: the message was still in the queue when Plan went on | []
+[20:34:56] PASS 5 Claude Full access: the first turn had full access | "--dangerously-skip-permissions"
+[20:34:56] PASS 5 Claude Full access: the queued message, sent after Plan went on, runs read-only and one time | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume ef8bde9a-6d98-44c9-839d-ee1c2d45b792", {"pid": 76337, "session": "ef8bde9a-6d98-44c9-839d-ee1c2d45b792", "at": "20:33:50.587"}, [{"pid": 78639, "session": "ef8bde9a-6d98-44c9-839d-ee1c2d45b792", "at": "20:34:51.654"}]]
+[20:34:58] ===== 5 Codex queue
+[20:34:59] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490099, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000050", "Queued", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000050", "00000464-0000-4000-8000-000000000050", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:35:00] open: 0 
+[20:35:10] start pid 78810 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:35:38] PASS 5 Codex Full access: the second message waits in the queue | {"queue": ["QA464-Q2"], "box": "", "held": false, "running": true}
+[20:35:46] PASS 5 Codex Full access: the message was still in the queue when Plan went on | []
+[20:36:33] PASS 5 Codex Full access: the first turn had full access | "--yolo app-server"
+[20:36:33] PASS 5 Codex Full access: the queued message, sent after Plan went on, runs read-only and one time | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 79871, "session": "9571228e-acdb-4e06-bb99-2aa27d9a4364", "at": "20:35:27.684"}, [{"pid": 82358, "session": "9571228e-acdb-4e06-bb99-2aa27d9a4364", "at": "20:36:28.217"}]]
+[20:36:34] ===== 5 Kimi queue
+[20:36:36] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490196, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000050", "Queued", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000050", "00000464-0000-4000-8000-000000000050", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 1, 1, 99]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:36:36] open: 0 
+[20:36:46] start pid 82404 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:37:16] PASS 5 Kimi Full access: the second message waits in the queue | {"queue": ["QA464-Q2"], "box": "", "held": false, "running": true}
+[20:37:23] PASS 5 Kimi Full access: the message was still in the queue when Plan went on | []
+[20:38:14] PASS 5 Kimi Full access: the queued message, sent after Plan went on, is refused with the text, and it is not lost | [{"queue": ["QA464-Q2"], "box": "", "held": false, "running": false}, "", true, []]
+[20:38:16] ===== 6 Gemini
+[20:38:17] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490297, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000060", "Start", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000060", "00000464-0000-4000-8000-000000000060", null, null, null, 0, 1, 100]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:38:18] open: 0 
+[20:38:27] start pid 86580 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:38:31] press AXPopUpButton | New tab | 0
+[20:38:32] press AXMenuItem | Gemini | 0
+[20:38:40] INFO Gemini before Plan | ""
+[20:38:47] INFO rows | [["QA2965-FIRST", "chat", "default"], ["Start", "chat", "default"], ["New conversation", "agent", "plan"]]
+[20:38:58] PASS 6 Gemini, Plan on: a new terminal opens in plan mode | "--approval-mode plan"
+[20:39:00] ===== 6 Antigravity
+[20:39:02] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490342, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000060", "Start", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000060", "00000464-0000-4000-8000-000000000060", null, null, null, 0, 1, 100]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:39:02] open: 0 
+[20:39:11] start pid 88408 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:39:15] press AXPopUpButton | New tab | 0
+[20:39:16] press AXMenuItem | Antigravity | 0
+[20:39:24] INFO Antigravity before Plan | "20:39:17 terminal 88993 []"
+[20:39:31] INFO rows | [["QA2965-FIRST", "chat", "default"], ["Start", "chat", "default"], ["New conversation", "agent", "plan"]]
+[20:39:43] PASS 6 Antigravity, Plan on: a new terminal opens in plan mode | "20:39:36 terminal 89850 ['--mode=plan']"
+[20:39:44] ===== 1 and 2 Claude chat
+[20:39:46] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490386, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000001", "Claude Ask", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000002", "Claude Auto", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000003", "Claude Full access", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000001", "00000464-0000-4000-8000-000000000001", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000002", "00000464-0000-4000-8000-000000000002", null, null, null, 1, 1, 99], ["conversation:00000464-0000-4000-8000-000000000003", "00000464-0000-4000-8000-000000000003", null, null, null, 2, 1, 98], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 3, 1, 97]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:39:46] open: 0 
+[20:39:56] start pid 90224 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:40:08] INFO composer before Plan | ["Agent access: Ask first", ["default", "ask"]]
+[20:40:12] PASS 1 Claude Ask: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "ask"]]
+[20:40:18] PASS 1 Claude Ask, Plan on: Retry runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 91325, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:14.736", "times": 1}]
+[20:40:26] PASS 1 Claude Ask, Plan on: a send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 91325, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:24.194", "times": 1}]
+[20:40:39] PASS 2 Claude Ask, Plan off: the next send has the saved access | ["ask", "--permission-mode default --resume 1de0b48f-1366-4c93-b47c-884c84756e9d", {"pid": 92243, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:36.250", "times": 1}, "Agent access: Ask first"]
+[20:40:39] PASS 2 Claude Ask, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 91325, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:24.194", "times": 1}, {"pid": 92243, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:36.250", "times": 1}, []]
+[20:40:51] PASS 2 Claude Ask, Plan on again: the next send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume 1de0b48f-1366-4c93-b47c-884c84756e9d", {"pid": 92702, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:49.048", "times": 1}]
+[20:40:51] PASS 2 Claude Ask, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 92243, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:36.250", "times": 1}, {"pid": 92702, "session": "1de0b48f-1366-4c93-b47c-884c84756e9d", "at": "20:40:49.048", "times": 1}]
+[20:40:51] PASS 2 Claude Ask: each message reached the CLI one time | [1, 1, 1, 1]
+[20:41:00] INFO composer before Plan | ["Agent access: Auto", ["default", "on_request"]]
+[20:41:04] PASS 1 Claude Auto: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "on_request"]]
+[20:41:10] PASS 1 Claude Auto, Plan on: Retry runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 93336, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:06.573", "times": 1}]
+[20:41:18] PASS 1 Claude Auto, Plan on: a send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 93336, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:16.152", "times": 1}]
+[20:41:30] PASS 2 Claude Auto, Plan off: the next send has the saved access | ["auto", "--permission-mode auto --resume 9ae2adc8-2320-4f2d-8c2c-76f13d0af194", {"pid": 94171, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:28.294", "times": 1}, "Agent access: Auto"]
+[20:41:30] PASS 2 Claude Auto, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 93336, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:16.152", "times": 1}, {"pid": 94171, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:28.294", "times": 1}, []]
+[20:41:43] PASS 2 Claude Auto, Plan on again: the next send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume 9ae2adc8-2320-4f2d-8c2c-76f13d0af194", {"pid": 94709, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:40.524", "times": 1}]
+[20:41:43] PASS 2 Claude Auto, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 94171, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:28.294", "times": 1}, {"pid": 94709, "session": "9ae2adc8-2320-4f2d-8c2c-76f13d0af194", "at": "20:41:40.524", "times": 1}]
+[20:41:43] PASS 2 Claude Auto: each message reached the CLI one time | [1, 1, 1, 1]
+[20:41:52] INFO composer before Plan | ["Agent access: Full access", ["default", "skip_all"]]
+[20:41:56] PASS 1 Claude Full access: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "skip_all"]]
+[20:42:02] PASS 1 Claude Full access, Plan on: Retry runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 95516, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:41:58.070", "times": 1}]
+[20:42:10] PASS 1 Claude Full access, Plan on: a send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode", {"pid": 95516, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:07.897", "times": 1}]
+[20:42:22] PASS 2 Claude Full access, Plan off: the next send has the saved access | ["full", "--dangerously-skip-permissions --resume 0e252da7-07d4-4569-891e-bf8c37e103b5", {"pid": 96422, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:20.066", "times": 1}, "Agent access: Full access"]
+[20:42:22] PASS 2 Claude Full access, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 95516, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:07.897", "times": 1}, {"pid": 96422, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:20.066", "times": 1}, []]
+[20:42:34] PASS 2 Claude Full access, Plan on again: the next send runs read-only | ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume 0e252da7-07d4-4569-891e-bf8c37e103b5", {"pid": 96880, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:32.146", "times": 1}]
+[20:42:34] PASS 2 Claude Full access, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 96422, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:20.066", "times": 1}, {"pid": 96880, "session": "0e252da7-07d4-4569-891e-bf8c37e103b5", "at": "20:42:32.146", "times": 1}]
+[20:42:34] PASS 2 Claude Full access: each message reached the CLI one time | [1, 1, 1, 1]
+[20:42:36] ===== 1 and 2 Codex chat
+[20:42:38] INFO database before the start | {"conversations": [["4c3557b4-2982-4c1c-923d-680237bc9dca", "QA2965-FIRST", 1798490558, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000001", "Codex Ask", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000002", "Codex Auto", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000003", "Codex Full access", null, 1, "primary-1", 2], ["00000464-0000-4000-8000-000000000099", "Other", null, 1, "primary-1", 2]], "tabs": [["conversation:00000464-0000-4000-8000-000000000001", "00000464-0000-4000-8000-000000000001", null, null, null, 0, 1, 100], ["conversation:00000464-0000-4000-8000-000000000002", "00000464-0000-4000-8000-000000000002", null, null, null, 1, 1, 99], ["conversation:00000464-0000-4000-8000-000000000003", "00000464-0000-4000-8000-000000000003", null, null, null, 2, 1, 98], ["conversation:00000464-0000-4000-8000-000000000099", "00000464-0000-4000-8000-000000000099", null, null, null, 3, 1, 97]], "types": {"id": "text", "title": "text", "model": "text", "created_at": "text", "updated_at": "text", "goal": "null", "project_id": "integer", "agent_mode": "integer", "title_source": "text", "title_generation_attempted": "integer", "workspace_id": "text", "workflow_mode": "text", "associated_worktree_id": "null", "approval_policy_override": "text", "archived_at": "null", "memories_mode": "null", "fast_mode": "integer", "credential_profile_id": "null", "agent_backend": "text", "agent_session_model": "text", "mode": "text", "pinned": "integer", "draft": "text", "draft_only": "integer", "draft_revision": "integer", "subscription_account_id": "null", "subscription_read_only": "integer"}}
+[20:42:38] open: 0 
+[20:42:48] start pid 97108 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[20:43:01] INFO composer before Plan | ["Agent access: Ask first", ["default", "ask"]]
+[20:43:05] PASS 1 Codex Ask: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "ask"]]
+[20:43:11] PASS 1 Codex Ask, Plan on: Retry runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 98388, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:06.751", "times": 1}]
+[20:43:18] PASS 1 Codex Ask, Plan on: a send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 98388, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:16.393", "times": 1}]
+[20:43:31] PASS 2 Codex Ask, Plan off: the next send has the saved access | ["ask", "--sandbox workspace-write --ask-for-approval on-request app-server", {"pid": 98965, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:28.380", "times": 1}, "Agent access: Ask first"]
+[20:43:31] PASS 2 Codex Ask, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 98388, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:16.393", "times": 1}, {"pid": 98965, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:28.380", "times": 1}, []]
+[20:43:42] PASS 2 Codex Ask, Plan on again: the next send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 99490, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:40.497", "times": 1}]
+[20:43:42] PASS 2 Codex Ask, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 98965, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:28.380", "times": 1}, {"pid": 99490, "session": "eeedfd0c-55db-4c9c-acb1-b2a061cb2e45", "at": "20:43:40.497", "times": 1}]
+[20:43:42] PASS 2 Codex Ask: each message reached the CLI one time | [1, 1, 1, 1]
+[20:43:51] INFO composer before Plan | ["Agent access: Auto", ["default", "on_request"]]
+[20:43:55] PASS 1 Codex Auto: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "on_request"]]
+[20:44:01] PASS 1 Codex Auto, Plan on: Retry runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 807, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:43:57.423", "times": 1}]
+[20:44:09] PASS 1 Codex Auto, Plan on: a send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 807, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:06.891", "times": 1}]
+[20:44:21] PASS 2 Codex Auto, Plan off: the next send has the saved access | ["auto", "--sandbox workspace-write --ask-for-approval on-request approvals_reviewer=\"auto_review\" app-server", {"pid": 1759, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:19.037", "times": 1}, "Agent access: Auto"]
+[20:44:21] PASS 2 Codex Auto, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 807, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:06.891", "times": 1}, {"pid": 1759, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:19.037", "times": 1}, []]
+[20:44:33] PASS 2 Codex Auto, Plan on again: the next send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 2216, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:31.069", "times": 1}]
+[20:44:33] PASS 2 Codex Auto, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 1759, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:19.037", "times": 1}, {"pid": 2216, "session": "0b2be471-6f9d-444f-84bc-a422bf48f1b5", "at": "20:44:31.069", "times": 1}]
+[20:44:33] PASS 2 Codex Auto: each message reached the CLI one time | [1, 1, 1, 1]
+[20:44:42] INFO composer before Plan | ["Agent access: Full access", ["default", "skip_all"]]
+[20:44:46] PASS 1 Codex Full access: the composer shows Plan mode, the saved access does not change | ["Workflow and access: Plan · read-only", ["plan", "skip_all"]]
+[20:44:52] PASS 1 Codex Full access, Plan on: Retry runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 2714, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:44:48.012", "times": 1}]
+[20:45:00] PASS 1 Codex Full access, Plan on: a send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 2714, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:44:57.832", "times": 1}]
+[20:45:12] PASS 2 Codex Full access, Plan off: the next send has the saved access | ["full", "--yolo app-server", {"pid": 3698, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:45:10.169", "times": 1}, "Agent access: Full access"]
+[20:45:12] PASS 2 Codex Full access, Plan off: it is a new process with the same history, and the Plan process ended | [{"pid": 2714, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:44:57.832", "times": 1}, {"pid": 3698, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:45:10.169", "times": 1}, []]
+[20:45:24] PASS 2 Codex Full access, Plan on again: the next send runs read-only | ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 4155, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:45:22.388", "times": 1}]
+[20:45:24] PASS 2 Codex Full access, Plan on again: a new process with the same history, and the one with write access ended | [{"pid": 3698, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:45:10.169", "times": 1}, {"pid": 4155, "session": "030d45c2-6627-4095-bf2e-e685fdc811db", "at": "20:45:22.388", "times": 1}]
+[20:45:24] PASS 2 Codex Full access: each message reached the CLI one time | [1, 1, 1, 1]
+[20:45:26] PASS no crash report of Halv | []
+SUMMARY
+  INFO app
+  PASS Command-Q ends the app
+  INFO template row
+  INFO database before the start
+  PASS 3 Kimi, Plan on: the refusal is on the screen
+  PASS 3 Kimi: the message returns to the field
+  PASS 3 Kimi: the message is not in the history
+  PASS 3 Kimi: the CLI got no prompt
+  PASS 3 Kimi, Retry in Plan: refused, and the old answer stays in the history and on the screen
+  PASS 3 Kimi, Retry in Plan: the CLI got no prompt
+  PASS 3 Kimi, Plan off: the send works with the saved access
+  INFO database before the start
+  INFO chat turn
+  INFO terminal
+  PASS 4 Claude terminal, Plan on: it opens read-only
+  PASS 4 Claude terminal, Plan off: the terminal stays open and is not replaced
+  PASS 4 Claude terminal, Plan off: /init reaches that terminal one time
+  PASS 4 Claude terminal, Plan off: the browser annotation reaches that terminal one time
+  PASS 4 Claude terminal: still one terminal process, never stopped
+  INFO database before the start
+  INFO chat turn
+  INFO terminal
+  PASS 4 Codex terminal, Plan on: it opens read-only
+  PASS 4 Codex terminal, Plan off: the terminal stays open and is not replaced
+  PASS 4 Codex terminal, Plan off: /init reaches that terminal one time
+  PASS 4 Codex terminal, Plan off: the browser annotation reaches that terminal one time
+  PASS 4 Codex terminal: still one terminal process, never stopped
+  INFO database before the start
+  PASS 5 Claude Full access: the second message waits in the queue
+  PASS 5 Claude Full access: the message was still in the queue when Plan went on
+  PASS 5 Claude Full access: the first turn had full access
+  PASS 5 Claude Full access: the queued message, sent after Plan went on, runs read-only and one time
+  INFO database before the start
+  PASS 5 Codex Full access: the second message waits in the queue
+  PASS 5 Codex Full access: the message was still in the queue when Plan went on
+  PASS 5 Codex Full access: the first turn had full access
+  PASS 5 Codex Full access: the queued message, sent after Plan went on, runs read-only and one time
+  INFO database before the start
+  PASS 5 Kimi Full access: the second message waits in the queue
+  PASS 5 Kimi Full access: the message was still in the queue when Plan went on
+  PASS 5 Kimi Full access: the queued message, sent after Plan went on, is refused with the text, and it is not lost
+  INFO database before the start
+  INFO Gemini before Plan
+  INFO rows
+  PASS 6 Gemini, Plan on: a new terminal opens in plan mode
+  INFO database before the start
+  INFO Antigravity before Plan
+  INFO rows
+  PASS 6 Antigravity, Plan on: a new terminal opens in plan mode
+  INFO database before the start
+  INFO composer before Plan
+  PASS 1 Claude Ask: the composer shows Plan mode, the saved access does not change
+  PASS 1 Claude Ask, Plan on: Retry runs read-only
+  PASS 1 Claude Ask, Plan on: a send runs read-only
+  PASS 2 Claude Ask, Plan off: the next send has the saved access
+  PASS 2 Claude Ask, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Claude Ask, Plan on again: the next send runs read-only
+  PASS 2 Claude Ask, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Claude Ask: each message reached the CLI one time
+  INFO composer before Plan
+  PASS 1 Claude Auto: the composer shows Plan mode, the saved access does not change
+  PASS 1 Claude Auto, Plan on: Retry runs read-only
+  PASS 1 Claude Auto, Plan on: a send runs read-only
+  PASS 2 Claude Auto, Plan off: the next send has the saved access
+  PASS 2 Claude Auto, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Claude Auto, Plan on again: the next send runs read-only
+  PASS 2 Claude Auto, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Claude Auto: each message reached the CLI one time
+  INFO composer before Plan
+  PASS 1 Claude Full access: the composer shows Plan mode, the saved access does not change
+  PASS 1 Claude Full access, Plan on: Retry runs read-only
+  PASS 1 Claude Full access, Plan on: a send runs read-only
+  PASS 2 Claude Full access, Plan off: the next send has the saved access
+  PASS 2 Claude Full access, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Claude Full access, Plan on again: the next send runs read-only
+  PASS 2 Claude Full access, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Claude Full access: each message reached the CLI one time
+  INFO database before the start
+  INFO composer before Plan
+  PASS 1 Codex Ask: the composer shows Plan mode, the saved access does not change
+  PASS 1 Codex Ask, Plan on: Retry runs read-only
+  PASS 1 Codex Ask, Plan on: a send runs read-only
+  PASS 2 Codex Ask, Plan off: the next send has the saved access
+  PASS 2 Codex Ask, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Codex Ask, Plan on again: the next send runs read-only
+  PASS 2 Codex Ask, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Codex Ask: each message reached the CLI one time
+  INFO composer before Plan
+  PASS 1 Codex Auto: the composer shows Plan mode, the saved access does not change
+  PASS 1 Codex Auto, Plan on: Retry runs read-only
+  PASS 1 Codex Auto, Plan on: a send runs read-only
+  PASS 2 Codex Auto, Plan off: the next send has the saved access
+  PASS 2 Codex Auto, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Codex Auto, Plan on again: the next send runs read-only
+  PASS 2 Codex Auto, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Codex Auto: each message reached the CLI one time
+  INFO composer before Plan
+  PASS 1 Codex Full access: the composer shows Plan mode, the saved access does not change
+  PASS 1 Codex Full access, Plan on: Retry runs read-only
+  PASS 1 Codex Full access, Plan on: a send runs read-only
+  PASS 2 Codex Full access, Plan off: the next send has the saved access
+  PASS 2 Codex Full access, Plan off: it is a new process with the same history, and the Plan process ended
+  PASS 2 Codex Full access, Plan on again: the next send runs read-only
+  PASS 2 Codex Full access, Plan on again: a new process with the same history, and the one with write access ended
+  PASS 2 Codex Full access: each message reached the CLI one time
+  PASS no crash report of Halv
+RESULT: 80 pass, 0 fail 
