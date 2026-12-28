@@ -13,10 +13,10 @@ def rd(name, default=None):
     except Exception: return default
 a = sys.argv[1:]
 note("argv=" + json.dumps(a)[:20000])
-if a[:1] == ["--version"]: print("2.1.100 (Claude Code)"); sys.exit(0)
+if a[:1] == ["--version"]: print("2.1.358 (Claude Code)"); sys.exit(0)
 if a[:2] == ["auth", "status"]: print("Logged in (Halv QA fixture)"); sys.exit(0)
 if a[:2] == ["auth", "login"]: sys.exit(1)
-if "--print" not in a and "-p" not in a: print("QA fixture: interactive not supported"); sys.exit(0)
+if "--print" not in a and "-p" not in a: exec(open(os.path.join(HOME, ".qa/tui.py")).read()); tui("claude", a, note)
 if "stream-json" not in a: print("Halv QA fixture"); sys.exit(0)
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4())
 model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
@@ -39,9 +39,10 @@ def lines(timeout):
         chunk = os.read(sys.stdin.fileno(), 65536).decode()
         if not chunk: note("stdin closed"); sys.exit(0)
         buf += chunk
+MODELS = [{"value": "sonnet", "resolvedModel": "claude-sonnet-4-5", "displayName": "Sonnet 4.5", "description": "Sonnet 4.5 · QA fixture", "supportedEffortLevels": ["medium", "high"]}]
 def ctl(m):
     note("control_request " + json.dumps(m)[:200])
-    out({"type": "control_response", "response": {"subtype": "success", "request_id": m.get("request_id"), "response": {}}})
+    out({"type": "control_response", "response": {"subtype": "success", "request_id": m.get("request_id"), "response": {"models": MODELS} if (m.get("request") or {}).get("subtype") == "initialize" else {}}})
     return (m.get("request") or {}).get("subtype")
 def result_ok(n, d, text=None):
     out({"type": "result", "subtype": "success", "is_error": False, "result": text or "QA fixture answer #%d" % n, "session_id": sid, "num_turns": 1, "duration_ms": int(d * 1000), "total_cost_usd": 0.0, "usage": {"input_tokens": 10, "output_tokens": 5}})

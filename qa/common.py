@@ -23,7 +23,7 @@ def run(fn, *args):
 
 def finish(control=False):
     for d in os.listdir("/tmp/h409") if os.path.isdir("/tmp/h409") else []:
-        for f in ("claude-fixture.log", ".qa/agy.log"):
+        for f in ("claude-fixture.log", "codex-fixture.log", "kimi-fixture.log", "gemini-fixture.log", ".qa/agy.log"):
             p = "/tmp/h409/%s/%s" % (d, f)
             if os.path.exists(p) and os.path.isdir(OUT + "/" + d): shutil.copy(p, OUT + "/" + d + "/" + os.path.basename(f))
     say("SUMMARY", sum(ok for _, ok in RESULTS), "of", len(RESULTS), "checks passed", "(control build)" if control else "")
