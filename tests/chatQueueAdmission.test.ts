@@ -1302,8 +1302,9 @@ for (const place of ["app", "backend"] as const) {
 
       const before = app.calls.length;
       app.workspace.result = Promise.resolve(null);
-      void handlers.sendMessage("TYPED", "a", { clearComposerDraft: true });
-      for (let turn = 0; turn < 50 && app.calls.length === before; turn += 1) await flush();
+      // The send saves the queue first. `flush` does not wait for that write.
+      await handlers.sendMessage("TYPED", "a", { clearComposerDraft: true });
+      await flush();
       assert.deepEqual(app.calls.slice(before).map((call) => call.text), ["FIRST"]);
       assert.deepEqual(queued(), ["FIRST", "TYPED"]);
     });
