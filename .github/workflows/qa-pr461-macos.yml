@@ -26,8 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, control: 1, arch: arm64, runner: macos-15, sha: 1d887f8ea65d3ea69a261064d12c23bee1a12a9c }
-          - { build: after, control: 0, arch: arm64, runner: macos-15, sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5 }
+          - { build: after-14, control: 0, arch: arm64, runner: macos-14, sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5 }
+          - { build: after-15, control: 0, arch: arm64, runner: macos-15, sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5 }
+          - { build: after-26, control: 0, arch: arm64, runner: macos-26, sha: 0b5c790e1ff03669f2ab631dca79aaad86f28aa5 }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
