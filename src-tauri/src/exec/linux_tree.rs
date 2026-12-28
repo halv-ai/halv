@@ -264,11 +264,23 @@ mod tests {
         assert_eq!((process.state, process.ppid, process.pgid), ('S', 7, 42));
     }
 
-    /// The shell waits for the last of many children. A kill that takes the
-    /// children one by one lets the shell see that end and exit normally.
+    /// The root waits for its last child and then exits normally. The children
+    /// that ended before make a kill of one process at a time slow, so the root
+    /// has the time to exit before its own turn.
     #[test]
-    fn a_terminated_shell_reports_the_signal_and_not_the_end_of_its_child() {
-        let script = "i=0; while [ $i -lt 300 ]; do sleep 60 & i=$((i+1)); done; echo $!; wait $!";
+    fn a_terminated_command_reports_the_signal_and_not_the_end_of_its_child() {
+        let script = r#"exec perl -MPOSIX -e '
+            for (1 .. 2000) {
+                my $ended = fork() // die;
+                POSIX::_exit(0) if $ended == 0;
+            }
+            my $last = fork() // die;
+            if ($last == 0) { sleep 60; POSIX::_exit(0); }
+            $| = 1;
+            print "$last\n";
+            waitpid($last, 0);
+            POSIX::_exit(0);
+        '"#;
         let (mut child, root, _) = start(script, 1);
         root.terminate();
         let status = child.wait().unwrap();

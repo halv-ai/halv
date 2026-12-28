@@ -57,24 +57,3 @@ jobs:
             done
           done
           tail -n 15 ../new-*.log || true
-      - name: Measure with each order
-        working-directory: src-tauri
-        run: |
-          bin=$(cat ../test-binary)
-          test=agent_sessions::acp::tests::ending_the_session_kills_running_terminals
-          for order in old new; do
-            if [ $order = old ]; then export QA_OLD_ORDER=1; else unset QA_OLD_ORDER; fi
-            for load in 0 4 16; do
-              pids=
-              for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
-              failed=0; : > ../events.txt
-              for i in $(seq 1000); do
-                timeout 60 "$bin" --exact "$test" --nocapture > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../failed-$order.log; }
-                grep -oE 'exit_code: [^,]*, signal: [^,]*' ../one.log >> ../events.txt || echo "no event" >> ../events.txt
-              done
-              for pid in $pids; do kill "$pid"; done
-              echo "QA3867 SUMMARY order=$order load=$load rounds=1000 failed=$failed"
-              sort ../events.txt | uniq -c | sed 's/^/QA3867 event /'
-            done
-          done
-          cat ../failed-*.log || true
