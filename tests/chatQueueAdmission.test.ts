@@ -1302,8 +1302,11 @@ for (const place of ["app", "backend"] as const) {
 
       const before = app.calls.length;
       app.workspace.result = Promise.resolve(null);
+      void handlers.sendMessage("TYPED", "a", { clearComposerDraft: true });
       // The send saves the queue first. `flush` does not wait for that write.
-      await handlers.sendMessage("TYPED", "a", { clearComposerDraft: true });
+      const deadline = Date.now() + 5_000;
+      while (app.calls.length === before && Date.now() < deadline) await setImmediate();
+      assert.ok(app.calls.length > before, "the next send did not send the stopped message within 5 seconds");
       await flush();
       assert.deepEqual(app.calls.slice(before).map((call) => call.text), ["FIRST"]);
       assert.deepEqual(queued(), ["FIRST", "TYPED"]);
