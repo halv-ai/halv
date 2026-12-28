@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useT, type Translate } from "../i18n/runtime";
+import { holdForSend } from "../sendReceipt";
 import {
   subagentActivities,
   type SubagentActivityStatus,
@@ -166,8 +167,9 @@ export function SubagentActivityPanel({
                       }
                       setMessagePending(true);
                       setMessageError(null);
+                      const receipt = holdForSend({ discard: () => setMessageDraft("") });
                       void onSendMessage(agent.agentId, message)
-                        .then(() => setMessageDraft(""))
+                        .then(receipt.stored)
                         .catch((error) =>
                           setMessageError(
                             error instanceof Error ? error.message : String(error),

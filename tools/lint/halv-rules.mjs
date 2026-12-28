@@ -1,3 +1,5 @@
+import { sendKeepsText } from "./send-keeps-text-rule.mjs";
+
 // Local lint rules of Halv. They turn a mistake that review or QA rejected
 // more than once into an error that names the fix.
 
@@ -238,5 +240,6 @@ export default {
     "held-activation-key": heldActivationKey,
     "dialog-key-guard": dialogKeyGuard,
     "shortcut-resolver": shortcutResolver,
+    "send-keeps-text": sendKeepsText,
   },
 };

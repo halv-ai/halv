@@ -15,6 +15,7 @@ import {
   formatReviewMessage, pendingInTargetOrder, reviewCommentKey, reviewCommentStore, reviewFeedback,
   turnReviewScope,
 } from "../reviewComments";
+import { holdForSend } from "../sendReceipt";
 import { reviewRows } from "../reviewRows";
 import { diffRuns, turnDiffCounts, type DiffCounts, type DiffRun } from "../diffRuns";
 import { CommandOutput, CommandText, CommandTime } from "./CommandDetails";
@@ -2411,12 +2412,17 @@ function TurnDiffGroup({
     });
     setSending(true);
     setFailed(false);
+    const receipt = holdForSend({
+      discard() {
+        reviewCommentStore.clearSent(Object.fromEntries(pending));
+        setSelectedLine(null);
+      },
+    });
     try {
       const subject = t("turn {id}", { id: turnDiff.turnId });
       const sent = await onSend(conversationId, formatReviewMessage(subject, feedback, t));
       if (sent) {
-        reviewCommentStore.clearSent(Object.fromEntries(pending));
-        setSelectedLine(null);
+        receipt.stored();
       } else {
         setFailed(true);
       }
