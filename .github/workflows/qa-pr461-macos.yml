@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr461-macos
+  group: qa-pr461-macos-head
   cancel-in-progress: false
 
 env:
