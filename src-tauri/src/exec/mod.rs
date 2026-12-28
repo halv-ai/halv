@@ -3378,6 +3378,117 @@ pub(crate) struct ProcessFamily {
     tree: Option<process_tree::ProcessTree>,
     #[cfg(windows)]
     job: std::os::windows::io::OwnedHandle,
+    /// The processes that `terminate` found in the job.
+    #[cfg(windows)]
+    ending: Mutex<Vec<std::os::windows::io::OwnedHandle>>,
+}
+
+/// Every process of the job dies with its handle. `most_processes` stops the
+/// processes of the job from starting more than that.
+#[cfg(windows)]
+fn limit_job(
+    job: &std::os::windows::io::OwnedHandle,
+    most_processes: Option<u32>,
+) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if let Some(most) = most_processes {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = most;
+    }
+    // SAFETY: the job handle is open, and `limits` lives for the call.
+    let configured = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    };
+    if configured == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Handles to wait for the processes that are in the job now.
+#[cfg(windows)]
+fn job_processes(
+    job: &std::os::windows::io::OwnedHandle,
+) -> Vec<std::os::windows::io::OwnedHandle> {
+    use std::{
+        mem,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::ERROR_MORE_DATA,
+        System::{
+            JobObjects::{
+                IsProcessInJob, JobObjectBasicProcessIdList, QueryInformationJobObject,
+                JOBOBJECT_BASIC_PROCESS_ID_LIST,
+            },
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE},
+        },
+    };
+
+    let header =
+        mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / mem::size_of::<usize>();
+    let mut room = 64;
+    let ids = loop {
+        let mut buffer = vec![0usize; header + room];
+        // SAFETY: `buffer` has the alignment of the list and the size given,
+        // and it lives for the call.
+        let listed = unsafe {
+            QueryInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectBasicProcessIdList,
+                buffer.as_mut_ptr().cast(),
+                mem::size_of_val(buffer.as_slice()) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        let error = io::Error::last_os_error();
+        // SAFETY: `buffer` is larger than the list header, which any bytes fill.
+        let list = unsafe { &*buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+        if listed != 0 {
+            let count = list.NumberOfProcessIdsInList as usize;
+            break buffer[header..]
+                .iter()
+                .take(count)
+                .copied()
+                .collect::<Vec<_>>();
+        }
+        if error.raw_os_error() != Some(ERROR_MORE_DATA as i32) {
+            return Vec::new();
+        }
+        room = (list.NumberOfAssignedProcesses as usize).max(room) * 2;
+    };
+    ids.into_iter()
+        .filter_map(|id| {
+            let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+            // SAFETY: the call takes no pointers.
+            let raw = unsafe { OpenProcess(access, 0, id as u32) };
+            if raw.is_null() {
+                return None;
+            }
+            // SAFETY: `raw` is a new handle that nothing else closes.
+            let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+            // The id may belong to another process by now.
+            let mut in_job = 0;
+            // SAFETY: both handles are open, and `in_job` lives for the call.
+            let known = unsafe {
+                IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut in_job)
+            };
+            (known != 0 && in_job != 0).then_some(process)
+        })
+        .collect()
 }
 
 impl ProcessFamily {
@@ -3394,14 +3505,9 @@ impl ProcessFamily {
 
         #[cfg(windows)]
         {
-            use std::{
-                mem,
-                os::windows::io::{AsRawHandle, FromRawHandle},
-            };
+            use std::os::windows::io::{AsRawHandle, FromRawHandle};
             use windows_sys::Win32::System::JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-                SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                AssignProcessToJobObject, CreateJobObjectW,
             };
 
             let raw_job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -3409,25 +3515,16 @@ impl ProcessFamily {
                 return Err(io::Error::last_os_error());
             }
             let job = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw_job) };
-            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let configured = unsafe {
-                SetInformationJobObject(
-                    job.as_raw_handle(),
-                    JobObjectExtendedLimitInformation,
-                    &limits as *const _ as *const std::ffi::c_void,
-                    mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                )
-            };
-            if configured == 0 {
-                return Err(io::Error::last_os_error());
-            }
+            limit_job(&job, None)?;
             let assigned =
                 unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
             if assigned == 0 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self { job })
+            Ok(Self {
+                job,
+                ending: Mutex::default(),
+            })
         }
 
         #[cfg(target_os = "macos")]
@@ -3461,10 +3558,39 @@ impl ProcessFamily {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::System::JobObjects::TerminateJobObject;
 
+            // The job drops a process from its list and its count when the
+            // process starts to end, so the handles must come first. With no
+            // new processes in between, the list is complete.
+            let mut ending = self.ending.lock().unwrap();
+            let _ = limit_job(&self.job, Some(1));
+            ending.extend(job_processes(&self.job));
             unsafe {
                 let _ = TerminateJobObject(self.job.as_raw_handle(), 1);
             }
         }
+    }
+
+    /// Waits up to `timeout` for the processes that `terminate` stopped. On
+    /// Windows a process holds its working folder until its end, some time
+    /// after the call that stops it. Other systems let a folder in use go.
+    pub(crate) fn wait_for_end(&self, timeout: Duration) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+            let ending = std::mem::take(&mut *self.ending.lock().unwrap());
+            let deadline = Instant::now() + timeout;
+            for process in ending {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let millis = u32::try_from(left.as_millis()).unwrap_or(u32::MAX - 1);
+                // SAFETY: the handle is open for the call.
+                let _ = unsafe { WaitForSingleObject(process.as_raw_handle(), millis) };
+            }
+        }
+
+        #[cfg(not(windows))]
+        let _ = timeout;
     }
 }
 
@@ -9481,5 +9607,40 @@ mod windows_path_tests {
 
         let _ = std::fs::remove_dir(&root);
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_wait_covers_every_process_of_a_terminated_job() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject,
+        };
+
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/D", "/C", "ping -n 31 127.0.0.1 >nul"])
+            .stdin(Stdio::null());
+        crate::process::hide_console(&mut command);
+        let mut child = command.spawn().unwrap();
+        let family = ProcessFamily::for_agent(&child).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let processes = loop {
+            let processes = job_processes(&family.job);
+            if processes.len() > 1 {
+                break processes;
+            }
+            assert!(Instant::now() < deadline, "the job has one process");
+            thread::sleep(Duration::from_millis(5));
+        };
+        limit_job(&family.job, Some(1)).expect("a job with more processes takes the limit");
+        family.terminate();
+        assert!(family.ending.lock().unwrap().len() >= processes.len());
+        family.wait_for_end(Duration::from_secs(10));
+        for process in &processes {
+            let state = unsafe { WaitForSingleObject(process.as_raw_handle(), 0) };
+            assert_eq!(state, WAIT_OBJECT_0, "a process outlived the wait");
+        }
+        child.wait().unwrap();
     }
 }
