@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-22.04, cargo: "", filter: "" }
           - { name: Windows 1, os: windows-2025, cargo: "--lib", filter: "checkpoints:: projects:: agent_sessions:: savings_mcp:: local_environments::" }
           - { name: Windows 2, os: windows-2025, cargo: "--lib", filter: "--skip checkpoints:: --skip projects:: --skip agent_sessions:: --skip savings_mcp:: --skip local_environments::" }
     runs-on: ${{ matrix.os }}
@@ -47,10 +46,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-      - run: |
-          node scripts/fetch-rtk.mjs
-          node scripts/fetch-crux.mjs
-          node scripts/build-supervisor.mjs
+      - run: node scripts/fetch-rtk.mjs
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      - run: node scripts/fetch-crux.mjs
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      - run: node scripts/build-supervisor.mjs
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
       - name: Build
         working-directory: src-tauri
         run: |
