@@ -19,6 +19,9 @@ pub(super) struct FakeTransport {
     /// What the memory loader returns for every conversation, both for the
     /// first prompt and after the agent starts over without its context.
     pub(super) memories: Option<&'static str>,
+    /// Reads the account from the wallet before a launch, as the desktop
+    /// app does. Most fixtures use account IDs that no wallet has.
+    pub(super) reads_account: bool,
 }
 
 impl Default for FakeTransport {
@@ -30,6 +33,7 @@ impl Default for FakeTransport {
             events: Arc::default(),
             savings: Mutex::new(None),
             memories: None,
+            reads_account: false,
         }
     }
 }

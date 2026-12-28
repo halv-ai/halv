@@ -2373,6 +2373,15 @@ impl ConversationTransport<'_> {
         }
     }
 
+    /// Whether a new launch needs the wallet account of its lane.
+    fn reads_account(&self) -> bool {
+        match self {
+            Self::Desktop { .. } => true,
+            #[cfg(test)]
+            Self::InMemory(fixture) => fixture.reads_account,
+        }
+    }
+
     /// The memories that the first prompt of a conversation carries.
     fn memory_instructions(&self, storage: &Storage, conversation_id: &str) -> Option<String> {
         match self {
@@ -6086,23 +6095,21 @@ impl AgentSessionManager {
                     .then_some(snapshot.cli_session_id)
                     .flatten()
             });
+            if verified_account.is_none() && transport.reads_account() {
+                // The launch reads the account again, but its error cannot
+                // tell a bad account from a failed agent.
+                crate::wallet::session_account(
+                    agent_kind,
+                    lane_kind,
+                    launch.account_id.as_deref(),
+                    None,
+                )
+                .map_err(|error| {
+                    ConversationSendError::NotStarted(actionable_agent_error(agent_kind, error))
+                })?;
+            }
             match &transport {
                 ConversationTransport::Desktop { app, sidecar } => {
-                    if verified_account.is_none() {
-                        // The launch reads the account again, but its error
-                        // cannot tell a bad account from a failed agent.
-                        crate::wallet::session_account(
-                            agent_kind,
-                            lane_kind,
-                            launch.account_id.as_deref(),
-                            None,
-                        )
-                        .map_err(|error| {
-                            ConversationSendError::NotStarted(actionable_agent_error(
-                                agent_kind, error,
-                            ))
-                        })?;
-                    }
                     let session_proxy = if launch.restricts_billing() {
                         None
                     } else {

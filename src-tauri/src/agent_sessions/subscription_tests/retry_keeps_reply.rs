@@ -275,15 +275,32 @@ fn a_retry_that_the_agent_started_replaces_the_old_reply() {
 }
 
 /// Launches that Halv refuses before it starts an agent.
-fn refused_launches() -> [(SessionLane, ConversationLaunch, &'static str); 3] {
+fn refused_launches() -> [(SessionLane, ConversationLaunch, &'static str); 6] {
+    let api_key = |id: &str| SessionLane::ClaudeApiKey {
+        credential: SessionCredential::CredentialProfile {
+            credential_profile_id: id.into(),
+        },
+        base_url: None,
+    };
     [
         (
-            SessionLane::ClaudeApiKey {
-                credential: SessionCredential::CredentialProfile {
-                    credential_profile_id: "deleted-profile".into(),
-                },
-                base_url: None,
+            SessionLane::ClaudeSubscription,
+            ConversationLaunch {
+                handoff_request_id: Some(Uuid::new_v4()),
+                ..Default::default()
             },
+            "requires a fresh session",
+        ),
+        (
+            api_key("any-profile"),
+            ConversationLaunch {
+                subscription_only: true,
+                ..Default::default()
+            },
+            "Subscription-only sends require",
+        ),
+        (
+            api_key("deleted-profile"),
             ConversationLaunch::default(),
             "deleted-profile",
         ),
@@ -305,6 +322,15 @@ fn refused_launches() -> [(SessionLane, ConversationLaunch, &'static str); 3] {
             },
             "refused subscription",
         ),
+        // No wallet has this account.
+        (
+            SessionLane::ClaudeSubscription,
+            ConversationLaunch {
+                account_id: Some("missing-account".into()),
+                ..Default::default()
+            },
+            "Claude Code error: ",
+        ),
     ]
 }
 
@@ -312,7 +338,10 @@ fn refused_launches() -> [(SessionLane, ConversationLaunch, &'static str); 3] {
 fn a_refused_launch_keeps_the_reply_of_a_retry_and_records_a_failed_send() {
     for (lane, launch, expected) in refused_launches() {
         let manager = AgentSessionManager::default();
-        let transport = FakeTransport::default();
+        let transport = FakeTransport {
+            reads_account: true,
+            ..Default::default()
+        };
         *transport.claude_token.lock().unwrap() = None;
         let (storage, conversation) = answered("sonnet");
         let chat = Chat {
