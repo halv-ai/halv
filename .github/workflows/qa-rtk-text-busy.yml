@@ -46,26 +46,16 @@ jobs:
         run: |
           cargo test --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 > /tmp/bin
           cat /tmp/bin; uname -a; nproc
-      - name: Pair in a loop
-        working-directory: src-tauri
-        run: timeout 600 "$(cat /tmp/bin)" --exact exec::tests::qa_3783_pair --nocapture 2>&1 | tee /tmp/pair.log | grep -E "QA3783|left:|right:" | sort | uniq -c
-      - name: Pair and forks in a loop
-        if: always()
-        working-directory: src-tauri
-        run: timeout 600 "$(cat /tmp/bin)" --exact exec::tests::qa_3783_forks --nocapture 2>&1 | tee /tmp/forks.log | grep -E "QA3783|left:|right:" | sort | uniq -c
-      - name: System calls of the failures
-        if: always()
-        working-directory: src-tauri
-        run: |
-          timeout 900 strace -f -qq -o /tmp/strace.log -e trace=execve,openat "$(cat /tmp/bin)" --exact exec::tests::qa_3783_forks --nocapture 2>&1 | grep "QA3783 RESULT" || true
-          grep -c ETXTBSY /tmp/strace.log || true
-          grep ETXTBSY /tmp/strace.log | head -5 || true
       - name: Whole suite, 10 times
-        if: always()
         working-directory: src-tauri
         run: |
+          failed=0
           for round in $(seq 10); do
-            xvfb-run -a "$(cat /tmp/bin)" --skip live_ > "/tmp/suite-$round.log" 2>&1 || true
-            echo "QA3783 SUITE $round: $(grep -E '^test result: .* 0 filtered out' "/tmp/suite-$round.log" | tail -1)"
-            grep -E '^test .* FAILED' "/tmp/suite-$round.log" || true
+            code=0
+            xvfb-run -a "$(cat /tmp/bin)" --skip ::live_ > "/tmp/suite-$round.log" 2>&1 || code=$?
+            echo "QA3783 SUITE $round: exit $code, $(grep -E '^test result: ' "/tmp/suite-$round.log" | tail -1)"
+            grep -E '^test .* FAILED|Text file busy' "/tmp/suite-$round.log" || true
+            if [ "$code" -ne 0 ]; then failed=$((failed + 1)); tail -60 "/tmp/suite-$round.log"; fi
           done
+          echo "QA3783 SUITE TOTAL: $failed of 10 rounds failed"
+          [ "$failed" -eq 0 ]
