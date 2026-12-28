@@ -1886,6 +1886,8 @@ pub(crate) fn crux_path_environment() -> String {
 pub(crate) fn crux_path_environment_from(current: Option<&OsStr>) -> OsString {
     let preferred_path = locate_crux_binary()
         .and_then(|binary| {
+            let binary =
+                crate::exec::program_for_commands(&binary, crux_binary_name()).unwrap_or(binary);
             crate::exec::path_with_preferred_binary(
                 &binary,
                 OsStr::new(crux_binary_name()),
@@ -6084,6 +6086,38 @@ mod tests {
             let launcher_root = crate::exec::launcher_root().expect("tests have a launcher root");
             assert_eq!(crux_dir.parent(), Some(launcher_root.as_path()));
         }
+    }
+
+    // Each command loses the PATH folders of the AppImage mount.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_agent_command_finds_the_crux_and_the_rtk_of_an_appimage() {
+        let mount = crate::test_env::app_data_directory().join("appimage-mount");
+        let programs = mount.join("usr/bin");
+        fs::create_dir_all(&programs).unwrap();
+        for name in [crux_binary_name(), "rtk"] {
+            crate::test_env::write_executable(
+                &programs.join(name),
+                &format!("#!/bin/sh\necho {name} runs\n"),
+            );
+        }
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        process_env.set("APPDIR", &mount);
+        process_env.set("HALV_CRUX_BINARY", programs.join(crux_binary_name()));
+        process_env.set("HALV_RTK_BINARY", programs.join("rtk"));
+
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .args(["-c", "crux && rtk"])
+            .env("PATH", crux_path_environment());
+        crate::host_env::apply_to_command(&mut command);
+        let output = command.output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "crux runs\nrtk runs\n",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
