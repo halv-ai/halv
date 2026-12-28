@@ -464,6 +464,9 @@ mod tests {
     }
 
     #[test]
+    fn live_qa3851_new_plain_test() {}
+
+    #[test]
     fn live_cwd_reads_the_current_process() {
         let expected = normalize_lexically(&std::env::current_dir().expect("current dir"));
         let live = live_cwd(std::process::id());
