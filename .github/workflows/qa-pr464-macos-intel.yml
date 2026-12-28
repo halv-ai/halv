@@ -26,12 +26,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head-intel, control: 0, arch: x64, runner: macos-15-intel, sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25 }
+          - { build: head-intel-a, only: "kimi queued google", control: 0, arch: x64, runner: macos-15-intel, sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25 }
+          - { build: head-intel-b, only: "terminal_ chat", control: 0, arch: x64, runner: macos-15-intel, sha: 0b1fc6dde459364a28a76f6b3e318a93c6203a25 }
           - { build: main-intel, control: 1, arch: x64, runner: macos-15-intel, sha: 032b504e0820a24bfd59a0db3b4cbab77142f2d4 }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
       QA_CONTROL: ${{ matrix.control }}
+      QA_ONLY: ${{ matrix.only }}
     steps:
       - name: Check out the driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

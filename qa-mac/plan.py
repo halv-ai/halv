@@ -48,8 +48,8 @@ class Site(http.server.ThreadingHTTPServer):
     def server_bind(self): socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "127.0.0.1", self.server_address[1]  # no name lookup: it opens the local network prompt
 def choose(title, agent):
     """Goes to another tab and back when the model catalog is ready, then looks at the model of the composer."""
-    tab("^Other"); tab("^" + re.escape(title)); shown("*", "^" + re.escape(P.MODEL[agent]))
-def label(): return next((names(r)[0] for r in tree() if any(n.startswith("Workflow and access") for n in names(r))), "")
+    tab("^Other"); tab("^" + re.escape(title)); shown("*", "^(Response options: )?" + re.escape(P.MODEL[agent]))
+def label(): return next((names(r)[0] for r in tree() if any(n.startswith(("Workflow and access", "Agent access")) for n in names(r))), "")
 def saved(id): return db("select workflow_mode, approval_policy_override from conversations where id=?", id)[0]
 def plan(id, on):
     """Shift+Tab in the composer, like a user."""

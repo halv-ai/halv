@@ -3,8 +3,9 @@
 # A script set without qa-mac/READY-<round> is not finished: wait for it, but not for long.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+READY="READY-$QA_ROUND"; [ "${QA_CONTROL:-0}" = 0 ] || READY=READY-control  # the control runs only with scripts that work on the tested build
 end=$((SECONDS + 1200))
-until [ -e "qa-mac/READY-$QA_ROUND" ]; do
+until [ -e "qa-mac/$READY" ]; do
   if [ $SECONDS -gt $end ]; then echo "no scripts for round $QA_ROUND"; exit 3; fi
   sleep 20; git fetch -q --depth 1 origin qa/pr464-plan-mode; git reset -q --hard FETCH_HEAD
 done
