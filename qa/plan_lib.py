@@ -27,7 +27,7 @@ def cid(n): return "00000464-0000-4000-8000-%012d" % n
 def seed(path, base, convs):
     """With the app closed: replaces the conversations with clones of `base`. convs: (id, title, agent, policy, extra columns)."""
     c = sqlite3.connect(path); c.row_factory = sqlite3.Row; row = dict(c.execute("select * from conversations where id=?", (base,)).fetchone())
-    c.execute("delete from workspace_tabs"); c.execute("update conversations set archived_at=datetime('now') where id=?", (base,))
+    c.execute("delete from workspace_tabs"); c.execute("update conversations set archived_at=cast(strftime('%s','now') as integer) where id=?", (base,))
     for i, (id, title, agent, policy, extra) in enumerate(convs):
         be, model, session = AGENTS[agent]; now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
         r = dict(row, id=id, title=title, title_source="manual", agent_backend=be, model=model, agent_session_model=session, approval_policy_override=policy, workflow_mode="default", agent_mode=1, mode="chat", draft="", draft_only=0, archived_at=None, created_at=now, updated_at=now)
