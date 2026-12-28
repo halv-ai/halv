@@ -27,6 +27,9 @@ def base_(convs, **ctl_):
     P.seed(DB, BASE, convs)
     for k, v in ctl_.items(): open(H + "/.fake-" + k, "w").write(str(v))
     start(); front(); wait(lambda: tabs() or box(), 40, "workspace"); time.sleep(3)
+def choose(title, agent):
+    """Goes to another tab and back when the model catalog is ready, then looks at the model of the composer."""
+    tab("^Other"); tab("^" + re.escape(title)); shown("*", "^" + re.escape(P.MODEL[agent]))
 def label(): return next((names(r)[0] for r in tree() if any(n.startswith("Workflow and access") for n in names(r))), "")
 def saved(id): return db("select workflow_mode, approval_policy_override from conversations where id=?", id)[0]
 def plan(id, on):
@@ -46,13 +49,13 @@ def fullsend(s): send(s, True)
 # --- items 1 and 2
 def chat():
     convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in ("claude", "codex") for p in P.SAVED)]
-    base_(convs); snap("open")
+    base_(convs + [P.OTHER]); snap("open")
     for i, (id, title, agent, policy, _) in enumerate(convs):
         try: one(i, id, title, agent, policy)
         except Exception as e: traceback.print_exc(); snap("error-" + title); check("1/2 %s: finished" % title, False, str(e)[:300])
 def one(i, id, n, agent, policy):
     want = P.SAVED[policy]; acc = lambda t: P.access(H, agent, t["pid"]); f = lambda t: P.flags(H, agent, t["pid"])
-    tab("^" + re.escape(n)); info("composer before Plan", [label(), saved(id)]); on = plan(id, True)
+    choose(n, agent); info("composer before Plan", [label(), saved(id)]); on = plan(id, True)
     check("1 %s: the composer shows Plan mode, the saved access does not change" % n, "Plan" in on and saved(id) == ("plan", policy), [on, saved(id)])
     regenerate(); t0 = got(agent, "%s-%d" % (P.SEED, i)); snap(n + "-retry"); check("1 %s, Plan on: Retry runs read-only" % n, acc(t0) == P.READ, [acc(t0), f(t0), t0])
     S = "QA464-C%d-" % i
@@ -66,7 +69,7 @@ def one(i, id, n, agent, policy):
 
 # --- item 3
 def kimi():
-    id = P.cid(30); base_([(id, "Kimi chat", "kimi", "skip_all", {})]); before = msgs(id); plan(id, True); W = "QA464-K1 keep this text"; fullsend(W); time.sleep(5); snap("3-refused")
+    id = P.cid(30); base_([(id, "Kimi chat", "kimi", "skip_all", {}), P.OTHER]); choose("Kimi chat", "kimi"); before = msgs(id); plan(id, True); W = "QA464-K1 keep this text"; fullsend(W); time.sleep(5); snap("3-refused")
     check("3 Kimi, Plan on: the refusal is on the screen", P.REFUSAL in text(), [x for x in text().splitlines() if "Kimi" in x][:8]); check("3 Kimi: the message returns to the field", value() == W, value())
     check("3 Kimi: the message is not in the history", msgs(id) == before, msgs(id)); check("3 Kimi: the CLI got no prompt", not P.turn(H, "kimi", "QA464-K1"), P.turn(H, "kimi", "QA464-K1"))
     if msgs(id) != before: return
@@ -80,7 +83,7 @@ def serve():
     d = T + "/site"; os.makedirs(d, exist_ok=True); open(d + "/index.html", "w").write("<!doctype html><title>QA page</title><body style='font:32px sans-serif;background:#fff'><h1>QA464 page</h1><button style='font-size:40px;padding:30px'>Save order</button></body>")
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 8464), functools.partial(http.server.SimpleHTTPRequestHandler, directory=d)); threading.Thread(target=s.serve_forever, daemon=True).start()
 def terminal_(agent):
-    n = "4 %s terminal" % agent.title(); id = P.cid(40 if agent == "claude" else 41); base_([(id, "Plan terminal", agent, "skip_all", {})]); TT = lambda: P.terminals(H, agent)
+    n = "4 %s terminal" % agent.title(); id = P.cid(40 if agent == "claude" else 41); base_([(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); choose("Plan terminal", agent); TT = lambda: P.terminals(H, agent)
     plan(id, True); fullsend("QA464-T1"); t = got(agent, "QA464-T1"); info("chat turn", [P.access(H, agent, t["pid"]), t])
     click("*", "^Workspace and application menu$"); snap("4-menu"); click("AXButton", "^Continue in terminal$"); wait(TT, 60, "terminal"); time.sleep(5); snap("4-%s-terminal-plan" % agent); p = TT()[-1]; info("terminal", [p, P.flags(H, agent, p), saved(id), db("select mode from conversations where id=?", id)])
     check(n + ", Plan on: it opens read-only", P.access(H, agent, p) == P.READ, [P.access(H, agent, p), P.flags(H, agent, p)])
@@ -92,16 +95,18 @@ def terminal_(agent):
     check(n + ", Plan off: the browser annotation reaches that terminal one time", len([s for q, s in g if q == p and "browser annotations on" in s and "QA464 annotation" in s]) == 1 and {q for q, _ in g} == {p}, [(q, s[:400]) for q, s in g])
     check(n + ": still one terminal process, never stopped", TT() == [p] and P.alive(p) and not P.ended(H, agent, p), [TT(), P.ended(H, agent, p)])
 def annotate():
-    palette("browser"); time.sleep(3); snap("4-browser"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); click("AXButton", "^Go$"); time.sleep(8); snap("4-browser-page")
+    palette("browser"); time.sleep(3); snap("4-browser"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); snap("4-browser-address"); key(RETURN); time.sleep(8); snap("4-browser-page")
     click("AXButton", "^Annotate$"); img = wait(lambda: max((r for r in tree() if r["role"] == "AXImage" and r["w"] > 200 and r["h"] > 120), key=lambda r: r["w"] * r["h"], default=None), 25, "page image"); pointer("click", img); time.sleep(2); snap("4-annotate-click")
     note = wait(lambda: next((r for r in tree() if r["role"] == "AXTextArea" and r["w"] > 60 and not {"Message", "Terminal input"} & set(names(r)) and "xterm-helper-textarea" not in r["cls"]), None), 15, "annotation field"); pointer("click", note); qax("text", "QA464 annotation: make this bigger"); click("AXButton", "^Save annotation$"); snap("4-annotation-saved"); click("AXButton", "^Send annotations to chat$")
 
 
 # --- item 5
 def queued(agent):
-    n = "5 %s Full access" % agent.title(); id = P.cid(50); base_([(id, "Queued", agent, "skip_all", {})], **{agent + "-hold": 45}); fullsend("QA464-Q1"); wait(lambda: P.turn(H, agent, "QA464-Q1"), 60, "first turn"); time.sleep(3)
-    fullsend("QA464-Q2"); time.sleep(2); u = ui(); snap("5-queued"); check(n + ": the second message waits in the queue", u["queue"] == ["QA464-Q2"] and u["running"], u); plan(id, True); snap("5-queued-plan-on"); early_ = P.turn(H, agent, "QA464-Q2"); os.remove(H + "/.fake-%s-hold" % agent); t1 = P.turn(H, agent, "QA464-Q1")[-1]
+    n = "5 %s Full access" % agent.title(); id = P.cid(50); base_([(id, "Queued", agent, "skip_all", {}), P.OTHER], **{agent + "-hold": 60}); choose("Queued", agent); fullsend("QA464-Q1"); wait(lambda: P.turn(H, agent, "QA464-Q1"), 60, "first turn"); time.sleep(3)
+    fullsend("QA464-Q2"); time.sleep(2); u = ui(); snap("5-queued"); check(n + ": the second message waits in the queue", u["queue"] == ["QA464-Q2"] and u["running"], u); palette("plan"); wait(lambda: saved(id)[0] == "plan", 15, "Plan on"); snap("5-queued-plan-on"); early_ = P.turn(H, agent, "QA464-Q2"); os.remove(H + "/.fake-%s-hold" % agent); t1 = P.turn(H, agent, "QA464-Q1")[-1]
     check(n + ": the message was still in the queue when Plan went on", not early_, early_)
+    if agent == "kimi":
+        wait(lambda: not ui()["running"], 90, "end of the first turn"); time.sleep(8); snap("5-queued-refused"); u = ui(); s = text(); check(n + ": the queued message, sent after Plan went on, is refused with the text, and it is not lost", P.REFUSAL in s and not P.turn(H, agent, "QA464-Q2") and (u["queue"] == ["QA464-Q2"] or value() == "QA464-Q2"), [u, value(), P.REFUSAL in s, P.turn(H, agent, "QA464-Q2")]); return
     wait(lambda: P.turn(H, agent, "QA464-Q2"), 90, "queued message at the CLI"); time.sleep(4); snap("5-queued-sent"); t2 = P.turn(H, agent, "QA464-Q2"); acc = P.access(H, agent, t2[-1]["pid"])
     check(n + ": the first turn had full access", P.access(H, agent, t1["pid"]) == "full", P.flags(H, agent, t1["pid"])); check(n + ": the queued message, sent after Plan went on, runs read-only and one time", acc == P.READ and len(t2) == 1 and t2[-1]["pid"] != t1["pid"], [acc, P.flags(H, agent, t2[-1]["pid"]), t1, t2])
 
@@ -122,7 +127,7 @@ def main():
     os.makedirs(O, exist_ok=True)
     try:
         put(DMG); template(); serve()
-        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("6 Google agents", google), ("1 and 2 chat", chat)): section(name, fn, *a)
+        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Google agents", google), ("1 and 2 chat", chat)): section(name, fn, *a)
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
     json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str); bad = [r for r in results if r["ok"] is False]

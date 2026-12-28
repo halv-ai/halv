@@ -1,5 +1,5 @@
 """PR #464: what the Linux and the macOS scripts share. The fixtures, the seeded conversations and the reading of the fixture logs."""
-import base64, json, os, re, shutil, sqlite3, time
+import base64, json, os, re, shutil, sqlite3, time, uuid
 Q = os.path.dirname(os.path.abspath(__file__))
 SEED = "QA464-SEED"
 
@@ -21,6 +21,8 @@ def fixtures(home):
 
 # --- the conversations
 AGENTS = {"claude": ("claude_session", "claude-cli/claude-sonnet-4-5", "claude-sonnet-4-5"), "codex": ("codex_session", "codex-cli/gpt-5.6-sol", "gpt-5.6-sol"), "kimi": ("kimi_session", "kimi-cli/kimi-for-coding", "kimi-for-coding")}
+MODEL = {"claude": "Sonnet 4.5", "codex": "GPT-5.6 Sol", "kimi": "Kimi for Coding"}  # the names in the model picker
+OTHER = ("00000464-0000-4000-8000-000000000099", "Other", "codex", "ask", {})
 def cid(n): return "00000464-0000-4000-8000-%012d" % n
 def seed(path, base, convs):
     """With the app closed: replaces the conversations with clones of `base`. convs: (id, title, agent, policy, extra columns)."""
@@ -32,7 +34,7 @@ def seed(path, base, convs):
         r.update(extra); r = {k: v for k, v in r.items() if k in row}
         c.execute("insert into conversations(%s) values(%s)" % (",".join(r), ",".join("?" * len(r))), list(r.values()))
         for role, text in (("user", "%s-%d question" % (SEED, i)), ("assistant", "Old answer %d of the fixture" % i)):
-            c.execute("insert into messages(conversation_id,role,content,created_at,model) values(?,?,?,?,?)", (id, role, text, now, model if role == "assistant" else None))
+            c.execute("insert into messages(id,conversation_id,role,content,created_at,model) values(?,?,?,?,?,?)", (str(uuid.uuid4()), id, role, text, now, model if role == "assistant" else None))
         c.execute("insert into workspace_tabs(tab_key,conversation_id,position,created_at,activated_at) values(?,?,?,1,?)", ("conversation:" + id, id, i, 100 - i))
     c.commit(); c.close()
 

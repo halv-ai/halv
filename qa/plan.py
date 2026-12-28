@@ -16,6 +16,10 @@ def base(name, convs, **ctl):
     a = cases.make(name, [], "", **ctl); P.fixtures(a.home); P.seed(a.db_path, cases.CID, convs); return a
 def tab(a, title): a.click("//*[@role='tab'][contains(.,%s)]" % json.dumps(title)); time.sleep(2)
 def box(a): a.click(BOX); time.sleep(.3)
+def choose(a, title, agent):
+    """Goes to another tab and back when the model catalog is ready, then looks at the model of the composer."""
+    names = lambda: a.js(VIS + "return [...document.querySelectorAll('button')].filter(vis).map(e=>e.innerText.trim())")
+    tab(a, "Other"); tab(a, title); a.until(lambda: any(n.startswith(P.MODEL[agent]) for n in names()), 20, "model %s in the composer" % P.MODEL[agent])
 def label(a): return a.js(MODE)
 def saved(a, id): return a.db("select workflow_mode, approval_policy_override from conversations where id=?", id)[0]
 def plan(a, id, on):
@@ -36,7 +40,7 @@ def palette(a, name):
 # --- items 1 and 2
 def chat():
     convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in ("claude", "codex") for p in P.SAVED)]
-    a = base("chat", convs); a.start(); cases.ready(a); window(); a.shot("open"); a.dump("open"); say("models", [m for m in a.db("select distinct model, agent_backend from conversations")])
+    a = base("chat", convs + [P.OTHER]); a.start(); cases.ready(a); window(); a.shot("open"); a.dump("open"); say("models", [m for m in a.db("select distinct model, agent_backend from conversations")])
     for i, (id, title, agent, policy, _) in enumerate(convs):
         try: one(a, i, id, title, agent, policy)
         except Exception as e: say("ERROR", title, traceback.format_exc()); a.shot("error-" + title.replace(" ", "-")); check("1/2 %s: finished" % title, False, str(e)[:300])
@@ -45,7 +49,7 @@ def chat():
 
 def one(a, i, id, title, agent, policy):
     n = title; want = P.SAVED[policy]; acc = lambda t: P.access(a.home, agent, t["pid"]); f = lambda t: P.flags(a.home, agent, t["pid"])
-    tab(a, title); say("composer before Plan:", label(a), saved(a, id)); on = plan(a, id, True)
+    choose(a, title, agent); say("composer before Plan:", label(a), saved(a, id)); on = plan(a, id, True)
     check("1 %s: the composer shows Plan mode, the saved access does not change" % n, "Plan" in str(on) and saved(a, id) == ("plan", policy), [on, saved(a, id)])
     regenerate(a); t0 = got(a, agent, "%s-%d" % (P.SEED, i)); a.shot(n.replace(" ", "-") + "-retry"); check("1 %s, Plan on: Retry runs read-only" % n, acc(t0) == P.READ, [acc(t0), f(t0), t0])
     S = "QA464-C%d-" % i
@@ -59,7 +63,7 @@ def one(a, i, id, title, agent, policy):
 
 # --- item 3
 def kimi():
-    id = P.cid(30); a = base("kimi", [(id, "Kimi chat", "kimi", "skip_all", {})]); a.start(); cases.ready(a); window(); before = msgs(a, id); plan(a, id, True); T = "QA464-K1 keep this text"; send(a, T); time.sleep(5); a.shot("refused"); a.xshot("refused"); a.dump("refused")
+    id = P.cid(30); a = base("kimi", [(id, "Kimi chat", "kimi", "skip_all", {}), P.OTHER]); a.start(); cases.ready(a); window(); choose(a, "Kimi chat", "kimi"); before = msgs(a, id); plan(a, id, True); T = "QA464-K1 keep this text"; send(a, T); time.sleep(5); a.shot("refused"); a.xshot("refused"); a.dump("refused")
     check("3 Kimi, Plan on: the refusal is on the screen", visible(a, P.REFUSAL), a.js("return [...document.querySelectorAll('[role=alert],[role=status]')].map(e=>e.innerText).filter(Boolean)"))
     check("3 Kimi: the message returns to the field", value(a) == T, value(a)); check("3 Kimi: the message is not in the history", msgs(a, id) == before and a.js("return document.querySelectorAll('article[data-message-id]').length") == 2, [msgs(a, id), a.js("return document.querySelectorAll('article[data-message-id]').length")])
     check("3 Kimi: the CLI got no prompt", not P.turn(a.home, "kimi", "QA464-K1"), P.turn(a.home, "kimi", "QA464-K1"))
@@ -74,7 +78,7 @@ def serve():
     d = "/tmp/h409/site"; os.makedirs(d, exist_ok=True); open(d + "/index.html", "w").write("<!doctype html><title>QA page</title><body style='font:32px sans-serif;background:#fff'><h1>QA464 page</h1><button style='font-size:40px;padding:30px'>Save order</button></body>")
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 8464), functools.partial(http.server.SimpleHTTPRequestHandler, directory=d)); threading.Thread(target=s.serve_forever, daemon=True).start()
 def terminal(agent):
-    n = "4 %s terminal" % agent.title(); id = P.cid(40 if agent == "claude" else 41); a = base("terminal-" + agent, [(id, "Plan terminal", agent, "skip_all", {})]); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window(); T = lambda: P.terminals(a.home, agent)
+    n = "4 %s terminal" % agent.title(); id = P.cid(40 if agent == "claude" else 41); a = base("terminal-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window(); T = lambda: P.terminals(a.home, agent); choose(a, "Plan terminal", agent)
     plan(a, id, True); send(a, "QA464-T1"); t = got(a, agent, "QA464-T1"); say("chat turn", P.access(a.home, agent, t["pid"]), t)
     a.click("//summary[@aria-label='Workspace and application menu']"); time.sleep(1); a.shot("menu"); a.click("//*[@data-continue-in-terminal]"); time.sleep(2); a.shot("continue")
     a.until(T, 60, "terminal"); time.sleep(4); a.shot("terminal-plan"); a.xshot("terminal-plan"); a.dump("terminal-plan"); pid = T()[-1]; say("terminal", pid, P.flags(a.home, agent, pid), "db", saved(a, id), a.db("select mode from conversations where id=?", id))
@@ -87,16 +91,18 @@ def terminal(agent):
     check(n + ", Plan off: the browser annotation reaches that terminal one time", len([s for p, s in got_ if p == pid and "browser annotations on" in s and "QA464 annotation" in s]) == 1 and {p for p, _ in got_} == {pid}, [(p, s[:400]) for p, s in got_])
     check(n + ": still one terminal process, never stopped", T() == [pid] and P.alive(pid) and not P.ended(a.home, agent, pid), [T(), P.ended(a.home, agent, pid)]); say("chat prompts", [s[:120] for _, _, s in P.lines(a.home, agent) if s.startswith("prompt")]); a.kill()
 def annotate(a):
-    palette(a, "browser"); time.sleep(3); a.shot("browser"); a.click("//input[@aria-label='Browser address']"); x("key", "ctrl+a"); x("type", "--delay", "15", "http://127.0.0.1:8464/"); a.click("//button[normalize-space(.)='Go']"); time.sleep(8); a.shot("browser-page"); a.dump("browser-page")
+    palette(a, "browser"); time.sleep(3); a.shot("browser"); a.click("//input[@aria-label='Browser address']"); x("key", "ctrl+a"); x("type", "--delay", "15", "http://127.0.0.1:8464/"); a.shot("browser-address"); x("key", "Return"); time.sleep(8); a.shot("browser-page"); a.dump("browser-page")
     a.click("//button[normalize-space(.)='Annotate' or @aria-label='Annotate']"); time.sleep(1.5); img = a.until(lambda: a.find("//*[@data-pane-region or @aria-label='Browser']//img | //main//img"), 20, "page image")[-1]; a.at(img); time.sleep(2); a.shot("annotate-click"); a.dump("annotate-click")
     a.click("//textarea[@placeholder='What should change here?']"); x("type", "--delay", "15", "QA464 annotation: make this bigger"); a.click("//button[normalize-space(.)='Save annotation']"); time.sleep(2); a.shot("annotation-saved"); a.click("//button[normalize-space(.)='Send annotations to chat']")
 
 
 # --- item 5
 def queued(agent):
-    n = "5 %s Full access" % agent.title(); id = P.cid(50); a = base("queued-" + agent, [(id, "Queued", agent, "skip_all", {})]); open(a.home + "/.fake-%s-hold" % agent, "w").write("25"); a.start(); cases.ready(a); window()
+    n = "5 %s Full access" % agent.title(); id = P.cid(50); a = base("queued-" + agent, [(id, "Queued", agent, "skip_all", {}), P.OTHER]); open(a.home + "/.fake-%s-hold" % agent, "w").write("40"); a.start(); cases.ready(a); window(); choose(a, "Queued", agent)
     send(a, "QA464-Q1"); a.until(lambda: P.turn(a.home, agent, "QA464-Q1"), 60, "first turn"); time.sleep(3); send(a, "QA464-Q2"); time.sleep(2); u = cases.ui(a); a.shot("queued"); check(n + ": the second message waits in the queue", u["queue"] == ["QA464-Q2"] and u["running"], u)
-    plan(a, id, True); a.shot("queued-plan-on"); os.remove(a.home + "/.fake-%s-hold" % agent); t1 = P.turn(a.home, agent, "QA464-Q1")[-1]
+    palette(a, "plan"); a.until(lambda: saved(a, id)[0] == "plan", 15, "Plan on"); a.shot("queued-plan-on"); early = P.turn(a.home, agent, "QA464-Q2"); check(n + ": the message was still in the queue when Plan went on", not early, early); os.remove(a.home + "/.fake-%s-hold" % agent); t1 = P.turn(a.home, agent, "QA464-Q1")[-1]
+    if agent == "kimi":
+        a.until(lambda: not cases.ui(a)["running"], 60, "end of the first turn"); time.sleep(8); a.shot("queued-refused"); u = cases.ui(a); check(n + ": the queued message, sent after Plan went on, is refused with the text, and it is not lost", visible(a, P.REFUSAL) and not P.turn(a.home, agent, "QA464-Q2") and (u["queue"] == ["QA464-Q2"] or value(a) == "QA464-Q2"), [u, value(a), visible(a, P.REFUSAL), P.turn(a.home, agent, "QA464-Q2")]); a.kill(); return
     a.until(lambda: P.turn(a.home, agent, "QA464-Q2"), 90, "queued message at the CLI"); time.sleep(4); a.shot("queued-sent"); t2 = P.turn(a.home, agent, "QA464-Q2"); acc = P.access(a.home, agent, t2[-1]["pid"])
     check(n + ": the first turn had full access", P.access(a.home, agent, t1["pid"]) == "full", P.flags(a.home, agent, t1["pid"])); check(n + ": the queued message, sent after Plan went on, runs read-only and one time", acc == P.READ and len(t2) == 1 and t2[-1]["pid"] != t1["pid"], [acc, P.flags(a.home, agent, t2[-1]["pid"]), t1, t2]); a.kill()
 
@@ -115,7 +121,7 @@ def google():
 
 
 install(lib.DEFAULT); t = cases.template(); say("TEMPLATE", dict(zip([r[1] for r in t.db("pragma table_info(conversations)")], t.db("select * from conversations")[0]))); serve()
-JOBS = [(chat,), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (google,)]
+JOBS = [(chat,), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google,)]
 for j in JOBS:
     if not ONLY or j[0].__name__ in ONLY: run(*j)
 finish(CONTROL)
