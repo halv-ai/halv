@@ -13,7 +13,7 @@ use halv_supervisor::agent_hook::{
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -238,7 +238,7 @@ pub(crate) fn prepare_helper(hooks_dir: &Path) -> Result<PathBuf, String> {
 /// path without links. Only this file is a helper on macOS: it is part of
 /// the signed bundle, and no environment variable or `PATH` entry selects
 /// it.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 fn bundled_helper(current_exe: &Path, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let app_binary = fs::canonicalize(current_exe).ok()?;
     let helper = app_binary.parent()?.join("halv-supervisor");
@@ -471,7 +471,9 @@ fn read_lines(path: &Path, offset: &mut u64) -> Vec<HookRecord> {
 /// Binds the wake socket. Each datagram holds the session id of a pane
 /// with a new journal line.
 #[cfg(unix)]
-pub(crate) fn bind_wake_socket(hooks_dir: &Path) -> io::Result<std::os::unix::net::UnixDatagram> {
+pub(crate) fn bind_wake_socket(
+    hooks_dir: &Path,
+) -> std::io::Result<std::os::unix::net::UnixDatagram> {
     use std::os::unix::fs::PermissionsExt;
     let path = hooks_dir.join(halv_supervisor::agent_hook::WAKE_SOCKET_NAME);
     // A socket file from an earlier app run blocks the bind.
@@ -485,7 +487,7 @@ pub(crate) fn bind_wake_socket(hooks_dir: &Path) -> io::Result<std::os::unix::ne
 mod tests {
     use super::*;
     use halv_supervisor::agent_hook::append_journal;
-    use std::collections::HashMap;
+    use std::{collections::HashMap, io};
 
     const PANE: &str = "11111111-2222-4333-8444-555555555555";
 

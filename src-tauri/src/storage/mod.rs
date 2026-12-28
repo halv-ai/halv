@@ -2247,6 +2247,7 @@ impl Storage {
     }
 
     // The supervisor preserves live sessions across app restarts.
+    #[cfg(any(unix, test))]
     pub(crate) fn reconcile_session_routes(
         &self,
         live_ids: &std::collections::HashSet<String>,

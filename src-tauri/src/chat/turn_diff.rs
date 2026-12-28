@@ -850,7 +850,7 @@ pub(super) fn bounded_nonrevertible_diff(changed_paths: &[String], reason: &str)
     output
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn git_shell_diff(cwd: &Path, changed_paths: &[String]) -> Result<String, String> {
     let mut tracked_paths = Vec::new();
     let mut untracked_paths = Vec::new();
@@ -902,7 +902,7 @@ fn git_shell_diff(cwd: &Path, changed_paths: &[String]) -> Result<String, String
     Ok(diff)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn git_path_is_tracked(cwd: &Path, path: &str) -> bool {
     let Ok(mut command) = exec::managed_git_command(cwd) else {
         return false;

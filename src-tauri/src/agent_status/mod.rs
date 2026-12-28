@@ -477,6 +477,7 @@ impl AgentStatusStore {
     }
 
     /// Reads the journal of one pane after a wake datagram.
+    #[cfg(any(unix, test))]
     fn wake_pane(&self, session_id: &str, now: u64) -> Option<AgentStatusEntry> {
         let mut inner = self.lock();
         let focused = inner.focused.as_deref() == Some(session_id);

@@ -15,7 +15,7 @@ use std::io::Write;
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashSet},
     ffi::OsString,
-    fs::{self, File},
+    fs,
     hash::{Hash, Hasher},
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -955,7 +955,7 @@ fn workspace_write_seatbelt_policy_with_rtk(
 /// covers the read-only and workspace-write Seatbelt policies and the
 /// bubblewrap arguments of both modes. Each policy also shares
 /// `rtk_state_dir`. Bubblewrap binds that directory only when it exists.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn sandbox_write_paths(roots: &WorkspaceRoots, rtk_state_dir: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for policy in [
@@ -1525,10 +1525,12 @@ pub(crate) fn rtk_session_database_path(session_id: &str) -> PathBuf {
     rtk_state_directory().join(format!("session-{session_id}.db"))
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn find_sibling_rtk_state_file(file_name: &str) -> Option<PathBuf> {
     find_sibling_rtk_state_file_in(&canonical_temp_directory(), file_name)
 }
 
+#[cfg(any(unix, test))]
 fn find_sibling_rtk_state_file_in(temp_dir: &Path, file_name: &str) -> Option<PathBuf> {
     if Path::new(file_name)
         .file_name()
@@ -2616,20 +2618,18 @@ fn prepare_private_directory(directory: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(directory) else {
         return false;
     };
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return false;
-    }
+    let is_plain_directory = metadata.is_dir() && !metadata.file_type().is_symlink();
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if metadata.uid() != unsafe { libc::geteuid() } {
+        if !is_plain_directory || metadata.uid() != unsafe { libc::geteuid() } {
             return false;
         }
         if fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).is_err() {
             return false;
         }
     }
-    true
+    is_plain_directory
 }
 
 fn path_with_preferred_rtk(binary: &Path) -> Option<OsString> {
@@ -3047,7 +3047,7 @@ fn run_shell_command_blocking(
 }
 
 /// This system can sandbox commands, so `spawn_sandboxed_shell` runs them.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn sandbox_available() -> bool {
     !matches!(sandbox_platform(), SandboxPlatform::Unavailable(_))
 }
@@ -3240,7 +3240,7 @@ fn spawn_reader_with_rtk_notice_filter<R: std::os::fd::IntoRawFd + Send + 'stati
         rtk_notice_filter,
     };
     let handle = thread::spawn(move || {
-        let mut reader = unsafe { File::from_raw_fd(fd) };
+        let mut reader = unsafe { fs::File::from_raw_fd(fd) };
         let mut buffer = [0_u8; 8192];
         while !stop_for_thread.load(Ordering::SeqCst) {
             match reader.read(&mut buffer) {
@@ -3416,7 +3416,7 @@ impl ProcessFamily {
             if assigned == 0 {
                 return Err(io::Error::last_os_error());
             }
-            return Ok(Self { job });
+            Ok(Self { job })
         }
 
         #[cfg(target_os = "macos")]
@@ -4033,17 +4033,14 @@ fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };
-    if !metadata.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        metadata.is_file()
     }
 }
 
@@ -5135,7 +5132,6 @@ mod tests {
     use super::*;
     use crate::storage::new_uuid_v4;
     use serde_json::json;
-    use std::sync::Arc;
 
     #[cfg(unix)]
     #[test]

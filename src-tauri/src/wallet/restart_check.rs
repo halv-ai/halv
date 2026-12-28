@@ -471,13 +471,13 @@ mod tests {
     #[test]
     fn a_codex_rollout_in_a_linked_history_counts() {
         let scratch = Scratch::new("codex-linked");
-        let cwd = scratch.folder("project");
         let shared = scratch.folder("system/.codex");
         write_codex_rollout(&shared);
         let next = scratch.folder("accounts/next/home");
         sign_in_codex(&next);
         #[cfg(unix)]
         {
+            let cwd = scratch.folder("project");
             std::os::unix::fs::symlink(shared.join("sessions"), next.join("sessions")).unwrap();
             let pane = RestartPane {
                 provider: WalletProvider::Codex,

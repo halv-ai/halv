@@ -92,6 +92,7 @@ pub(crate) enum InstallMode {
 
 /// The access to the app bundle or the AppImage that an in-place install
 /// replaces. A larger value is worse.
+#[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TargetAccess {
     Writable,
@@ -106,13 +107,19 @@ impl InstallMode {
         if cfg!(debug_assertions) {
             return Self::Unsupported;
         }
-        Self::for_bundle(
-            tauri::utils::platform::bundle_type(),
-            replace_target_access(),
-        )
+        let bundle = tauri::utils::platform::bundle_type();
+        #[cfg(unix)]
+        {
+            Self::for_bundle(bundle, replace_target_access())
+        }
+        #[cfg(not(unix))]
+        {
+            Self::for_package(bundle)
+        }
     }
 
     /// `access` is `None` when Halv runs from no app bundle and no AppImage.
+    #[cfg(any(unix, test))]
     fn for_bundle(bundle: Option<BundleType>, access: Option<TargetAccess>) -> Self {
         match (bundle, access) {
             (Some(BundleType::App | BundleType::AppImage), Some(TargetAccess::Writable)) => {
@@ -121,14 +128,21 @@ impl InstallMode {
             // Only the macOS install asks for an administrator password.
             (Some(BundleType::App), Some(TargetAccess::AdminOnly)) => Self::Elevated,
             (Some(BundleType::App | BundleType::AppImage), Some(_)) => Self::ReadOnly,
-            (Some(BundleType::Deb | BundleType::Rpm), _) => Self::Elevated,
-            (Some(BundleType::Msi | BundleType::Nsis), _) => Self::Installer,
+            (bundle, _) => Self::for_package(bundle),
+        }
+    }
+
+    /// The mode of a bundle that Halv does not replace in place.
+    fn for_package(bundle: Option<BundleType>) -> Self {
+        match bundle {
+            Some(BundleType::Deb | BundleType::Rpm) => Self::Elevated,
+            Some(BundleType::Msi | BundleType::Nsis) => Self::Installer,
             _ => Self::Unsupported,
         }
     }
 
     fn can_install(self) -> bool {
-        !matches!(self, Self::ReadOnly | Self::Unsupported)
+        self != Self::ReadOnly && self != Self::Unsupported
     }
 
     /// A read-only location still checks, so the card can ask the user to
@@ -160,7 +174,7 @@ fn replace_target_access() -> Option<TargetAccess> {
     appimage.parent().map(path_access)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn replace_target_access() -> Option<TargetAccess> {
     None
 }

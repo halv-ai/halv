@@ -13,21 +13,24 @@
 //! Each banner adds one line to `notifications.log`.
 
 use crate::notification_permission::NotificationPermissionState;
+#[cfg(any(not(windows), test))]
 use serde::Serialize;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(not(windows), test)))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::AppHandle;
 
+#[cfg(all(desktop, not(windows)))]
 pub(crate) const NOTIFICATION_CLICKED_EVENT: &str = "terminal-notification-clicked";
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 const MAX_WAITING_NOTIFICATIONS: usize = 16;
 pub(crate) const MAX_TITLE_CHARS: usize = 120;
 pub(crate) const MAX_BODY_CHARS: usize = 360;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 #[cfg_attr(not(desktop), allow(dead_code))]
 static WAITERS: WaiterSlots = WaiterSlots::new(MAX_WAITING_NOTIFICATIONS);
 
+#[cfg(any(not(windows), test))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NotificationClicked {
@@ -35,19 +38,19 @@ struct NotificationClicked {
 }
 
 /// Counts the threads that wait for a click.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(not(windows), test)))]
 pub(crate) struct WaiterSlots {
     used: AtomicUsize,
     capacity: usize,
 }
 
 /// One waiting thread. Drop releases the slot.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(not(windows), test)))]
 pub(crate) struct WaiterSlot<'a> {
     slots: &'a WaiterSlots,
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(not(windows), test)))]
 impl WaiterSlots {
     pub(crate) const fn new(capacity: usize) -> Self {
         Self {
@@ -76,7 +79,7 @@ impl WaiterSlots {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(not(windows), test)))]
 impl Drop for WaiterSlot<'_> {
     fn drop(&mut self) {
         self.slots.used.fetch_sub(1, Ordering::SeqCst);
@@ -98,6 +101,7 @@ pub(crate) fn clip(text: &str, limit: usize) -> String {
 
 /// What a click on a banner announces. A banner without a pane, such as the
 /// test banner of Settings, only brings the window forward.
+#[cfg(any(not(windows), test))]
 #[cfg_attr(not(desktop), allow(dead_code))]
 fn click_announcement(session_id: String) -> Option<NotificationClicked> {
     (!session_id.is_empty()).then_some(NotificationClicked { session_id })
@@ -169,7 +173,7 @@ pub fn terminal_notify(
     Ok(())
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(windows)))]
 fn clicked(app: &AppHandle, session_id: String) {
     use tauri::Emitter;
     if let Err(error) = crate::tray::show_main_window(app) {

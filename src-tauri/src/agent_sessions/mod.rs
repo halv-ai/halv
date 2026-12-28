@@ -40,11 +40,13 @@ use crate::{
     storage::{
         new_uuid_v4,
         savings_dollars::{ReportDollars, SnapshotDollars, TurnDollars},
-        AgentSessionRecord, AgentSessionRow, AgentSessionTurnRecord, CredentialProfile, NewMessage,
-        Storage, TerminalClaudePin,
+        AgentSessionRecord, AgentSessionTurnRecord, CredentialProfile, NewMessage, Storage,
+        TerminalClaudePin,
     },
-    terminal::{self, TerminalManager, TerminalSession},
+    terminal::{self, TerminalManager},
 };
+#[cfg(any(unix, test))]
+use crate::{storage::AgentSessionRow, terminal::TerminalSession};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -601,6 +603,7 @@ impl AgentKind {
         }
     }
 
+    #[cfg(any(unix, test))]
     fn from_storage_name(value: &str) -> AgentSessionResult<Self> {
         match value {
             "acp" => Ok(Self::Acp),
@@ -1342,6 +1345,7 @@ impl SessionLaneKind {
         }
     }
 
+    #[cfg(any(unix, test))]
     fn rehydrated_lane(self) -> SessionLane {
         let empty_credential = || SessionCredential::ApiKey {
             api_key: String::new(),
@@ -1442,12 +1446,14 @@ pub struct SavingsSources {
     pub proxy: bool,
 }
 
+#[cfg(any(unix, test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SessionSavingsPaths {
     rtk: PathBuf,
     crux: PathBuf,
 }
 
+#[cfg(any(unix, test))]
 impl SessionSavingsPaths {
     fn from_paths(session_id: &str, stored_rtk: Option<&str>, stored_crux: Option<&str>) -> Self {
         Self {
@@ -1490,6 +1496,7 @@ fn replace_savings_sources(current: &mut SavingsSources, next: SavingsSources) -
     true
 }
 
+#[cfg(any(unix, test))]
 fn discover_session_savings_paths(row: &AgentSessionRow) -> SessionSavingsPaths {
     let mut paths = SessionSavingsPaths::from_paths(
         &row.id,
@@ -1513,6 +1520,7 @@ fn discover_session_savings_paths(row: &AgentSessionRow) -> SessionSavingsPaths 
     paths
 }
 
+#[cfg(any(unix, test))]
 fn resolve_session_savings_paths(storage: &Storage, row: &AgentSessionRow) -> SessionSavingsPaths {
     let paths = discover_session_savings_paths(row);
     let rtk_update =
@@ -1715,6 +1723,7 @@ impl HeadroomRoute {
         }
     }
 
+    #[cfg(any(unix, test))]
     fn from_storage_name(value: &str) -> Option<Self> {
         match value {
             "direct" => Some(Self::Direct),
@@ -1738,6 +1747,7 @@ impl HeadroomRoute {
 
     /// The route of a row from 1.0.0 or older. The engine was always on
     /// then, so the lane and the stored subscription opt-in tell the route.
+    #[cfg(any(unix, test))]
     fn legacy(
         agent_kind: AgentKind,
         lane_kind: SessionLaneKind,
@@ -1766,11 +1776,13 @@ impl HeadroomRoute {
 
     /// True when something in the session environment points at the port of
     /// the shared engine, so a restored session needs it to run.
+    #[cfg(any(unix, test))]
     fn needs_shared_engine(self) -> bool {
         matches!(self, Self::Engine | Self::Workers)
     }
 
     /// The proxy source of the savings meter.
+    #[cfg(any(unix, test))]
     fn proxy_source(self) -> bool {
         matches!(self, Self::Engine | Self::Isolated)
     }
@@ -5026,6 +5038,7 @@ fn remove_stopped_agent_session<T>(
 
 /// Rebuilds a restored session. `legacy_claude_subscription_proxy` is the
 /// stored subscription opt-in. Only a row from 1.0.0 or older reads it.
+#[cfg(any(unix, test))]
 fn rehydrated_agent_session_record(
     row: &AgentSessionRow,
     terminal: &TerminalSession,
@@ -5118,6 +5131,7 @@ fn rehydrated_agent_session_record(
 /// The Halv Engine route of a restored session. A row from 1.0.1 or newer
 /// holds the route of its launch. A row from 1.0.0 or older has none, so the
 /// legacy rule reads it from the lane.
+#[cfg(any(unix, test))]
 fn rehydrated_headroom_route(
     stored: Option<&str>,
     agent_kind: AgentKind,
@@ -5134,6 +5148,7 @@ fn rehydrated_headroom_route(
 /// Marks the agent rows without a running terminal `exited`. A supervisor
 /// with another protocol can still run these agents, so their rows stay live
 /// and no pane resumes a second copy. See ADR 0008.
+#[cfg(any(unix, test))]
 fn reconcile_supervised_rows(
     storage: &Storage,
     running_terminal_ids: &HashSet<String>,
@@ -5147,6 +5162,7 @@ fn reconcile_supervised_rows(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(any(unix, test))]
 fn build_rehydrated_managed_session(
     record: AgentSession,
     lane: SessionLane,
@@ -5489,6 +5505,7 @@ impl AgentSessionManager {
     /// engine of this app run then does not admit a custom base URL host. A
     /// restored pane that sends that host gets HTTP 400 until a new session
     /// registers the host and the engine starts again.
+    #[cfg(unix)]
     pub(crate) fn rehydrate_supervised(
         &self,
         app: &AppHandle,

@@ -622,6 +622,7 @@ pub(super) fn read_antigravity_conversation_id(path: &Path) -> Option<String> {
 /// after a crash or a forced quit. On macOS a terminal can outlive the app in
 /// the supervisor, and a second instance can run next to this one, so only a
 /// file last written before `cutoff` goes (see `stale_antigravity_state_cutoff`).
+#[cfg(unix)]
 pub(super) fn remove_stale_antigravity_state(cutoff: SystemTime) {
     let directory = antigravity_state_directory(env::var_os("XDG_RUNTIME_DIR"), env::temp_dir());
     remove_stale_antigravity_state_in(&directory, cutoff);
@@ -631,6 +632,7 @@ pub(super) fn remove_stale_antigravity_state(cutoff: SystemTime) {
 /// the oldest running supervised terminal, or the start of the sweep when none
 /// runs. A live pane writes its file after its terminal starts. `None` when a
 /// start time cannot be read, so the sweep keeps every file.
+#[cfg(any(unix, test))]
 pub(super) fn stale_antigravity_state_cutoff(
     sweep_started: SystemTime,
     running_starts: &[String],
@@ -642,6 +644,7 @@ pub(super) fn stale_antigravity_state_cutoff(
     Some(cutoff)
 }
 
+#[cfg(any(unix, test))]
 fn remove_stale_antigravity_state_in(directory: &Path, cutoff: SystemTime) {
     // `symlink_metadata` keeps a symlinked folder from being followed.
     let is_plain_folder = fs::symlink_metadata(directory)

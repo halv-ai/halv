@@ -229,7 +229,7 @@ impl InputQueue {
     }
 
     /// A queue whose writer thread already stopped.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn stopped() -> Self {
         let (requests, _) = mpsc::channel();
         Self { requests }

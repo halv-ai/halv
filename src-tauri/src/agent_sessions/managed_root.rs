@@ -239,13 +239,14 @@ fn remove_entry(path: &Path, is_dir: bool) -> io::Result<()> {
 /// function refuses a symbolic link and a folder of another user. The
 /// parent folder must exist.
 fn ensure_private_dir(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let created = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(path) {
+        fs::DirBuilder::new().mode(0o700).create(path)
+    };
+    #[cfg(not(unix))]
+    let created = fs::create_dir(path);
+    match created {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
@@ -306,10 +307,12 @@ mod tests {
             Self(path)
         }
 
+        #[cfg(unix)]
         fn app_data_dir(&self) -> PathBuf {
             self.0.join("Application Support/ai.halv.app")
         }
 
+        #[cfg(unix)]
         fn runtime_bin(&self) -> PathBuf {
             self.0.join("Application Support/ai.halv.runtime/bin")
         }
@@ -321,14 +324,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn write_cli(path: &Path, contents: &str) {
+        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(path.parent().expect("cli parent")).expect("cli folder");
         fs::write(path, contents).expect("cli should write");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("cli mode");
-        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("cli mode");
     }
 
     fn write_record(agent_root: &Path, version: &str, binary: &str, installed_at: &str) {
@@ -342,6 +343,7 @@ mod tests {
         .expect("record should write");
     }
 
+    #[cfg(unix)]
     fn record_version(agent_root: &Path) -> String {
         let contents = fs::read_to_string(agent_root.join(CURRENT_FILE_NAME)).expect("record");
         serde_json::from_str::<serde_json::Value>(&contents).expect("record json")["version"]
@@ -351,6 +353,7 @@ mod tests {
     }
 
     /// Writes the layout of Halv 1.0.4: `<app data>/bin/{claude,codex}`.
+    #[cfg(unix)]
     fn write_legacy_install(app_data_dir: &Path) {
         let legacy = app_data_dir.join("bin");
         write_cli(&legacy.join("claude/2.1.332/claude"), "claude 2.1.332");
