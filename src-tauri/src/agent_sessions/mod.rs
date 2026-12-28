@@ -2521,6 +2521,9 @@ fn claude_token_fingerprint(token: &str) -> [u8; 32] {
 #[derive(Debug)]
 pub(crate) enum ConversationSendError {
     Other(String),
+    /// Halv refused the launch before it started or reused an agent: the
+    /// request, the credential or the selected account is not valid.
+    NotStarted(String),
     PreSubmitRejected(String),
     /// A Stop ended the handoff before its reply was written. The manager
     /// already emitted its `error` event while the claim still held.
@@ -5880,11 +5883,16 @@ impl AgentSessionManager {
                 &lane,
                 model,
                 launch.restricts_billing() || launch.requires_codex_subscription(agent_kind),
-            )?;
+            )
+            .map_err(ConversationSendError::NotStarted)?;
         }
-        launch.validate_request(true)?;
-        launch.validate_lane(agent_kind, &lane)?;
-        let permission_mode = launch.permission_mode(permission_mode)?;
+        launch
+            .validate_request(true)
+            .and_then(|()| launch.validate_lane(agent_kind, &lane))
+            .map_err(ConversationSendError::NotStarted)?;
+        let permission_mode = launch
+            .permission_mode(permission_mode)
+            .map_err(ConversationSendError::NotStarted)?;
         // Only a direct subscription launch can take a restricted turn.
         let lane = match lane {
             SessionLane::CodexChatGpt { .. } if launch.restricts_billing() => {
@@ -5892,9 +5900,11 @@ impl AgentSessionManager {
             }
             lane => lane,
         };
-        let lane = resolve_lane_credentials(storage, lane)?;
+        let lane =
+            resolve_lane_credentials(storage, lane).map_err(ConversationSendError::NotStarted)?;
         let lane_kind = lane.kind();
-        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
+        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())
+            .map_err(ConversationSendError::NotStarted)?;
 
         // Do not open two processes on the same saved native ID while the
         // first send is waiting for the proxy and has not registered yet.
@@ -5973,7 +5983,7 @@ impl AgentSessionManager {
                     .get_or_insert_with(|| stop.clone());
                 ConversationSendError::PreSubmitRejected(message)
             } else {
-                ConversationSendError::Other(message)
+                ConversationSendError::NotStarted(message)
             }
         };
         let latest_session_id = conversation_sessions
@@ -6078,6 +6088,21 @@ impl AgentSessionManager {
             });
             match &transport {
                 ConversationTransport::Desktop { app, sidecar } => {
+                    if verified_account.is_none() {
+                        // The launch reads the account again, but its error
+                        // cannot tell a bad account from a failed agent.
+                        crate::wallet::session_account(
+                            agent_kind,
+                            lane_kind,
+                            launch.account_id.as_deref(),
+                            None,
+                        )
+                        .map_err(|error| {
+                            ConversationSendError::NotStarted(actionable_agent_error(
+                                agent_kind, error,
+                            ))
+                        })?;
+                    }
                     let session_proxy = if launch.restricts_billing() {
                         None
                     } else {

@@ -1019,6 +1019,7 @@ impl ChatSendError {
                 message,
             },
             ConversationSendError::Other(message)
+            | ConversationSendError::NotStarted(message)
             | ConversationSendError::PreSubmitRejected(message) => Self::Message(message),
             ConversationSendError::Cancelled => {
                 Self::Message(agent_sessions::HANDOFF_CANCELLED.to_string())
@@ -1026,7 +1027,7 @@ impl ChatSendError {
         }
     }
 
-    fn message(&self) -> &str {
+    pub(crate) fn message(&self) -> &str {
         match self {
             Self::Message(message) | Self::Rejected { message, .. } => message,
         }
@@ -2622,6 +2623,7 @@ async fn send_agent_session_chat_turn(
         conversation_context,
         inputs,
         launch,
+        None,
     )
     .await
 }
@@ -2645,6 +2647,7 @@ async fn run_agent_session_chat_turn(
     conversation_context: Option<&str>,
     inputs: AgentTurnInputs<'_>,
     launch: &agent_sessions::ConversationLaunch,
+    replaced: Option<&storage::ReplacedReply>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     let preview_only = preview_only_agent_turn(launch.fresh_session, text);
     let result = agent_sessions
@@ -2668,15 +2671,19 @@ async fn run_agent_session_chat_turn(
             handoff_backend,
         )
         .await;
-    let result = match result {
+    // A stopped handoff emitted its error while its claim held.
+    let reported = matches!(result, Err(ConversationSendError::Cancelled));
+    let result = match settle_agent_turn(
+        storage,
+        conversation_id,
+        model,
+        handoff_backend.is_some(),
+        launch.automatic_continuation,
+        replaced,
+        result,
+    ) {
         Ok(result) => result,
         Err(error) => {
-            // A stopped handoff emitted its error while its claim held.
-            let reported = matches!(error, agent_sessions::ConversationSendError::Cancelled);
-            let error = ChatSendError::from_agent_turn(error, launch.automatic_continuation);
-            if handoff_backend.is_none() {
-                persist_agent_backend_error(storage, conversation_id, model, error.message());
-            }
             if !reported {
                 let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
                 payload.text = Some(error.message().to_string());
@@ -2727,6 +2734,34 @@ fn approval_policy_storage_name(policy: exec::ApprovalPolicy) -> &'static str {
         exec::ApprovalPolicy::Never => "never",
         exec::ApprovalPolicy::SkipAll => "skip_all",
     }
+}
+
+/// Records the end of an agent session turn. A failed turn leaves an error
+/// row. A Retry gets its old reply back if the turn put nothing in its place:
+/// Halv refused the launch, or a Stop came before the first text.
+pub(crate) fn settle_agent_turn(
+    storage: &Storage,
+    conversation_id: &str,
+    model: &str,
+    handoff: bool,
+    automatic: bool,
+    replaced: Option<&storage::ReplacedReply>,
+    result: Result<agent_sessions::ConversationAgentTurnResult, ConversationSendError>,
+) -> Result<agent_sessions::ConversationAgentTurnResult, ChatSendError> {
+    let keeps_reply =
+        replaced.is_some() && matches!(result, Err(ConversationSendError::NotStarted(_)));
+    let result = result.map_err(|error| ChatSendError::from_agent_turn(error, automatic));
+    if let Err(error) = &result {
+        if !handoff && !keeps_reply {
+            persist_agent_backend_error(storage, conversation_id, model, error.message());
+        }
+    }
+    if let Some(replaced) = replaced {
+        if let Err(error) = storage.restore_replaced_reply(replaced) {
+            eprintln!("Cannot restore the reply of a stopped retry: {error}");
+        }
+    }
+    result
 }
 
 fn persist_agent_backend_error(storage: &Storage, conversation_id: &str, model: &str, error: &str) {
@@ -3082,14 +3117,15 @@ fn direct_shell_message(output: &str) -> String {
     format!("{fence}text\n{}\n{fence}", output.trim_end())
 }
 
-/// Starts the Retry of an agent session turn: the last user message, after
-/// the trailing reply is deleted. A handoff that holds the conversation
-/// rejects the Retry before the deletion.
+/// Starts the Retry of an agent session turn: the last user message, and the
+/// trailing reply that this deletes. A handoff that holds the conversation
+/// rejects the Retry before the deletion. Give the reply to
+/// `settle_agent_turn`, which restores it if the turn does not replace it.
 pub(crate) fn begin_agent_regenerate(
     storage: &Storage,
     agent_sessions: &AgentSessionManager,
     conversation_id: &str,
-) -> Result<StoredMessage, String> {
+) -> Result<(StoredMessage, storage::ReplacedReply), String> {
     agent_sessions.ensure_no_active_handoff(conversation_id)?;
     let messages = storage
         .get_messages(conversation_id)
@@ -3105,21 +3141,19 @@ pub(crate) fn begin_agent_regenerate(
             "Agent session conversations do not support image attachments yet.".to_string(),
         );
     }
-    if storage
-        .delete_trailing_assistant(conversation_id)
+    let replaced = storage
+        .take_trailing_assistant(conversation_id)
         .map_err(|error| error.to_string())?
-        .is_none()
-    {
-        return Err(
-            "Cannot regenerate: conversation has no trailing assistant response".to_string(),
-        );
-    }
-    Ok(last_user_message)
+        .ok_or_else(|| {
+            "Cannot regenerate: conversation has no trailing assistant response".to_string()
+        })?;
+    Ok((last_user_message, replaced))
 }
 
 #[derive(Debug)]
 struct AgentRegenerateTurn<'a> {
     user_message: StoredMessage,
+    replaced: storage::ReplacedReply,
     agent_kind: AgentKind,
     lane: SessionLane,
     inputs: AgentTurnInputs<'a>,
@@ -3137,9 +3171,11 @@ fn prepare_agent_regenerate<'a>(
 ) -> Result<AgentRegenerateTurn<'a>, String> {
     let (agent_kind, lane) = conversation_agent_lane(storage, conversation_id, backend)?;
     let inputs = read_agent_turn_inputs(storage, preferences, project, conversation_id)?;
-    let user_message = begin_agent_regenerate(storage, agent_sessions, conversation_id)?;
+    let (user_message, replaced) =
+        begin_agent_regenerate(storage, agent_sessions, conversation_id)?;
     Ok(AgentRegenerateTurn {
         user_message,
+        replaced,
         agent_kind,
         lane,
         inputs,
@@ -3195,6 +3231,7 @@ pub async fn chat_regenerate(
             .ok_or_else(|| format!("unsupported {} model `{stored_model}`", backend.label()))?;
         let AgentRegenerateTurn {
             user_message,
+            replaced,
             agent_kind,
             lane,
             inputs,
@@ -3236,6 +3273,7 @@ pub async fn chat_regenerate(
             None,
             inputs,
             &launch,
+            Some(&replaced),
         )
         .await
         .map_err(|error| error.message().to_string());

@@ -82,7 +82,7 @@ fn assert_released_for_manual_retry(
     let mut retry = ConversationLaunch::default();
     assert!(!chat::apply_subscription_pin(&summary, None, &mut retry).unwrap());
     assert_eq!(retry, ConversationLaunch::default());
-    let retried = chat::begin_agent_regenerate(storage, manager, conversation).unwrap();
+    let (retried, _) = chat::begin_agent_regenerate(storage, manager, conversation).unwrap();
     assert_eq!(retried.content, SOURCE_PROMPT);
 }
 

@@ -461,7 +461,7 @@ fn verified_followups(kind: AgentKind, lane: SessionLane, model: &str) {
         let initial = send.as_mut().poll(&mut cx);
         if index == 4 && kind == AgentKind::Claude {
             assert!(
-                matches!(initial, Poll::Ready(Err(ConversationSendError::Other(error))) if error.contains("refused subscription"))
+                matches!(initial, Poll::Ready(Err(ConversationSendError::NotStarted(error))) if error.contains("refused subscription"))
             );
             transport.connections.lock().unwrap()[1].empty();
             continue;
@@ -770,3 +770,4 @@ mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
 mod pre_submit_rejection;
+mod retry_keeps_reply;

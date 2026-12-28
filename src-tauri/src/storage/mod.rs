@@ -16,11 +16,14 @@ use std::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+mod replaced_reply;
 pub(crate) mod routing_savings;
 pub(crate) mod savings_dollars;
 pub(crate) mod session_token;
 pub(crate) mod turn_tool_calls;
 mod workspace_tabs;
+
+pub(crate) use replaced_reply::ReplacedReply;
 
 pub(crate) const DB_FILENAME: &str = "halv.sqlite3";
 const MIGRATION_INITIAL: &str = "0001_initial";
@@ -5039,6 +5042,17 @@ impl Storage {
         &self,
         conversation_id: &str,
     ) -> StorageResult<Option<String>> {
+        Ok(self
+            .take_trailing_assistant(conversation_id)?
+            .map(|reply| reply.user_content))
+    }
+
+    /// Deletes the trailing reply and returns it, so that a Retry which
+    /// stores no new reply can restore it.
+    pub(crate) fn take_trailing_assistant(
+        &self,
+        conversation_id: &str,
+    ) -> StorageResult<Option<ReplacedReply>> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
         let mut statement = transaction.prepare(
@@ -5077,14 +5091,21 @@ impl Storage {
             return Ok(None);
         };
 
-        delete_message_dependents(&transaction, conversation_id, &assistant_ids)?;
+        let reply = ReplacedReply::read(
+            &transaction,
+            conversation_id,
+            user_message_id,
+            user_content,
+            assistant_ids,
+        )?;
+        delete_message_dependents(&transaction, conversation_id, &reply.assistant_ids)?;
         // The calls belong to the reply that the retry replaces.
         turn_tool_calls::delete_tool_calls_of_user_message(
             &transaction,
             conversation_id,
-            &user_message_id,
+            &reply.user_message_id,
         )?;
-        for id in &assistant_ids {
+        for id in &reply.assistant_ids {
             transaction.execute(
                 "DELETE FROM messages WHERE conversation_id = ?1 AND id = ?2",
                 params![conversation_id, id],
@@ -5092,7 +5113,7 @@ impl Storage {
         }
         refresh_conversation_after_message_delete(&transaction, conversation_id)?;
         transaction.commit()?;
-        Ok(Some(user_content))
+        Ok(Some(reply))
     }
 
     #[cfg(test)]
