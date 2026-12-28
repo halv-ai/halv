@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """PR 464 in the real app on macOS: Plan mode opens the CLI agents read-only. Real keys and pointer. The main build is the control."""
 from base import *
-import functools, http.server, threading
+import functools, http.server, socketserver, threading
 sys.path.insert(0, os.path.join(os.path.dirname(Q), "qa")); import plan_lib as P
 CONTROL = os.environ.get("QA_CONTROL") == "1"; ONLY = os.environ.get("QA_ONLY", "").split() or None
 BASE, TPL = None, T + "/template-home"
 
 
 def section(name, fn, *a):
-    if ONLY and fn.__name__ not in ONLY: return
+    if STUCK or ONLY and fn.__name__ not in ONLY: return
     log("=====", name)
     try: fn(*a)
     except Exception as e: traceback.print_exc(); check(name + ": finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:2500])
@@ -26,7 +26,26 @@ def base_(convs, **ctl_):
     for f in glob.glob(H + "/*-fixture.log"): os.remove(f)
     P.seed(DB, BASE, convs)
     for k, v in ctl_.items(): open(H + "/.fake-" + k, "w").write(str(v))
-    start(); front(); wait(lambda: tabs() or box(), 40, "workspace"); time.sleep(3)
+    facts("before the start"); start(); front(); opened(convs)
+def facts(when):
+    """What the profile on disk holds: the seeded rows and the types of their columns."""
+    try:
+        cols = [r[1] for r in db("pragma table_info(conversations)")]
+        info("database " + when, {"conversations": db("select id,title,archived_at,project_id,workspace_id,(select count(*) from messages m where m.conversation_id=c.id) from conversations c"), "tabs": db("select * from workspace_tabs"), "types": dict(zip(cols, (db("select %s from conversations where archived_at is null limit 1" % ",".join("typeof(%s)" % c for c in cols)) or [[]])[0]))})
+    except Exception as e: info("database " + when, str(e))
+def opened(convs):
+    """The web storage of the copied profile can lose the answer to the guided first task. Answer it again, like a user."""
+    for n in range(3):
+        try: wait(lambda: tabs() or box(), 15, "workspace"); time.sleep(3); return
+        except AssertionError: snap("no-workspace"); facts("without a workspace"); log("text:\n" + text()[:2500])
+        if find("AXButton", "^I.ll start with my own question$"): press("AXButton", "^I.ll start with my own question$", 5); time.sleep(6); snap("guide-closed"); log("text:\n" + text()[:2500])
+        if tabs() or box(): continue
+        for x in ("", "-wal"): os.path.exists(DB + x) and shutil.copy(DB + x, "%s/profile-%d.sqlite3%s" % (O, n, x))
+        quit_(); P.seed(DB, BASE, convs) if len(db("select 1 from conversations where archived_at is null")) < len(convs) else None; facts("after the quit"); start(); front()
+    global STUCK; STUCK = True; raise AssertionError("no workspace after 3 starts")
+STUCK = False
+class Site(http.server.ThreadingHTTPServer):
+    def server_bind(self): socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "127.0.0.1", self.server_address[1]  # no name lookup: it opens the local network prompt
 def choose(title, agent):
     """Goes to another tab and back when the model catalog is ready, then looks at the model of the composer."""
     tab("^Other"); tab("^" + re.escape(title)); shown("*", "^" + re.escape(P.MODEL[agent]))
@@ -81,7 +100,7 @@ def kimi():
 # --- item 4
 def serve():
     d = T + "/site"; os.makedirs(d, exist_ok=True); open(d + "/index.html", "w").write("<!doctype html><title>QA page</title><body style='font:32px sans-serif;background:#fff'><h1>QA464 page</h1><button style='font-size:40px;padding:30px'>Save order</button></body>")
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 8464), functools.partial(http.server.SimpleHTTPRequestHandler, directory=d)); threading.Thread(target=s.serve_forever, daemon=True).start()
+    s = Site(("127.0.0.1", 8464), functools.partial(http.server.SimpleHTTPRequestHandler, directory=d)); threading.Thread(target=s.serve_forever, daemon=True).start()
 def terminal_(agent):
     n = "4 %s terminal" % agent.title(); id = P.cid(40 if agent == "claude" else 41); base_([(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); choose("Plan terminal", agent); TT = lambda: P.terminals(H, agent)
     plan(id, True); fullsend("QA464-T1"); t = got(agent, "QA464-T1"); info("chat turn", [P.access(H, agent, t["pid"]), t])
@@ -132,7 +151,7 @@ def google(only):  # one app start for each agent, as on Linux
 def main():
     os.makedirs(O, exist_ok=True)
     try:
-        put(DMG); template(); serve()
+        cmd("pkill", "-f", "UserNotificationCenter"); put(DMG); template(); serve()  # a prompt that an earlier round left on the screen
         for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Gemini", google, "Gemini"), ("6 Antigravity", google, "Antigravity"), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex")): section(name, fn, *a)
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
