@@ -2,6 +2,8 @@
 mod appimage;
 pub mod apply_patch;
 mod bwrap;
+#[cfg(target_os = "linux")]
+mod linux_tree;
 #[cfg(target_os = "macos")]
 mod process_tree;
 mod protected_names;
@@ -3372,7 +3374,9 @@ impl SandboxTag {
 }
 
 pub(crate) struct ProcessFamily {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
+    root: linux_tree::Root,
+    #[cfg(all(unix, not(target_os = "linux")))]
     child_id: u32,
     #[cfg(target_os = "macos")]
     tree: Option<process_tree::ProcessTree>,
@@ -3535,7 +3539,12 @@ impl ProcessFamily {
                 .transpose()?,
         });
 
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        return Ok(Self {
+            root: linux_tree::Root::of_child(child.id()),
+        });
+
+        #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
         return Ok(Self {
             child_id: child.id(),
         });
@@ -3550,7 +3559,10 @@ impl ProcessFamily {
             tree.terminate();
         }
 
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
+        self.root.terminate();
+
+        #[cfg(all(unix, not(target_os = "linux")))]
         terminate_unix_process_family(self.child_id);
 
         #[cfg(windows)]
@@ -3670,7 +3682,7 @@ pub(crate) fn run_process_with_limits(
     })
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn terminate_unix_process_family(child_id: u32) {
     let descendants = collect_descendant_pids(child_id as i32);
     unsafe {
@@ -3684,7 +3696,7 @@ fn terminate_unix_process_family(child_id: u32) {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn collect_descendant_pids(root_pid: i32) -> Vec<i32> {
     let mut seen = HashSet::new();
     let mut stack = vec![root_pid];
@@ -3702,7 +3714,7 @@ fn collect_descendant_pids(root_pid: i32) -> Vec<i32> {
     descendants
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn direct_child_pids(parent_pid: i32) -> Vec<i32> {
     let mut command = Command::new("/usr/bin/pgrep");
     command.arg("-P").arg(parent_pid.to_string());
