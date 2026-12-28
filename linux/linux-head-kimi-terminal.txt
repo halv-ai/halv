@@ -1,0 +1,18 @@
+18:20:31 PASS 3 Kimi, Plan on: the refusal is on the screen []
+18:20:31 PASS 3 Kimi: the message returns to the field "QA464-K1 keep this text"
+18:20:31 PASS 3 Kimi: the message is not in the history [[["user", "QA464-SEED-0 question"], ["assistant", "Old answer 0 of the fixture"]], 2]
+18:20:31 PASS 3 Kimi: the CLI got no prompt []
+18:20:40 PASS 3 Kimi, Retry in Plan: refused, and the old answer stays in the history and on the screen [[["user", "QA464-SEED-0 question"], ["assistant", "Old answer 0 of the fixture"]], true]
+18:20:40 PASS 3 Kimi, Retry in Plan: the CLI got no prompt []
+18:20:45 PASS 3 Kimi, Plan off: the send works with the saved access "--yolo"
+18:21:07 PASS 4 Claude terminal, Plan on: it opens read-only ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume 552ad75f-d49e-4b79-bdaf-10d7034e5d0c"]
+18:21:16 PASS 4 Claude terminal, Plan off: the terminal stays open and is not replaced [[5643], []]
+18:21:29 PASS 4 Claude terminal, Plan off: /init reaches that terminal one time [[5643, "Create or improve the AGENTS.md for this project. Inspect the repository first, "]]
+18:22:22 PASS 4 Claude terminal, Plan off: the browser annotation reaches that terminal one time [[5643, "Create or improve the AGENTS.md for this project. Inspect the repository first, preserve useful existing instructions, and document only durable commands, conventions, and verification steps that future coding agents need."], [5643, "Address these browser annotations on http://127.0.0.1:8464/. Keep the requested scope narrow.\n\n1. [data-halv-annotation-id=\"a958bb08766d1431f\"] (html)\n   Visible text: QA464 page Save order\n   Comment: QA464 annotation: make this bigger\n   Viewport rect: x=0, y=0, width=827, height=277"]]
+18:22:22 PASS 4 Claude terminal: still one terminal process, never stopped [[5643], []]
+18:22:44 PASS 4 Codex terminal, Plan on: it opens read-only ["read-only", "--sandbox read-only --ask-for-approval never resume"]
+18:22:53 PASS 4 Codex terminal, Plan off: the terminal stays open and is not replaced [[6701], []]
+18:23:06 PASS 4 Codex terminal, Plan off: /init reaches that terminal one time [[6701, "Create or improve the AGENTS.md for this project. Inspect the repository first, "]]
+18:23:49 PASS 4 Codex terminal, Plan off: the browser annotation reaches that terminal one time [[6701, "Create or improve the AGENTS.md for this project. Inspect the repository first, preserve useful existing instructions, and document only durable commands, conventions, and verification steps that future coding agents need."], [6701, "Address these browser annotations on http://127.0.0.1:8464/. Keep the requested scope narrow.\n\n1. [data-halv-annotation-id=\"a57d805ef1273488b\"] (html)\n   Visible text: QA464 page Save order\n   Comment: QA464 annotation: make this bigger\n   Viewport rect: x=0, y=0, width=827, height=277"]]
+18:23:49 PASS 4 Codex terminal: still one terminal process, never stopped [[6701], []]
+18:23:51 SUMMARY 17 of 17 checks passed 

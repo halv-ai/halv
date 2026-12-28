@@ -1,0 +1,14 @@
+18:18:53 PASS 5 Claude Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:18:57 PASS 5 Claude Full access: the message was still in the queue when Plan went on []
+18:19:30 PASS 5 Claude Full access: the first turn had full access "--dangerously-skip-permissions"
+18:19:30 FAIL 5 Claude Full access: the queued message, sent after Plan went on, runs read-only and one time ["full", "--dangerously-skip-permissions", {"pid": 5373, "session": "aca015b7-8472-4ea1-8821-8abc1564597b", "at": "18:18:46.212"}, [{"pid": 5373, "session": "aca015b7-8472-4ea1-8821-8abc1564597b", "at": "18:19:26.560"}]]
+18:19:50 PASS 5 Codex Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:19:54 PASS 5 Codex Full access: the message was still in the queue when Plan went on []
+18:20:27 PASS 5 Codex Full access: the first turn had full access "--yolo app-server"
+18:20:27 FAIL 5 Codex Full access: the queued message, sent after Plan went on, runs read-only and one time ["full", "--yolo app-server", {"pid": 5780, "session": "bd9a0c4f-4340-48c7-91c4-61d56fac1c42", "at": "18:19:43.323"}, [{"pid": 5780, "session": "bd9a0c4f-4340-48c7-91c4-61d56fac1c42", "at": "18:20:23.620"}]]
+18:20:47 PASS 5 Kimi Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:20:51 PASS 5 Kimi Full access: the message was still in the queue when Plan went on []
+18:21:31 FAIL 5 Kimi Full access: the queued message, sent after Plan went on, is refused with the text, and it is not lost [{"box": "", "running": false, "held": false, "queue": []}, "", false, [{"pid": 6354, "session": "ca4cd4ab-b36f-4ade-a353-0a7e7d622d00", "at": "18:21:20.704"}]]
+18:22:00 FAIL 6 Gemini, Plan on: a new terminal opens in plan mode ""
+18:22:29 FAIL 6 Antigravity, Plan on: a new terminal opens in plan mode "18:22:24 terminal 6964 []"
+18:22:31 SUMMARY 8 of 13 checks passed (control build)

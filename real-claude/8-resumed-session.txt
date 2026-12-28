@@ -1,0 +1,36 @@
+                                                                                    1 file changed                                                  ✕
+❯ Create the file other.txt with the text "ok" using the Write tool. Nothing else.  no commits yet — showing staged and new files
+⏺ Write(other.txt)                                                                  other.txt
+  ⎿  Wrote 1 line to other.txt
+      1 ok                                                                          ─────────────────────────────────────────────────────────────────
+                                                                                    other.txt (untracked)
+⏺ Created other.txt with the text "ok".                                             ─────────────────────────────────────────────────────────────────
+                                                                                    New file not yet staged.
+✻ Sautéed for 2s · done 2:49 PM                                                     Run `git add :/other.txt` to see line counts.
+❯ Make a short plan to add the line "- bread" at the end of notes.txt. Then ask me
+  for approval.
+  Read 1 file
+⏺ Updated plan
+  ⎿  /plan to preview
+⏺ Plan for notes.txt:
+  1. Add - bread as a new line at the end, after - milk.
+  2. Read the file back to check that it lists "Shopping list", "- milk" and "-
+     bread" in that order.
+  I haven't changed notes.txt. Do you approve this plan? If so, switch the
+  permission mode out of plan mode and I'll make the edit. A "yes" alone won't end
+  plan mode.
+✻ Churned for 6s · done 2:49 PM
+❯ The plan is approved. Leave plan mode and edit the file now, like you did with
+  other.txt.
+⏺ I haven't edited notes.txt, because plan mode is still on and I can't turn it off
+  from here. Your approval of the plan is clear, but only a change to the
+  session's permission mode ends plan mode. other.txt was different because plan
+  mode wasn't on then.
+  Switch the permission mode out of plan mode (in the terminal, Shift+Tab cycles
+  through modes), then send "go". I'll add - bread to the end of notes.txt and
+  check the result.
+✻ Cooked for 2s · done 2:49 PM
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

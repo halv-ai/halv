@@ -1,0 +1,14 @@
+18:19:09 PASS 5 Claude Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:19:13 PASS 5 Claude Full access: the message was still in the queue when Plan went on []
+18:19:46 PASS 5 Claude Full access: the first turn had full access "--dangerously-skip-permissions"
+18:19:46 PASS 5 Claude Full access: the queued message, sent after Plan went on, runs read-only and one time ["read-only", "--permission-mode plan --disallowedTools=ExitPlanMode --resume b24fa115-5913-43b0-a88a-1ab58fc88ca5", {"pid": 5234, "session": "b24fa115-5913-43b0-a88a-1ab58fc88ca5", "at": "18:19:02.023"}, [{"pid": 5332, "session": "b24fa115-5913-43b0-a88a-1ab58fc88ca5", "at": "18:19:42.267"}]]
+18:20:05 PASS 5 Codex Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:20:09 PASS 5 Codex Full access: the message was still in the queue when Plan went on []
+18:20:42 PASS 5 Codex Full access: the first turn had full access "--yolo app-server"
+18:20:42 PASS 5 Codex Full access: the queued message, sent after Plan went on, runs read-only and one time ["read-only", "--sandbox read-only --ask-for-approval never app-server", {"pid": 5650, "session": "e74faf76-a2e6-43e1-8b52-6f4a829784f0", "at": "18:19:58.267"}, [{"pid": 5758, "session": "e74faf76-a2e6-43e1-8b52-6f4a829784f0", "at": "18:20:38.486"}]]
+18:21:02 PASS 5 Kimi Full access: the second message waits in the queue {"box": "", "running": true, "held": false, "queue": ["QA464-Q2"]}
+18:21:06 PASS 5 Kimi Full access: the message was still in the queue when Plan went on []
+18:21:46 PASS 5 Kimi Full access: the queued message, sent after Plan went on, is refused with the text, and it is not lost [{"box": "", "running": false, "held": false, "queue": ["QA464-Q2"]}, "", true, []]
+18:22:14 PASS 6 Gemini, Plan on: a new terminal opens in plan mode "--approval-mode plan"
+18:22:47 PASS 6 Antigravity, Plan on: a new terminal opens in plan mode "18:22:42 terminal 6839 ['--mode=plan']"
+18:22:49 SUMMARY 13 of 13 checks passed 
