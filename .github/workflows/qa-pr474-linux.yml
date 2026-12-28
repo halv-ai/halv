@@ -15,7 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55
+  HEAD_UNDER_TEST: 94d4d3b67945224d589b559dce35b30f4da15f33
 
 jobs:
   build:
@@ -29,7 +29,7 @@ jobs:
           - build: main
             sha: 704235895b65b3cb98e12c500bcac45186a4f9aa
           - build: head
-            sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55
+            sha: 94d4d3b67945224d589b559dce35b30f4da15f33
     steps:
       - name: Restore the built app
         id: app
@@ -116,10 +116,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: terminal, only: "terminal", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: head, control: 0, cli: codex, part: terminal, only: "terminal", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: head, control: 0, cli: claude, part: worktree, only: "worktree", sha: 5383db14cf3e5f0e99bd8c52bcc730aac8fd7e55 }
-          - { build: main, control: 1, cli: claude, part: worktree, only: "worktree", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
+          - { build: head, control: 0, cli: claude, part: view, only: "view", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: switch, only: "accepted,switch", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: terminal, only: "terminal", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: queue, only: "queue", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: typed, only: "typed", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: worktree, only: "worktree", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: stop, only: "stop", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: claude, part: stopswitch, only: "stopswitch", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: view, only: "view", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: switch, only: "accepted,switch", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: terminal, only: "terminal", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: queue, only: "queue", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: typed, only: "typed", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: worktree, only: "worktree", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: stop, only: "stop", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: head, control: 0, cli: codex, part: stopswitch, only: "stopswitch", sha: 94d4d3b67945224d589b559dce35b30f4da15f33 }
+          - { build: main, control: 1, cli: claude, part: terminal, only: "terminal", sha: 704235895b65b3cb98e12c500bcac45186a4f9aa }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

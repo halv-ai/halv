@@ -46,7 +46,7 @@ def switch(cli, kind):
     if kind == "ongoing": show(b + "wp")
     elif kind == "terminal": show(TERM)
     else: open_item("Text conversation"); wait(box, 20, "composer")
-    refer(); fill(text_); time.sleep(1); assert (box() or {}).get("value") == text_, box()
+    refer(); fill(text_); time.sleep(1); (box() or {}).get("value") == text_ or (fill(text_, clear=True), time.sleep(1)); assert (box() or {}).get("value") == text_, box()
     r = wait(lambda: next((x for x in tabs() if any(bp in v for v in m.names(x))), None) or find("AXRow", bp), 10, "tab or sidebar row of B"); front(); pointer("click", box()); c = None
     if kind == "terminal": open(H + "/.fake-term-refuse", "w").write("8")
     else: refuse(s); c = m.busy()
@@ -63,7 +63,7 @@ def switch(cli, kind):
     if CONTROL: info(n + ": main, view on B", got); allow(); check(n + ": main loses the message", not (w["composer"] or w["queue_db"] or w["queue_ui"] or w["history"] or w["draft_db"]), got); return
     check(n + ": the text of B did not change", u["box"] == other and not u["queue"] and not u["held"] and "qa refused" not in text(t), got)
     check(n + ": the message is once in the saved queue of A, with its reference", len(q) == 1 and len(list(q.values())[0]) == 1 and s in list(q.values())[0][0][0] and list(q.values())[0][0][1] and not (w["history"] or w["cli"]), got)
-    a = list(q)[0] if q else None; title = db("select title from conversations where id=?", a)[0][0] if a else "?"; how = show(TERM if kind == "terminal" else m.re.escape(title[:24])); snap(s + "-view-A"); kind == "terminal" and uncover(n); t = snap(s + "-view-A-composer"); w, u = places(s)
+    a = list(q)[0] if q else None; title = db("select title from conversations where id=?", a)[0][0] if a else "?"; how = show(TERM if kind == "terminal" else m.re.escape(title[:24])); snap(s + "-view-A"); kind == "terminal" and uncover(n, other); assert (box() or {}).get("value") != other, "the driver did not reach A; saved places: %s" % places(s)[0]; t = snap(s + "-view-A-composer"); w, u = places(s)
     info(n + ": A shows the reason of the refusal", SHOWN["terminal" if kind == "terminal" else "disk"] in text(t)); check(n + ": A shows it once in the held queue", w["queue_ui"] == 1 and u["held"] and not u["box"], {"opened by": how, "ui": u, "alerts": [x for r in t for x in m.names(r) if "refused" in x or "exited" in x][:4]})
     allow(); os.path.exists(H + "/.fake-term-refuse") and os.remove(H + "/.fake-term-refuse"); fill("go on " + nx); key(RETURN)
     if kind == "terminal":
@@ -97,7 +97,7 @@ def queue(cli, kind, how):
 
 
 def worktree(cli, new_text):
-    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else ""); s = "qa3848%sw%ds" % (cli[1], new_text); text_ = "write the report " + s; late = "later qa3848%sw%dnp" % (cli[1], new_text); open_item("Text conversation"); wait(box, 20, "composer"); fill(text_); time.sleep(.8); refuse(s, BUSY); pointer("click", box()); key(RETURN)
+    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else ""); s = "qa3848%sw%ds" % (cli[1], new_text); text_ = "write the report " + s; late = "later qa3848%sw%dnp" % (cli[1], new_text); seed_conversation("qa3848%sw%dwp" % (cli[1], new_text)) if new_text else (open_item("Text conversation"), wait(box, 20, "composer")); fill(text_); time.sleep(.8); refuse(s, BUSY); pointer("click", box()); key(RETURN)
     wait(lambda: SHOWN["workspace"] in text(), 15, "refusal of the busy workspace"); time.sleep(3); snap(s + "-refused"); w, u = places(s); allow(); check(n + ": the refused text is back once", u["box"] == text_ and not (w["history"] or w["queue_db"]), {"where": w, "ui": u}); first = db("select title from conversations where draft like ?", "%" + s + "%")
     if new_text: fill(late, clear=True); time.sleep(1.5)
     must("AXButton", "^Run in a new worktree$")
@@ -113,9 +113,9 @@ def accepted(cli, kind):
 
 
 TERM = r"qa3848.termp|^(Claude|Codex)( Code)? \d"
-def uncover(n):
+def uncover(n, other=None):
     """The ended terminal covers the composer. The user closes its pane."""
-    if box(): return
+    if box() and box().get("value") != other: return
     press("AXButton", "^Close pane$", 4); time.sleep(2.5); seen = bool(box())
     if not seen: show(TERM)
     info(n + ": the ended terminal covered the composer", {"composer after Close pane": seen, "composer now": bool(box())}); snap("uncovered")
