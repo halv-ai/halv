@@ -286,10 +286,11 @@ export function markFailedHead(queued: QueuedMessage[], item: QueuedMessage) {
 
 /**
  * A saved message waits for the transport response. Other messages leave at
- * admission. A refused message leaves the queue, unless the queue is released.
+ * admission. A refused message leaves the queue only when nobody needs it back:
+ * the goal and a turn review keep their own copy.
  */
 export function queuedAdmission(
-  { durable, released }: { durable: boolean; released: boolean },
+  { durable, keepsRefused }: { durable: boolean; keepsRefused: boolean },
   isCurrent: () => boolean,
   hide: () => void,
   consume: () => void,
@@ -297,13 +298,15 @@ export function queuedAdmission(
   conversationId?: string | null,
 ) {
   return {
+    rejected: false,
     heldQueueId: durable ? queueId : undefined,
     /** The conversation whose queue holds the message. Another one can send it. */
     queueConversationId: durable ? conversationId : undefined,
     durable,
     isCurrent,
     reject() {
-      if (!released) consume();
+      this.rejected = true;
+      if (!keepsRefused) consume();
     },
     admit: durable ? hide : consume,
     accept() {

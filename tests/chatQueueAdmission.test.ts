@@ -15,6 +15,7 @@ import {
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
+import { holdForSend } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import { NEW_THREAD, type QueuedMessage } from "../src/types.ts";
 
@@ -125,7 +126,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     setReferenceIds: noOp as (change: string[] | ((current: string[]) => string[])) => void,
     persistConversationDraft: (_id: string, _text: string) => Promise.resolve(null), setComposerFocusSignal: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
-    createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
+    createQueuedAdmission, holdForSend, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
     markFailedHead, parseHeldQueue, queuedMessageIsSaved, restoredQueueAppends, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
     setHeldQueueConversationIds: noOp, createChatDispatch,
     ipc: { storage, chat: { send({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
@@ -1027,9 +1028,9 @@ async function leftRetry(t: test.TestContext, { typed, attachments = [], items =
   drafts.set("a", "FIRST");
   void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true, attachments });
   await flush();
-  if (typed) drafts.set("a", typed);
   app.calls[0].result.reject(new Error("workspace is busy"));
   await flush();
+  if (typed) drafts.set("a", typed);
   const retry = async () => {
     void app.rebuild().handleRunInNewWorktree();
     await flush();

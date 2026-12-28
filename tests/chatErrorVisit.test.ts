@@ -4,7 +4,9 @@ import { stripTypeScriptTypes } from "node:module";
 import { setImmediate } from "node:timers";
 import test from "node:test";
 import { compileFunction } from "node:vm";
-import { withMessageAfterFailedFirst } from "../src/heldQueue.ts";
+import { withFailedFirst, withMessageAfterFailedFirst } from "../src/heldQueue.ts";
+import { holdForSend } from "../src/sendReceipt.ts";
+import type { QueuedMessage } from "../src/types.ts";
 import { legacyNavigation, navigationConversationId } from "../src/appNavigation.ts";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -34,6 +36,7 @@ for (const reopen of [false, true]) {
     const a = { id: "a", projectId: 1, workflowMode: "build", draftOnly: true, messageCount: 0 };
     const draft = Promise.withResolvers<typeof a>();
     const launchedFor: string[] = [];
+    const queuedRef = { current: [] as QueuedMessage[] };
     const failure = "Fixture terminal failure";
     let banner = { visit: 0, message: null as string | null };
     const navigationRef = { current: legacyNavigation(a.id) };
@@ -64,7 +67,9 @@ for (const reopen of [false, true]) {
       clearTurnStop: noOp,
       turnStopsRef: { current: new Map() },
       navigationGenerationRef: { current: 0 },
-      missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, setQueueHeld: noOp,
+      missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, holdForSend, setQueueHeld: noOp,
+      deletedConversationIdsRef: { current: new Set() }, queuedRef, withFailedFirst, queuedMessageId: () => "returned",
+      replaceQueuedMessages: (next: QueuedMessage[]) => { queuedRef.current = next; },
       projectIdForQueuedTarget: () => 1,
       selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
       requestProjectIdForInput: (_existing: boolean, projectId: number) => projectId,
@@ -117,6 +122,8 @@ for (const reopen of [false, true]) {
 
     assert.deepEqual(launchedFor, [a.id], "the terminal launch still targets A");
     assert.equal(banner.message, reopen ? null : failure);
+    assert.deepEqual(queuedRef.current.map((item) => [item.conversationId, item.text]), [[a.id, "Fixture prompt"]],
+      "the refused message goes back to the queue of A");
   });
 }
 
@@ -161,7 +168,7 @@ for (const stopBeforeSend of [true, false]) {
       NEW_THREAD: "new", draftSaveTimersRef: { current: new Map() },
       draftSavePromisesRef: { current: new Map() }, conversationsRef: { current: [a] },
       turnStopsRef: { current: new Map() }, navigationGenerationRef: { current: 0 },
-      missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, setQueueHeld: noOp,
+      missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, holdForSend, setQueueHeld: noOp,
       projectIdForQueuedTarget: () => 1,
       selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
       requestProjectIdForInput: () => 1,

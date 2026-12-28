@@ -63,16 +63,15 @@ function createSystem(impl: Impl) {
     if (state.held.has(conversationId) || inFlight.has(conversationId)) return;
     const next = queued.find((item) => item.conversationId === conversationId);
     if (!next) return;
-    const released = state.releasing.has(conversationId);
     const admission = impl.queuedAdmission(
-      { durable: true, released },
+      { durable: true, keepsRefused: true },
       () => queued.includes(next),
       () => inFlight.set(conversationId, next.id),
       () => replace(queued.filter((item) => item !== next)),
     );
     if (refused) {
       admission.reject();
-      if (released) holdFailed(conversationId, next);
+      holdFailed(conversationId, next);
       return;
     }
     admissions.set(conversationId, admission);
@@ -257,14 +256,9 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
       // The app refuses the head before it sends it, for example without a subscription.
       case "refuse": {
         if (model.held || model.inFlight !== null || model.unsent.length === 0) continue;
-        if (model.row === "ordinary") {
-          const [refused] = model.unsent.splice(0, 1);
-          model.expected = model.expected.filter((entry) => entry !== refused.id);
-        } else {
-          model.unsent[0].failedFirst = true;
-          model.row = "held";
-          model.held = true;
-        }
+        model.unsent[0].failedFirst = true;
+        model.row = "held";
+        model.held = true;
         system.refuseNext(id);
         break;
       }
@@ -440,9 +434,9 @@ const mutants: Record<string, Impl> = {
       queued.filter(({ conversationId }) => state.held.has(conversationId!) || state.releasing.has(conversationId!)),
     ),
   },
-  "keeps a refused message in an ordinary queue": {
+  "drops a refused message from an ordinary queue": {
     ...real,
-    queuedAdmission: (admission, ...rest) => real.queuedAdmission({ ...admission, released: true }, ...rest),
+    queuedAdmission: (admission, ...rest) => real.queuedAdmission({ ...admission, keepsRefused: false }, ...rest),
   },
   "keeps the failed mark after the user sends again": {
     ...real,

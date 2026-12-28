@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ignoreHeldActivation } from "../keyboardGuards";
+import { holdForSend } from "../sendReceipt";
 import {
   agentSessionAgentLabel,
   agentSessionAgentSubtitle,
@@ -69,9 +70,10 @@ export function AgentSessionView({
       return;
     }
     setSending(true);
+    const receipt = holdForSend({ discard: () => setDraft("") });
     try {
       await onSend(entry.session.id, text);
-      setDraft("");
+      receipt.stored();
     } catch {
       // The session panel displays the shared store error.
     } finally {

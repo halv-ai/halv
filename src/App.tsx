@@ -521,6 +521,7 @@ import {
   withFailedFirst,
   withMessageAfterFailedFirst,
 } from "./heldQueue";
+import { holdForSend } from "./sendReceipt";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   addNoticeSession,
@@ -1598,7 +1599,7 @@ function App() {
   const [terminalOpeningByConversation, setTerminalOpeningByConversation] =
     useState<Record<string, TerminalOpeningState>>({});
   // Sessions whose opening a watcher already follows.
-  const terminalOpeningWatchesRef = useRef(new Set<string>());
+  const terminalOpeningWatchesRef = useRef(new Map<string, Promise<boolean>>());
   const terminalOpeningRef = useRef(terminalOpeningByConversation);
   terminalOpeningRef.current = terminalOpeningByConversation;
   const [approvalDecisionsPending, setApprovalDecisionsPending] = useState<
@@ -2527,12 +2528,14 @@ function App() {
   }
 
   function restoreComposerDraftLocally(
-    conversationId: string,
+    conversationId: string | null,
     value: string,
     attachments: ImageAttachment[],
   ) {
-    draftsByConversationRef.current.set(conversationId, value);
-    draftAttachmentsByConversationRef.current.set(conversationId, attachments);
+    if (conversationId) {
+      draftsByConversationRef.current.set(conversationId, value);
+      draftAttachmentsByConversationRef.current.set(conversationId, attachments);
+    }
     if (currentConversationIdRef.current !== conversationId) {
       return;
     }
@@ -8211,6 +8214,8 @@ function App() {
     /** The explicit access mode of a new conversation, if any. */
     draftApprovalPolicy: ApprovalPolicy | null;
     waitForDelivery?: boolean;
+    /** Runs when the terminal has the message, or when it cannot get it. */
+    onSettled: (conversationId: string | null, delivered: boolean) => void;
   }): Promise<"sent" | "failed" | "unavailable"> {
     const { chatErrorVisit } = input;
     const reportChatError = (message: string) => publishChatError(chatErrorVisit, message);
@@ -8315,49 +8320,51 @@ function App() {
       }
       signalTerminalPromptSubmitted(sessionId);
       handleTerminalActivityChange(sessionId, "running");
-      if (!input.waitForDelivery) {
-        clearComposerDraftLocally(conversationId);
-        try {
-          const summary = await ipc.storage.consumeConversationDraft({ conversationId });
-          upsertConversationSummary(summary);
-        } catch (error) {
-          reportChatError(errorMessage(error));
-        }
-      }
-      if (promptAtSpawn) {
-        void watchTerminalOpening(sessionId, conversationId, reportChatError);
-      } else {
-        const delivery = deliverTextToTerminal(sessionId, conversationId, input.text, reportChatError);
-        if (input.waitForDelivery && !await delivery) return "failed";
-      }
+      const target = conversationId;
+      const delivery = (promptAtSpawn
+        ? watchTerminalOpening(sessionId, target, reportChatError)
+        : deliverTextToTerminal(sessionId, target, input.text, reportChatError)
+      ).then((delivered) => {
+        input.onSettled(target, delivered);
+        return delivered;
+      });
+      if (input.waitForDelivery && !await delivery) return "failed";
       return "sent";
     } catch (error) {
       const message = errorMessage(error);
       if (conversationId) {
         updateTerminalOpening(conversationId, { type: "fail", message });
-        const savedDraft = conversationsRef.current.find(
-          (conversation) => conversation.id === conversationId,
-        )?.draft;
-        if (savedDraft) {
-          restoreComposerDraftLocally(conversationId, savedDraft, []);
-        }
       }
+      input.onSettled(conversationId, false);
       reportChatError(message);
       return "failed";
     }
   }
 
   // The message already rode along as the CLI's prompt argument; this only
-  // waits for terminal output before it clears the opening spinner.
-  async function watchTerminalOpening(
+  // waits for terminal output before it clears the opening spinner. Returns
+  // false when the terminal closed or did not answer.
+  function watchTerminalOpening(
+    sessionId: string,
+    conversationId: string,
+    reportChatError: (message: string) => void,
+  ): Promise<boolean> {
+    // One watcher per session. The opening effect also starts one for the
+    // paths that only learn the session from the store.
+    const current = terminalOpeningWatchesRef.current.get(sessionId);
+    if (current) return current;
+    const watch = followTerminalOpening(sessionId, conversationId, reportChatError)
+      // The dedupe covers one live watcher, not the session for good.
+      .finally(() => terminalOpeningWatchesRef.current.delete(sessionId));
+    terminalOpeningWatchesRef.current.set(sessionId, watch);
+    return watch;
+  }
+
+  async function followTerminalOpening(
     sessionId: string,
     conversationId: string,
     reportChatError: (message: string) => void,
   ) {
-    // One watcher per session. The opening effect also starts one for the
-    // paths that only learn the session from the store.
-    if (terminalOpeningWatchesRef.current.has(sessionId)) return;
-    terminalOpeningWatchesRef.current.add(sessionId);
     try {
       const deadline = Date.now() + 15_000;
       for (;;) {
@@ -8375,16 +8382,16 @@ function App() {
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
       updateTerminalOpening(conversationId, { type: "attach" });
+      return true;
     } catch (error) {
       // The session already settled the opening, for example with its exit.
       // A later timeout of this watcher is no news.
-      if (terminalOpeningRef.current[conversationId]?.phase !== "opening") return;
+      const phase = terminalOpeningRef.current[conversationId]?.phase;
+      if (phase !== "opening") return phase === "attached";
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
       reportChatError(message);
-    } finally {
-      // The dedupe covers one live watcher, not the session for good.
-      terminalOpeningWatchesRef.current.delete(sessionId);
+      return false;
     }
   }
 
@@ -8414,7 +8421,7 @@ function App() {
   ) {
     // An opening watcher that already follows the session keeps it.
     const ownsWatch = !terminalOpeningWatchesRef.current.has(sessionId);
-    terminalOpeningWatchesRef.current.add(sessionId);
+    if (ownsWatch) terminalOpeningWatchesRef.current.set(sessionId, Promise.resolve(true));
     try {
       const deadline = Date.now() + 15_000;
       for (;;) {
@@ -8450,10 +8457,11 @@ function App() {
       // The opening already failed, for example with the session's exit,
       // and the surface shows that error. A second one adds nothing. An
       // opening handed to the pane still reports the lost message.
-      if (terminalOpeningRef.current[conversationId]?.phase === "error") return;
+      if (terminalOpeningRef.current[conversationId]?.phase === "error") return false;
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
       reportChatError(message);
+      return false;
     } finally {
       if (ownsWatch) terminalOpeningWatchesRef.current.delete(sessionId);
     }
@@ -8737,9 +8745,13 @@ function App() {
     if (waitForDelivery) {
       return new Promise<boolean>((resolve) => queuedReviewResults.current.set(item.id, resolve));
     }
-    setDraft("");
-    setDraftAttachments([]);
-    setReferenceIds([]);
+    holdForSend({
+      discard() {
+        setDraft("");
+        setDraftAttachments([]);
+        setReferenceIds([]);
+      },
+    }).stored();
   }
 
   async function handleSteerMessage(
@@ -8877,7 +8889,9 @@ function App() {
     const reservedTargets = new Set(queuedAdmissionsRef.current.values());
     const eligible = (item: QueuedMessage) => {
       const target = queuedMessageTarget(item, turnConversationId);
-      return !queuedAdmissionsRef.current.has(item.id) && !reservedTargets.has(target) &&
+      // No conversation can hold a refused first message, so the item itself waits for the user.
+      const waitsForUser = item.failedFirstSend && (item.conversationId === null || item.conversationId === NEW_THREAD);
+      return !waitsForUser && !queuedAdmissionsRef.current.has(item.id) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
         !(target !== null && (heldQueueStateRef.current.held.has(target) || heldQueueWriter.savingDraft.has(target))) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
@@ -8924,7 +8938,8 @@ function App() {
       replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== queuedMessage.id));
     };
     const isCurrent = () => queuedRef.current.some((item) => item.id === queuedMessage.id);
-    const admission = createQueuedAdmission({ durable, released }, isCurrent, () => {
+    const keepsRefused = released || (queuedMessage.origin !== "goal" && !queuedMessage.turnReview);
+    const admission = createQueuedAdmission({ durable, keepsRefused }, isCurrent, () => {
       admitted = true;
       // Hide the active item but keep its position in the saved queue.
       sendingHeldRef.current.add(queuedMessage.id);
@@ -8960,8 +8975,8 @@ function App() {
       if (elsewhere && targetConversationId) lentAdmissionsRef.current.delete(targetConversationId);
       sendingHeldRef.current.delete(queuedMessage.id);
       // An ordinary message that no send admitted keeps its place in the queue.
-      if (durable && (released || admitted) && !consumed && admission.isCurrent()) {
-        setQueueHeld(targetConversationId, true);
+      if ((admission.rejected || (durable && (released || admitted))) && !consumed && admission.isCurrent()) {
+        if (targetConversationId) setQueueHeld(targetConversationId, true);
         replaceQueuedMessages(markFailedHead(queuedRef.current, queuedMessage));
       }
       if (consumed || durable) {
@@ -8975,7 +8990,7 @@ function App() {
       if (consumed && queueIsReleasing(targetConversationId)) dispatchNextQueuedMessage(targetConversationId);
       return;
     }
-    if (consumed || (admitted && !released)) return;
+    if (consumed || ((admitted || admission.rejected) && !released)) return;
 
     // Do not retry this conversation in the same drain, even if the guard
     // clears or there are more items for it. Leave its queue in place.
@@ -9078,12 +9093,16 @@ function App() {
       }
     }
     if (deletedConversationIdsRef.current.has(id)) return false;
-    if (transfer.edited) {
-      removeSubmittedInput(id, item, transfer.submitted);
-    } else if (draftsByConversationRef.current.get(id) === draft) {
-      clearComposerDraftLocally(id);
-      if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
-    }
+    holdForSend({
+      discard() {
+        if (transfer.edited) {
+          removeSubmittedInput(id, item, transfer.submitted);
+        } else if (draftsByConversationRef.current.get(id) === draft) {
+          clearComposerDraftLocally(id);
+          if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
+        }
+      },
+    }).stored();
     // The last in-flight item can finish while SQLite saves the append.
     if (wasReleasing && !heldQueueStateRef.current.held.has(id) && !heldQueueStateRef.current.releasing.has(id)) {
       const releasing = new Set(heldQueueStateRef.current.releasing).add(id);
@@ -9407,12 +9426,98 @@ function App() {
         ? draftsByConversationRef.current.get(startingConversationId) ?? ""
         : draftRef.current
       : "";
-    if (options.clearComposerDraft) {
-      clearComposerDraftLocally(startingConversationId);
-      if (options.referenceIds?.length && currentConversationIdRef.current === startingConversationId) {
-        setReferenceIds([]);
+    const submittedReferences = options.referenceIds ?? [];
+    // References are not in the draft, so a message of references alone has no text.
+    const unsentText = (options.editableText ?? submittedDraft) ||
+      (options.clearComposerDraft && submittedReferences.length > 0 ? "" : trimmedText);
+    let unsentReturned = false;
+    let unsentTarget = startingConversationId;
+    let terminalConversationId: string | null = null;
+    const givenBack: Pick<WorkspaceBusyRetryRequest, "restoredDraft" | "queuedMessageId"> = {};
+    // Do not put the unsent message over input composed while its turn was pending.
+    const composerIsEmpty = (id: string | null) => id
+      ? !draftsByConversationRef.current.get(id) && !draftAttachmentsByConversationRef.current.get(id)?.length
+      : !draftRef.current && !draftAttachmentsRef.current.length;
+    const queueUnsentMessage = (id: string, conversationId: string) => {
+      replaceQueuedMessages(withFailedFirst(queuedRef.current, {
+        id,
+        text: trimmedText,
+        conversationId,
+        origin: "user",
+        referenceIds: submittedReferences.length > 0 ? submittedReferences : undefined,
+        mentions: options.mentions?.length ? options.mentions : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        ...(conversationId === NEW_THREAD ? {
+          pinnedProjectId: requestProjectId,
+          pinnedWorkspaceId: newConversationWorkspaceId,
+          pinnedApprovalPolicy: requestDraftApprovalPolicy,
+          pinnedWorkflowMode: requestDraftWorkflowMode,
+        } : {}),
+        editableText: options.clearComposerDraft || conversationId === NEW_THREAD ? unsentText : options.editableText,
+      }));
+    };
+    const returnToComposer = (id: string | null) => {
+      if (!composerIsEmpty(id)) return false;
+      const savedDraft = conversationsRef.current.find((conversation) => conversation.id === id)?.draft;
+      restoreComposerDraftLocally(id, unsentText, attachments);
+      if (submittedReferences.length > 0) {
+        setReferenceIds((current) => [...new Set([...submittedReferences, ...current])]);
       }
-    }
+      if (id && (startingConversation?.draftOnly || unsentText !== (savedDraft ?? ""))) {
+        scheduleConversationDraftSave(id, unsentText);
+      }
+      givenBack.restoredDraft = unsentText;
+      return true;
+    };
+    const unsentViewIsOpen = () => currentConversationIdRef.current === unsentTarget && !options.background &&
+      // A terminal send opens its own view.
+      (terminalConversationId !== null || (navigationIsCurrent(turnNavigationGeneration) &&
+        (startingConversationId !== null || chatErrorVisit === currentChatVisit())));
+    const receipt = holdForSend({
+      clear() {
+        if (!options.clearComposerDraft) return;
+        clearComposerDraftLocally(startingConversationId);
+        if (submittedReferences.length > 0 && currentConversationIdRef.current === startingConversationId) {
+          setReferenceIds([]);
+        }
+      },
+      discard() {
+        // Storage clears the draft of a chat message itself. A terminal message has no row.
+        const id = terminalConversationId;
+        if (!id || options.waitForDelivery || queuedAdmission?.durable) return;
+        void ipc.storage.consumeConversationDraft({ conversationId: id }).then((summary) => {
+          upsertConversationSummary(summary);
+          const newerText = draftsByConversationRef.current.get(id);
+          if (newerText) scheduleConversationDraftSave(id, newerText);
+        }).catch((error) => reportChatError(errorMessage(error)));
+      },
+      giveBack() {
+        // The goal, a handoff, the review card and a background retry keep their own copy.
+        // So does the queue of a saved message.
+        if (unsentReturned || handoff || options.origin === "goal" || options.waitForDelivery || options.outcome ||
+            queuedAdmission?.durable || (unsentTarget && deletedConversationIdsRef.current.has(unsentTarget))) return;
+        unsentReturned = true;
+        const fromComposer = options.clearComposerDraft || options.editableText !== undefined;
+        if (fromComposer && unsentViewIsOpen() && returnToComposer(unsentTarget)) return;
+        // The card of the guided task offers its own retry.
+        if (options.guidedTask && !startingConversation?.draftOnly) return;
+        const id = queuedMessageId();
+        givenBack.queuedMessageId = id;
+        if (!unsentTarget) {
+          queueUnsentMessage(id, NEW_THREAD);
+          return;
+        }
+        const conversationId = unsentTarget;
+        setQueueHeld(conversationId, true);
+        queueUnsentMessage(id, conversationId);
+        if (!options.clearComposerDraft) return;
+        // With the message in the saved queue, a restart must not show it as a draft too.
+        void heldQueueWriter.flush(conversationId).then((saved) => {
+          if (!saved || deletedConversationIdsRef.current.has(conversationId)) return;
+          scheduleConversationDraftSave(conversationId, draftsByConversationRef.current.get(conversationId) ?? "");
+        });
+      },
+    });
     const requestSessionMode = handoff || subscriptionOnly
       ? "gui"
       : requestConversationMode === "agent"
@@ -9457,6 +9562,12 @@ function App() {
         workspaceId: newConversationWorkspaceId,
         draftApprovalPolicy: requestDraftApprovalPolicy,
         waitForDelivery: queuedAdmission?.durable || options.waitForDelivery,
+        onSettled(conversationId, delivered) {
+          terminalConversationId = conversationId;
+          unsentTarget = conversationId;
+          if (delivered) receipt.stored();
+          else receipt.refused();
+        },
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
@@ -9467,10 +9578,6 @@ function App() {
           requestProject?.trustLevel ?? null,
         ),
       });
-      if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length &&
-          currentConversationIdRef.current === startingConversationId) {
-        setReferenceIds(options.referenceIds);
-      }
       if (terminalDelivery === "sent") queuedAdmission?.accept();
       if (terminalDelivery !== "unavailable") return terminalDelivery === "sent";
     }
@@ -9623,23 +9730,7 @@ function App() {
       };
     }
     if (startingConversationId && !queuedAdmission) setQueueHeld(startingConversationId, false);
-    // Do not put the unsent message over input composed while its turn was pending.
-    const composerIsEmpty = (id: string) =>
-      !draftsByConversationRef.current.get(id) && !draftAttachmentsByConversationRef.current.get(id)?.length;
-    const queueUnsentMessage = (id: string, conversationId: string) => {
-      replaceQueuedMessages(withFailedFirst(queuedRef.current, {
-        id,
-        text: trimmedText,
-        conversationId,
-        origin: "user",
-        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-        mentions: options.mentions?.length ? options.mentions : undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
-      }));
-    };
     let undelivered = false;
-    let unsentReturned = false;
     // Stop ended the turn before the CLI had the message. Give it back once.
     const returnUnsentMessage = (id: string | null) => {
       if (!id || unsentReturned || handoff || options.origin === "goal" ||
@@ -9655,23 +9746,34 @@ function App() {
       // The review card and a retry in a new worktree keep their own copy.
       if (options.waitForDelivery || options.outcome) return;
       const isOpen = currentConversationIdRef.current === id;
-      const unsentReferences = options.referenceIds ?? [];
-      if (!composerIsEmpty(id) || (unsentReferences.length > 0 && !isOpen)) {
+      if (!composerIsEmpty(id) || (submittedReferences.length > 0 && !isOpen)) {
         setQueueHeld(id, true);
         queueUnsentMessage(queuedMessageId(), id);
         return;
       }
-      const unsentText = submittedDraft || options.editableText ||
-        (options.clearComposerDraft && unsentReferences.length > 0 ? "" : trimmedText);
       restoreComposerDraftLocally(id, unsentText, attachments);
       if (unsentText) void persistConversationDraft(id, unsentText);
       if (isOpen) {
-        if (unsentReferences.length > 0) {
-          setReferenceIds((current) => [...new Set([...unsentReferences, ...current])]);
+        if (submittedReferences.length > 0) {
+          setReferenceIds((current) => [...new Set([...submittedReferences, ...current])]);
         }
         setComposerFocusSignal((current) => current + 1);
       }
       if (queuedRef.current.some((item) => item.conversationId === id)) setQueueHeld(id, true);
+    };
+    const storageHasMessage = async (conversationId: string | null) => {
+      const storedText = inputRoute.kind === "shell" ? `!${inputRoute.command}` : trimmedText;
+      const ids = conversationId ? [conversationId]
+        : (await ipc.storage.listConversations().catch(() => []))
+          .filter((row) => pendingNewTurn && !pendingNewTurn.knownConversationIds.has(row.id) &&
+            row.projectId === requestProjectId)
+          .map((row) => row.id);
+      for (const id of ids) {
+        const messages = await ipc.storage.getMessages({ conversationId: id }).catch(() => []);
+        if (messages.some((stored) => stored.role === "user" && stored.content === storedText &&
+            Date.parse(stored.createdAt) >= requestStartedAt)) return true;
+      }
+      return false;
     };
     try {
       let requestWorkspaceId = newConversationWorkspaceId;
@@ -9784,6 +9886,7 @@ function App() {
       responseConversationId = response.conversationId;
       undelivered = response.promptNotDelivered === true;
       if (!undelivered) {
+        receipt.stored();
         if (options.outcome) options.outcome.accepted = true;
         // Release the reservation before the finally block drains the next item.
         queuedAdmission?.accept();
@@ -9843,11 +9946,8 @@ function App() {
       }
       // The transcript has the message, so the composer and the queue must not
       // offer it again. After a failed read the text stays available.
-      const storedText = inputRoute.kind === "shell" ? `!${inputRoute.command}` : trimmedText;
-      const firstMessageStored = firstSendFailed && startingConversationId !== null &&
-        (await ipc.storage.getMessages({ conversationId: startingConversationId }).catch(() => []))
-          .some((stored) => stored.role === "user" && stored.content === storedText &&
-            Date.parse(stored.createdAt) >= requestStartedAt);
+      const messageStored = !queuedAdmission?.durable && !handoff && !responseConversationId &&
+        await storageHasMessage(pendingNewTurn?.conversationId ?? startingConversationId);
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9980,48 +10080,24 @@ function App() {
       if (!conversationsReloaded) {
         await loadConversations().catch(() => undefined);
       }
-      let restoredToComposer = false;
-      if (
-        !unsentReturned &&
-        !firstMessageStored &&
-        (options.clearComposerDraft || (firstSendFailed && options.editableText !== undefined)) &&
-        startingConversationId &&
-        turnIsVisible(startingConversationId) &&
-        composerIsEmpty(startingConversationId)
-      ) {
-        const savedDraft = conversationsRef.current.find(
-          (conversation) => conversation.id === startingConversationId,
-        )?.draft;
-        // Text typed and queued while this send ran was saved as the draft.
-        // The composer gets the failed message back, not that text.
-        const restoredDraft = submittedDraft.trim()
-          ? submittedDraft
-          : options.clearComposerDraft ? savedDraft : options.editableText;
-        if (restoredDraft) {
-          if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
-          restoreComposerDraftLocally(
-            startingConversationId,
-            restoredDraft,
-            attachments,
-          );
-          restoredToComposer = true;
-          if (busyRetry) busyRetry.restoredDraft = restoredDraft;
-          if (firstSendFailed || restoredDraft !== savedDraft) {
-            scheduleConversationDraftSave(startingConversationId, restoredDraft);
-          }
+      unsentTarget = startingConversationId === null && currentConversationIdRef.current === null &&
+        chatErrorVisit === currentChatVisit() ? null : requestConversationId;
+      if (messageStored) receipt.stored();
+      const returnsToComposer = options.clearComposerDraft && !handoff && !responseConversationId &&
+        !unsentReturned && unsentText !== "";
+      if (messageStored || failedTurnState?.cancelAndRevertTurn) {
+        // The history has the message of an ongoing conversation, and the
+        // composer offers it again. The queue does not, because it would send it twice.
+        if (returnsToComposer && startingConversationId && !(messageStored && firstSendFailed) && unsentViewIsOpen()) {
+          returnToComposer(startingConversationId);
+        }
+      } else if (!responseConversationId) {
+        receipt.refused();
+        if (unsentReturned && startingConversationId === null) {
+          setMessages((current) => current.filter((entry) => entry.id !== optimisticMessageId));
         }
       }
-      if (
-        !unsentReturned && firstSendFailed && !firstMessageStored && !restoredToComposer && startingConversationId &&
-        options.origin !== "goal" && !options.handoff &&
-        !deletedConversationIdsRef.current.has(startingConversationId)
-      ) {
-        // The composer holds newer input, or the user left: the failed first
-        // message waits at the head of the held queue instead of being lost.
-        const id = queuedMessageId();
-        if (busyRetry) busyRetry.queuedMessageId = id;
-        queueUnsentMessage(id, startingConversationId);
-      }
+      if (busyRetry) Object.assign(busyRetry, givenBack);
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
     } finally {
@@ -12338,6 +12414,16 @@ function App() {
       }
 
       const queued = queuedRetry();
+      const retryAttachments = retry.options.attachments ?? [];
+      // The user can replace the returned text before the retry. That text is not part of this message.
+      const composerHasOnlyRetry =
+        draftsByConversationRef.current.get(retry.conversationId) === retry.restoredDraft &&
+        (draftAttachmentsByConversationRef.current.get(retry.conversationId) ?? [])
+          .every((attachment) => retryAttachments.some((entry) => entry.id === attachment.id));
+      const retryOptions: SendMessageOptions = {
+        ...retry.options,
+        editableText: retry.restoredDraft ?? retry.options.editableText,
+      };
       const selectNewWorkspace = () => {
         selectedWorkspaceIdRef.current = workspace.id;
         setSelectedWorkspaceId(workspace.id);
@@ -12366,12 +12452,15 @@ function App() {
             conversationId: retry.conversationId, options: retry.options,
           });
         } else {
-          await sendMessage(retry.text, retry.conversationId, retry.options);
+          await sendMessage(retry.text, retry.conversationId, {
+            ...retryOptions,
+            clearComposerDraft: retryOptions.clearComposerDraft && composerHasOnlyRetry,
+          });
         }
         return;
       }
 
-      const options: SendMessageOptions = { ...retry.options, pinnedWorkspaceId: workspace.id };
+      const options: SendMessageOptions = { ...retryOptions, pinnedWorkspaceId: workspace.id };
       // While another new conversation starts, this send returns at once. The
       // first conversation then keeps the message, so it stays on screen.
       if (userStayed() && !chatSendIsPending(null)) {
@@ -13066,7 +13155,7 @@ function App() {
     ? undefined : reattachedHandoffState.get(currentConversationId);
   const composerSendPending = selectedSendPending || cancelAndRevertPending || Boolean(reattachedHere);
   const queueWait = visibleQueuedMessages.length === 0 || currentConversationId === null
-    ? null
+    ? visibleQueuedMessages.some((item) => item.failedFirstSend) ? "first-failed" : null
     : queueWaitReason({
         firstMessageSent: (currentConversation?.messageCount ?? 0) > 0,
         held: heldQueueConversationIds.has(currentConversationId),
@@ -15422,8 +15511,9 @@ function App() {
             void refreshCustomPrompts(composerProject?.rootPath ?? null);
           }}
           onSteer={async (text, paths) => {
+            const receipt = holdForSend({ discard: () => setReferenceIds([]) });
             await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);
-            setReferenceIds([]);
+            receipt.stored();
           }}
           onEditQueued={handleEditQueued}
           onRemoveQueued={handleDiscardQueued}
