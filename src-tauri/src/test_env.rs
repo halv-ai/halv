@@ -75,7 +75,7 @@ pub(crate) fn thread_directory() -> PathBuf {
 /// temp folder: the Linux sandbox hides `/tmp`, so a launcher there does not
 /// run. The build folder holds it.
 pub(crate) fn home_directory() -> PathBuf {
-    HOME_DIRECTORY.with(|directory| directory.0.clone())
+    HOME_DIRECTORY.with(|directory| directory.0.join("home"))
 }
 
 /// The app data folder of the current test, some folders below its home as in

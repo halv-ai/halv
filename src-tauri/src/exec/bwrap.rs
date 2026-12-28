@@ -1,5 +1,9 @@
 #[cfg(any(target_os = "linux", test))]
-use std::{path::PathBuf, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    process::Command,
+};
 
 #[cfg(any(target_os = "linux", test))]
 use super::{app_folders, normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
@@ -44,26 +48,8 @@ pub(super) fn bubblewrap_args(
             .iter()
             .filter(|root| !is_private_scratch_root(root))
             .collect::<Vec<_>>();
-        for root in &roots {
-            push_mount(&mut args, "--bind", root);
-        }
-
-        // A command can rename a folder that contains a mount point, but not
-        // the mount point itself. So each folder above the app data folder is
-        // also a mount point, and stays writable.
-        for exposed in app_folders::exposed_folders(&roots) {
-            if !exposed.folder.is_dir() {
-                continue;
-            }
-            for parent in &exposed.parents {
-                push_mount(&mut args, "--bind", parent);
-            }
-            push_mount(&mut args, "--ro-bind", &exposed.folder);
-            for root in &roots {
-                if app_folders::is_inside(root, &exposed.folder) {
-                    push_mount(&mut args, "--bind", root);
-                }
-            }
+        for (path, option) in mounts(&roots) {
+            push_mount(&mut args, option, &path);
         }
 
         for protected_path in protected_paths {
@@ -87,6 +73,53 @@ pub(super) fn bubblewrap_args(
     }
 
     args
+}
+
+/// The mounts of the write roots. The order of the map puts a folder before
+/// the folders in it.
+///
+/// A command can rename a folder that contains a mount point, but not the
+/// mount point itself. So each directory on the route to the app data folder is
+/// also a mount point, and stays writable.
+///
+/// A symbolic link cannot be a mount point. The folder that holds such a link
+/// is read-only, and the files and folders in it stay writable.
+#[cfg(any(target_os = "linux", test))]
+fn mounts(roots: &[&PathBuf]) -> BTreeMap<PathBuf, &'static str> {
+    let exposed = app_folders::exposed(roots);
+    let link_folders = exposed
+        .links
+        .iter()
+        .filter(|link| link.is_symlink())
+        .filter_map(|link| link.parent())
+        .map(std::path::Path::to_path_buf)
+        .collect::<BTreeSet<_>>();
+
+    let mut mounts = roots
+        .iter()
+        .map(|root| root.to_path_buf())
+        .chain(exposed.directories)
+        .map(|path| (path, "--bind"))
+        .collect::<BTreeMap<_, _>>();
+    let app_folders = exposed.folders.into_iter().filter(|folder| folder.is_dir());
+    for path in link_folders.iter().cloned().chain(app_folders) {
+        mounts.insert(path, "--ro-bind");
+    }
+    for entry in link_folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+    {
+        if entry
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_dir() || metadata.is_file())
+        {
+            // The entry can go away before bubblewrap starts.
+            mounts.entry(entry.path()).or_insert("--bind-try");
+        }
+    }
+    mounts
 }
 
 #[cfg(any(target_os = "linux", test))]

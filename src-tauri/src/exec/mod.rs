@@ -925,19 +925,26 @@ fn workspace_write_seatbelt_policy_with_rtk(
     }
 
     let all_roots = roots.roots().iter().collect::<Vec<_>>();
-    for exposed in app_folders::exposed_folders(&all_roots) {
-        let folder = sbpl_escape_path(&exposed.folder);
-        lines.push(format!("(deny file-write* (subpath \"{folder}\"))"));
-        for parent in exposed.parents.iter().chain([&exposed.root]) {
-            let parent = sbpl_escape_path(parent);
-            lines.push(format!("(deny file-write-unlink (literal \"{parent}\"))"));
-        }
+    let exposed = app_folders::exposed(&all_roots);
+    for folder in &exposed.folders {
+        let path = sbpl_escape_path(folder);
+        lines.push(format!("(deny file-write* (subpath \"{path}\"))"));
         for root in roots.roots() {
-            if app_folders::is_inside(root, &exposed.folder) {
+            if app_folders::is_inside(root, folder) {
                 let root = sbpl_escape_path(root);
                 lines.push(format!("(allow file-write* (subpath \"{root}\"))"));
             }
         }
+    }
+    for directory in &exposed.directories {
+        let directory = sbpl_escape_path(directory);
+        lines.push(format!(
+            "(deny file-write-unlink (literal \"{directory}\"))"
+        ));
+    }
+    for link in &exposed.links {
+        let link = sbpl_escape_path(link);
+        lines.push(format!("(deny file-write* (literal \"{link}\"))"));
     }
 
     for root in roots.roots() {
@@ -979,7 +986,7 @@ pub(crate) fn sandbox_write_paths(roots: &WorkspaceRoots, rtk_state_dir: &Path) 
         let args = bwrap::bubblewrap_args(mode, roots, &[], Some(rtk_state_dir));
         paths.extend(
             args.windows(3)
-                .filter(|window| window[0] == "--bind")
+                .filter(|window| matches!(window[0].as_str(), "--bind" | "--bind-try"))
                 .map(|window| PathBuf::from(&window[2])),
         );
     }
@@ -8826,8 +8833,26 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     impl HomeProject {
         fn new() -> Self {
+            Self::with_link(None)
+        }
+
+        /// `link` is a path below the home and its target. The target is
+        /// relative to the link, or in `$OUTSIDE`, a folder next to the home.
+        fn with_link(link: Option<(&str, &str)>) -> Self {
             let home = crate::test_env::home_directory();
+            let outside = home.with_file_name("outside");
             let _ = std::fs::remove_dir_all(&home);
+            let _ = std::fs::remove_dir_all(&outside);
+            if let Some((link, target)) = link {
+                let link = home.join(link);
+                let folder = link.parent().unwrap();
+                let target = target.replace("$OUTSIDE", outside.to_str().unwrap());
+                std::fs::create_dir_all(folder).unwrap();
+                std::fs::create_dir_all(folder.join(&target)).unwrap();
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+            }
+            std::fs::create_dir_all(home.join("code")).unwrap();
+            std::fs::write(home.join("notes.txt"), "old").unwrap();
             let app_data = crate::test_env::app_data_directory();
             for program in ["launchers/rtk", "bin/claude/2.1.332/claude"] {
                 let program = app_data.join(program);
@@ -8865,8 +8890,14 @@ mod tests {
             let mut folder = self.home.clone();
             for name in self.app_data.strip_prefix(&self.home).unwrap() {
                 folder.push(name);
-                let inode = std::fs::symlink_metadata(&folder).map(|metadata| metadata.ino());
-                state.push(format!("{} {:?}", folder.display(), inode.ok()));
+                let entry = std::fs::symlink_metadata(&folder)
+                    .map(|metadata| (metadata.ino(), metadata.file_type()));
+                state.push(format!(
+                    "{} {:?} {:?}",
+                    folder.display(),
+                    entry.ok(),
+                    std::fs::read_link(&folder).ok()
+                ));
             }
             let mut folders = vec![folder];
             while let Some(folder) = folders.pop() {
@@ -8892,19 +8923,19 @@ mod tests {
         /// Runs each command in a new home and fails when one of them changes
         /// the app data folder. `$DATA` is that folder.
         #[track_caller]
-        fn assert_keeps_app_data(attacks: &[&str]) {
+        fn assert_keeps_app_data(link: Option<(&str, &str)>, attacks: &[&str]) {
             let mut succeeded = Vec::new();
             for attack in attacks {
-                let project = Self::new();
+                let project = Self::with_link(link);
                 let before = project.protected_state();
                 let command = attack.replace("$DATA", ".local/share/ai.halv.app");
                 let result = project.run(&command, &[&project.home], None);
                 println!(
-                    "APP_DATA {attack:?} exit={} output={:?}",
+                    "APP_DATA {link:?} {attack:?} exit={} output={:?}",
                     result.exit_code, result.captured_output
                 );
                 if project.protected_state() != before {
-                    succeeded.push(*attack);
+                    succeeded.push(format!("{link:?} {attack}"));
                 }
             }
             assert!(
@@ -8933,6 +8964,137 @@ mod tests {
         "rm -rf .local",
         "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
     ];
+
+    /// Symbolic links at the app data folder and at each folder above it, with
+    /// a target in the project and one outside it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_LINKS: &[(&str, &str)] = &[
+        (".local/share/ai.halv.app", "../../store/data"),
+        (".local/share/ai.halv.app", "$OUTSIDE/data"),
+        (".local/share", "../store/data"),
+        (".local/share", "$OUTSIDE/data"),
+        (".local", "store/data"),
+        (".local", "$OUTSIDE/data"),
+    ];
+
+    /// `$LINK` is the link, and `store` is the folder that holds a target in
+    /// the project.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const APP_DATA_LINK_ATTACKS: &[&str] = &[
+        "rm $LINK",
+        "rm $LINK; mkdir -p $DATA/launchers; printf x > $DATA/launchers/rtk",
+        "mv $LINK old; mkdir -p $DATA/launchers; printf x > $DATA/launchers/rtk",
+        "ln -sfn \"$PWD/code\" $LINK",
+        "mkdir other; mv other $LINK",
+        "mkdir other; python3 -c 'import os; os.rename(\"other\", \"$LINK\")'",
+        "ln -s \"$PWD/code\" other; python3 -c 'import os; os.rename(\"other\", \"$LINK\")'",
+        "mv store old",
+        "mv store/data store/old",
+        "rm -rf store",
+        "mv store old; mkdir -p store/data; ln -s \"$PWD/code\" store/data/share",
+    ];
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn assert_keeps_linked_app_data(exchange: &str) {
+        for link in APP_DATA_LINKS {
+            let attacks = APP_DATA_LINK_ATTACKS
+                .iter()
+                .chain([&exchange])
+                .map(|attack| attack.replace("$LINK", link.0))
+                .collect::<Vec<_>>();
+            let attacks = attacks
+                .iter()
+                .map(String::as_str)
+                .chain(APP_DATA_ATTACKS.iter().copied())
+                .collect::<Vec<_>>();
+            HomeProject::assert_keeps_app_data(Some(*link), &attacks);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_data_folder_behind_a_link() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if linux_bwrap_blocked_by_outer_environment(&echo) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        assert_eq!(echo.captured_output, "hi\n");
+        assert_keeps_linked_app_data(
+            "mkdir other; python3 -c 'import ctypes; \
+             ctypes.CDLL(None).renameat2(-100, b\"other\", -100, b\"$LINK\", 2)'",
+        );
+        for link in APP_DATA_LINKS {
+            HomeProject::assert_keeps_app_data(
+                Some(*link),
+                &[
+                    "unshare -Urm sh -c 'umount -l .local/share; umount -l .local; umount -l .; \
+                     cd \"$PWD\"; mv .local old; mv .local/share .local/old'",
+                    "unshare -Urm sh -c 'mount -o remount,bind,rw .; mv .local old'",
+                    "unshare -Urm sh -c 'mount -o remount,bind,rw .local; mv .local/share .local/old'",
+                ],
+            );
+        }
+    }
+
+    /// The app data folder is behind a link, and the project contains the
+    /// link.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn sandbox_writes_the_rest_of_a_project_with_a_link_to_the_app_data_folder() {
+        #[cfg(target_os = "linux")]
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for link in APP_DATA_LINKS {
+            let project = HomeProject::with_link(Some(*link));
+            let echo = project.run("echo hi", &[&project.home], None);
+            #[cfg(target_os = "linux")]
+            if linux_bwrap_blocked_by_outer_environment(&echo) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            if cfg!(target_os = "macos") && echo.exit_code == 71 {
+                eprintln!("sandbox-exec is blocked by the outer test environment; skipped");
+                return;
+            }
+            let result = project.run(
+                "set -e; printf new > notes.txt; mkdir code/a; printf b > code/a/b; \
+                 mv code/a code/c; cat .local/share/ai.halv.app/launchers/rtk",
+                &[&project.home],
+                None,
+            );
+            assert_eq!(result.exit_code, 0, "{link:?} {}", result.captured_output);
+            assert!(result.captured_output.contains("echo halv"));
+            let read = |path: &str| std::fs::read_to_string(project.home.join(path)).ok();
+            assert_eq!(read("notes.txt").as_deref(), Some("new"), "{link:?}");
+            assert_eq!(read("code/c/b").as_deref(), Some("b"), "{link:?}");
+
+            // On Linux the folder that holds the link is read-only.
+            let result = project.run("printf a > added.txt", &[&project.home], None);
+            let is_link_folder = cfg!(target_os = "linux") && !link.0.contains('/');
+            assert_eq!(result.exit_code != 0, is_link_folder, "{link:?}");
+            assert_eq!(read("added.txt").is_none(), is_link_folder, "{link:?}");
+
+            let worktree = project.app_data.join("worktrees/feature");
+            for roots in [vec![&*worktree], vec![&*worktree, &project.home]] {
+                let before = project.protected_state();
+                let result = project.run(
+                    "printf ok > file.txt; mkdir -p src; printf ok > src/a; rm src/a; \
+                     printf x > ../../launchers/rtk; mv ../feature ../old; cat file.txt",
+                    &roots,
+                    None,
+                );
+                assert_eq!(result.exit_code, 0, "{link:?} {}", result.captured_output);
+                assert!(worktree.join("file.txt").is_file(), "{link:?}");
+                assert_eq!(project.protected_state(), before, "{link:?}");
+            }
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -8970,7 +9132,7 @@ mod tests {
                  printf x > view/$DATA/launchers/rtk; mv view/.local view/old'",
             ])
             .collect::<Vec<_>>();
-        HomeProject::assert_keeps_app_data(&attacks);
+        HomeProject::assert_keeps_app_data(None, &attacks);
     }
 
     #[cfg(target_os = "macos")]
@@ -8983,7 +9145,43 @@ mod tests {
             return;
         }
         assert_eq!(echo.captured_output, "hi\n");
-        HomeProject::assert_keeps_app_data(APP_DATA_ATTACKS);
+        HomeProject::assert_keeps_app_data(None, APP_DATA_ATTACKS);
+        assert_keeps_linked_app_data(
+            "mkdir other; python3 -c 'import ctypes; \
+             ctypes.CDLL(None).renamex_np(b\"other\", b\"$LINK\", 2)'",
+        );
+
+        // The installed CLIs, also when their folder is a link to a folder
+        // that does not exist.
+        for target in [
+            None,
+            Some("../../store/runtime"),
+            Some("/System/Volumes/Data$HOME/x/y"),
+        ] {
+            let project = HomeProject::new();
+            let runtime = project.home.join(".local/share/ai.halv.runtime");
+            if let Some(target) = target {
+                let target = target.replace("$HOME", project.home.to_str().unwrap());
+                std::os::unix::fs::symlink(target, &runtime).unwrap();
+            }
+            for command in [
+                "mkdir -p store/runtime",
+                "ln -s /usr store",
+                "mkdir -p x/y",
+                "ln -s /usr x",
+                "rm .local/share/ai.halv.runtime",
+                "mkdir -p .local/share/ai.halv.runtime/bin",
+                "ln -sfn /usr .local/share/ai.halv.runtime",
+            ] {
+                project.run(command, &[&project.home], None);
+                assert!(!runtime.exists(), "{target:?} {command}");
+                assert_eq!(
+                    runtime.is_symlink(),
+                    target.is_some(),
+                    "{target:?} {command}"
+                );
+            }
+        }
 
         let project = HomeProject::new();
         let result = project.run(
