@@ -7,7 +7,11 @@ permissions:
 jobs:
   measure:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [idle, mutations, load, acp]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -65,20 +69,29 @@ jobs:
             repeat "$1" none 0 $2 $insert
             repeat "$1" none 0 $2 $job
           }
-          all idle 100
-          sort ../notes.log | uniq -c
-          repeat idle watch 20 20 $card
-          repeat idle refusal-end 10 10 $refused
-          repeat idle refusal-reap 10 10 $refused
-          for i in $(seq 8); do (while :; do :; done) & done
-          all load 50
-          repeat load watch 20 20 $card
-          fails=0
-          for i in $(seq 20); do
-            "$bin" agent_sessions::acp:: --skip live_ > ../one.log 2>&1 || { fails=$((fails + 1)); tail -40 ../one.log; }
-          done
-          grep "test result" ../one.log
-          echo "QA3868 load | all ACP tests | failed $fails of 20"
-          kill $(jobs -p) || true
-          [ "$fails" -eq 0 ] || bad=1
+          busy() { for i in $(seq 8); do (while :; do :; done) & done; }
+          case "${{ matrix.part }}" in
+            idle)
+              all idle 100
+              sort ../notes.log | uniq -c ;;
+            mutations)
+              repeat idle watch 20 20 $card
+              repeat idle refusal-end 10 10 $refused
+              repeat idle refusal-reap 10 10 $refused
+              busy
+              repeat load watch 20 20 $card ;;
+            load)
+              busy
+              all load 50 ;;
+            acp)
+              busy
+              fails=0
+              for i in $(seq 20); do
+                "$bin" agent_sessions::acp:: --skip live_ > ../one.log 2>&1 || { fails=$((fails + 1)); tail -40 ../one.log; }
+                grep "test result" ../one.log
+              done
+              echo "QA3868 load | all ACP tests | failed $fails of 20"
+              [ "$fails" -eq 0 ] || bad=1 ;;
+          esac
+          kill $(jobs -p) 2>/dev/null || true
           exit $bad
