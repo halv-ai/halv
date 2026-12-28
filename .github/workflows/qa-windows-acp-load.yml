@@ -1,0 +1,87 @@
+name: QA Windows ACP tests under load
+on:
+  push:
+    branches: ["qa/windows-acp-load"]
+permissions:
+  contents: read
+jobs:
+  acp:
+    name: acp (${{ matrix.build }})
+    runs-on: windows-2025
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: base
+            ref: 8d5402863e4fddd9c88b806d72ccaf0dcc6332c9
+          - build: fix
+            ref: 24009bd3b3b2dbe55376c1b1e62ca55920b12aed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Build
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 | tr -d '\r' > ../test-binary
+          cat ../test-binary; nproc; mkdir -p ../logs
+      - name: ACP tests without load
+        timeout-minutes: 10
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          for i in 1 2 3; do
+            start=$SECONDS; code=0
+            timeout -k 10 180 "$bin" agent_sessions::acp:: --skip live_ > ../logs/idle-$i.log 2>&1 || code=$?
+            echo "QA3812 ${{ matrix.build }} load=0 round=$i seconds=$((SECONDS - start)) exit=$code $(grep 'test result' ../logs/idle-$i.log)" | tee -a ../logs/numbers.txt
+          done
+      - name: ACP tests with 8 busy loops
+        if: always()
+        timeout-minutes: 32
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          bin=$(cat ../test-binary)
+          pids=()
+          for i in $(seq 8); do (while :; do :; done) > /dev/null 2>&1 & pids+=($!); done
+          trap 'kill -9 "${pids[@]}" 2>/dev/null || true' EXIT
+          for i in $(seq 40); do
+            # Stops early enough to print every number inside the step limit.
+            [ $SECONDS -lt 1500 ] || break
+            start=$SECONDS; code=0
+            timeout -k 10 300 "$bin" agent_sessions::acp:: --skip live_ > ../logs/load-$i.log 2>&1 || code=$?
+            echo "QA3812 ${{ matrix.build }} load=8 round=$i seconds=$((SECONDS - start)) exit=$code $(grep 'test result' ../logs/load-$i.log)" | tee -a ../logs/numbers.txt
+            [ $code -eq 0 ] || grep -E "running for over|FAILED|panicked" ../logs/load-$i.log | head -20 || true
+          done
+      - name: Keep the numbers
+        if: always()
+        shell: bash
+        run: cat logs/numbers.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: logs-${{ matrix.build }}
+          path: logs
