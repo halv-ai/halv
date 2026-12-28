@@ -41,21 +41,40 @@ jobs:
         run: |
           cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 > ../test-binary
           cat ../test-binary; nproc; uname -r
-      - name: Measure
+      - name: New tests, 100 rounds with each order
+        working-directory: src-tauri
+        run: |
+          bin=$(cat ../test-binary)
+          "$bin" exec::linux_tree 2>&1 | tail -30
+          for order in old new; do
+            if [ $order = old ]; then export QA_OLD_ORDER=1; else unset QA_OLD_ORDER; fi
+            for name in $("$bin" --list exec::linux_tree 2>/dev/null | sed -n 's/: test$//p'); do
+              failed=0
+              for i in $(seq 100); do
+                timeout 60 "$bin" --exact "$name" > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../new-$order.log; }
+              done
+              echo "QA3867 NEW order=$order rounds=100 failed=$failed $name"
+            done
+          done
+          tail -n 15 ../new-*.log || true
+      - name: Measure with each order
         working-directory: src-tauri
         run: |
           bin=$(cat ../test-binary)
           test=agent_sessions::acp::tests::ending_the_session_kills_running_terminals
-          for load in 0 4 16; do
-            pids=
-            for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
-            failed=0; : > ../events.txt
-            for i in $(seq 1000); do
-              timeout 60 "$bin" --exact "$test" --nocapture > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../failed.log; }
-              grep -oE 'exit_code: [^,]*, signal: [^,]*' ../one.log >> ../events.txt || echo "no event" >> ../events.txt
+          for order in old new; do
+            if [ $order = old ]; then export QA_OLD_ORDER=1; else unset QA_OLD_ORDER; fi
+            for load in 0 4 16; do
+              pids=
+              for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
+              failed=0; : > ../events.txt
+              for i in $(seq 1000); do
+                timeout 60 "$bin" --exact "$test" --nocapture > ../one.log 2>&1 || { failed=$((failed + 1)); cp ../one.log ../failed-$order.log; }
+                grep -oE 'exit_code: [^,]*, signal: [^,]*' ../one.log >> ../events.txt || echo "no event" >> ../events.txt
+              done
+              for pid in $pids; do kill "$pid"; done
+              echo "QA3867 SUMMARY order=$order load=$load rounds=1000 failed=$failed"
+              sort ../events.txt | uniq -c | sed 's/^/QA3867 event /'
             done
-            for pid in $pids; do kill "$pid"; done
-            echo "QA3867 SUMMARY load=$load rounds=1000 failed=$failed"
-            sort ../events.txt | uniq -c | sed 's/^/QA3867 event /'
           done
-          test -f ../failed.log && cat ../failed.log || true
+          cat ../failed-*.log || true

@@ -3682,7 +3682,7 @@ pub(crate) fn run_process_with_limits(
     })
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(unix)]
 fn terminate_unix_process_family(child_id: u32) {
     let descendants = collect_descendant_pids(child_id as i32);
     unsafe {
@@ -3696,7 +3696,7 @@ fn terminate_unix_process_family(child_id: u32) {
     }
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(unix)]
 fn collect_descendant_pids(root_pid: i32) -> Vec<i32> {
     let mut seen = HashSet::new();
     let mut stack = vec![root_pid];
@@ -3714,7 +3714,7 @@ fn collect_descendant_pids(root_pid: i32) -> Vec<i32> {
     descendants
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(unix)]
 fn direct_child_pids(parent_pid: i32) -> Vec<i32> {
     let mut command = Command::new("/usr/bin/pgrep");
     command.arg("-P").arg(parent_pid.to_string());

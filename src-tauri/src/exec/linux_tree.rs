@@ -32,7 +32,9 @@ struct Process {
 
 impl Process {
     fn read(pid: i32) -> Option<Self> {
-        Self::parse(pid, &fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+        // The kernel cuts the name after 15 bytes, also inside a character.
+        let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        Self::parse(pid, &String::from_utf8_lossy(&stat))
     }
 
     /// The name of the program is in parentheses and can contain spaces and
@@ -137,6 +139,9 @@ impl Root {
     /// Kills the command with all its processes. When the root already ended,
     /// this kills the processes that stay in its group.
     pub(super) fn terminate(self) {
+        if std::env::var_os("QA_OLD_ORDER").is_some() {
+            return super::terminate_unix_process_family(self.pid as u32);
+        }
         let Some(identity) = self.identity else {
             // SAFETY: the calls take no pointers.
             unsafe {
