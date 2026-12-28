@@ -38,9 +38,9 @@ def palette(a, name):
 
 
 # --- items 1 and 2
-def chat():
-    convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in ("claude", "codex") for p in P.SAVED)]
-    a = base("chat", convs + [P.OTHER]); a.start(); cases.ready(a); window(); a.shot("open"); a.dump("open"); say("models", [m for m in a.db("select distinct model, agent_backend from conversations")])
+def chat(only):  # one agent per start: more tabs do not fit in the tab bar
+    convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in (only,) for p in P.SAVED)]
+    a = base("chat-" + only, convs + [P.OTHER]); a.start(); cases.ready(a); window(); a.shot("open"); a.dump("open"); say("models", [m for m in a.db("select distinct model, agent_backend from conversations")])
     for i, (id, title, agent, policy, _) in enumerate(convs):
         try: one(a, i, id, title, agent, policy)
         except Exception as e: say("ERROR", title, traceback.format_exc()); a.shot("error-" + title.replace(" ", "-")); check("1/2 %s: finished" % title, False, str(e)[:300])
@@ -52,7 +52,7 @@ def one(a, i, id, title, agent, policy):
     choose(a, title, agent); say("composer before Plan:", label(a), saved(a, id)); on = plan(a, id, True)
     check("1 %s: the composer shows Plan mode, the saved access does not change" % n, "Plan" in str(on) and saved(a, id) == ("plan", policy), [on, saved(a, id)])
     regenerate(a); t0 = got(a, agent, "%s-%d" % (P.SEED, i)); a.shot(n.replace(" ", "-") + "-retry"); check("1 %s, Plan on: Retry runs read-only" % n, acc(t0) == P.READ, [acc(t0), f(t0), t0])
-    S = "QA464-C%d-" % i
+    S = "QA464-%s%d-" % (agent.upper(), i)
     send(a, S + "A"); t1 = got(a, agent, S + "A"); a.shot(n.replace(" ", "-") + "-plan-send"); check("1 %s, Plan on: a send runs read-only" % n, acc(t1) == P.READ, [acc(t1), f(t1), t1])
     off = plan(a, id, False); send(a, S + "B"); t2 = got(a, agent, S + "B"); a.shot(n.replace(" ", "-") + "-plan-off"); check("2 %s, Plan off: the next send has the saved access" % n, acc(t2) == want and "Plan" not in str(off), [acc(t2), f(t2), t2, off])
     check("2 %s, Plan off: it is a new process with the same history, and the Plan process ended" % n, t2["pid"] != t1["pid"] and t2["session"] == t1["session"] and not P.alive(t1["pid"]), [t1, t2, P.ended(a.home, agent, t1["pid"])])
@@ -91,9 +91,14 @@ def terminal(agent):
     check(n + ", Plan off: the browser annotation reaches that terminal one time", len([s for p, s in got_ if p == pid and "browser annotations on" in s and "QA464 annotation" in s]) == 1 and {p for p, _ in got_} == {pid}, [(p, s[:400]) for p, s in got_])
     check(n + ": still one terminal process, never stopped", T() == [pid] and P.alive(pid) and not P.ended(a.home, agent, pid), [T(), P.ended(a.home, agent, pid)]); say("chat prompts", [s[:120] for _, _, s in P.lines(a.home, agent) if s.startswith("prompt")]); a.kill()
 def annotate(a):
-    palette(a, "browser"); time.sleep(3); a.shot("browser"); a.click("//input[@aria-label='Browser address']"); x("key", "ctrl+a"); x("type", "--delay", "15", "http://127.0.0.1:8464/"); a.shot("browser-address"); x("key", "Return"); time.sleep(8); a.shot("browser-page"); a.dump("browser-page")
-    a.click("//button[normalize-space(.)='Annotate' or @aria-label='Annotate']"); time.sleep(1.5); img = a.until(lambda: a.find("//*[@data-pane-region or @aria-label='Browser']//img | //main//img"), 20, "page image")[-1]; a.at(img); time.sleep(2); a.shot("annotate-click"); a.dump("annotate-click")
-    a.click("//textarea[@placeholder='What should change here?']"); x("type", "--delay", "15", "QA464 annotation: make this bigger"); a.click("//button[normalize-space(.)='Save annotation']"); time.sleep(2); a.shot("annotation-saved"); a.click("//button[normalize-space(.)='Send annotations to chat']")
+    palette(a, "browser"); time.sleep(3); a.shot("browser"); a.click("//input[@aria-label='Browser address']"); x("key", "ctrl+a"); x("type", "--delay", "15", "http://127.0.0.1:8464/"); a.shot("browser-address"); x("key", "Return"); time.sleep(8)
+    page = "//img[starts-with(@alt,'Browser preview of')]"; up = lambda: any(a.js(VIS + "return vis(arguments[0])", {lib.KEY: e}) for e in a.find(page))
+    for _ in range(4):  # the first start of the browser can take longer than the 12 seconds that the app waits
+        if up(): break
+        a.shot("browser-not-up"); say("the page is not up, once more", a.js("return [...document.querySelectorAll('[role=alert]')].map(e=>e.innerText)")); window(); a.click("//input[@aria-label='Browser address']"); x("key", "ctrl+a"); x("type", "--delay", "15", "http://127.0.0.1:8464/"); x("key", "Return"); time.sleep(16)
+    a.shot("browser-page"); a.dump("browser-page")
+    a.click("//button[normalize-space(.)='Annotate' or @aria-label='Annotate']"); time.sleep(1.5); img = a.until(lambda: a.find(page), 20, "page image")[-1]; a.at(img); time.sleep(2); a.shot("annotate-click"); a.dump("annotate-click")
+    NOTE = "QA464 annotation: make this bigger"; window(); a.click("//textarea[@placeholder='What should change here?']"); time.sleep(.5); x("type", "--delay", "15", NOTE); a.until(lambda: a.js("return document.querySelector('textarea[placeholder^=\"What should change\"]').value") == NOTE, 5, "the comment in its field"); a.click("//button[normalize-space(.)='Save annotation']"); time.sleep(2); a.shot("annotation-saved"); a.click("//button[normalize-space(.)='Send annotations to chat']")
 
 
 # --- item 5
@@ -114,14 +119,14 @@ def google():
     for name, count, last in (("Gemini", lambda: len(P.terminals(a.home, "gemini")), lambda: P.flags(a.home, "gemini", P.terminals(a.home, "gemini")[-1])), ("Antigravity", lambda: len(agy()), lambda: agy()[-1])):
         try:
             a.click("//button[@aria-label='New tab']"); time.sleep(1); a.shot("new-tab-menu"); a.click("//*[@role='menuitem'][contains(.,%s)]" % json.dumps(name)); a.until(count, 60, name + " terminal"); time.sleep(4); say(name, "before Plan:", last())
-            palette(a, "plan"); time.sleep(1.5); say("plan rows", a.db("select title, mode, workflow_mode from conversations")); a.click("//summary[@aria-label='Split terminal right']"); time.sleep(1); a.shot(name + "-split-menu"); c = count(); a.click("//*[@role='menuitem' or self::button][starts-with(normalize-space(.),%s)]" % json.dumps(name)); a.until(lambda: count() > c, 60, "second terminal"); time.sleep(4); a.shot(name + "-plan"); a.xshot(name + "-plan")
+            palette(a, "plan"); time.sleep(1.5); say("plan rows", a.db("select title, mode, workflow_mode from conversations")); a.js(VIS + "document.querySelectorAll('[data-qa-now]').forEach(e=>e.removeAttribute('data-qa-now'));[...document.querySelectorAll('summary[aria-label=\"Split terminal right\"]')].filter(vis).at(-1).setAttribute('data-qa-now','1')"); a.click("//*[@data-qa-now]"); time.sleep(1); a.shot(name + "-split-menu"); c = count(); a.click("//*[@role='menuitem' or self::button][starts-with(normalize-space(.),%s)]" % json.dumps(name)); a.until(lambda: count() > c, 60, "second terminal"); time.sleep(4); a.shot(name + "-plan"); a.xshot(name + "-plan")
             check("6 %s, Plan on: a new terminal opens in plan mode" % name, re.search(r"--approval-mode[ =]plan|--mode=plan", last()), last())
         except Exception as e: say("ERROR", name, traceback.format_exc()); a.shot("error-" + name); a.dump("error-" + name); check("6 %s: finished" % name, False, str(e)[:300])
     a.kill()
 
 
 install(lib.DEFAULT); t = cases.template(); say("TEMPLATE", dict(zip([r[1] for r in t.db("pragma table_info(conversations)")], t.db("select * from conversations")[0]))); serve()
-JOBS = [(chat,), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google,)]
+JOBS = [(chat, "claude"), (chat, "codex"), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google,)]
 for j in JOBS:
     if not ONLY or j[0].__name__ in ONLY: run(*j)
 finish(CONTROL)

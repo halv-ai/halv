@@ -47,8 +47,8 @@ def fullsend(s): send(s, True)
 
 
 # --- items 1 and 2
-def chat():
-    convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in ("claude", "codex") for p in P.SAVED)]
+def chat(only):  # one agent per start: more tabs do not fit in the tab bar
+    convs = [(P.cid(i + 1), "%s %s" % (g.title(), P.NAME[p]), g, p, {}) for i, (g, p) in enumerate((g, p) for g in (only,) for p in P.SAVED)]
     base_(convs + [P.OTHER]); snap("open")
     for i, (id, title, agent, policy, _) in enumerate(convs):
         try: one(i, id, title, agent, policy)
@@ -58,7 +58,7 @@ def one(i, id, n, agent, policy):
     choose(n, agent); info("composer before Plan", [label(), saved(id)]); on = plan(id, True)
     check("1 %s: the composer shows Plan mode, the saved access does not change" % n, "Plan" in on and saved(id) == ("plan", policy), [on, saved(id)])
     regenerate(); t0 = got(agent, "%s-%d" % (P.SEED, i)); snap(n + "-retry"); check("1 %s, Plan on: Retry runs read-only" % n, acc(t0) == P.READ, [acc(t0), f(t0), t0])
-    S = "QA464-C%d-" % i
+    S = "QA464-%s%d-" % (agent.upper(), i)
     fullsend(S + "A"); t1 = got(agent, S + "A"); snap(n + "-plan-send"); check("1 %s, Plan on: a send runs read-only" % n, acc(t1) == P.READ, [acc(t1), f(t1), t1])
     off = plan(id, False); fullsend(S + "B"); t2 = got(agent, S + "B"); snap(n + "-plan-off"); check("2 %s, Plan off: the next send has the saved access" % n, acc(t2) == want and "Plan" not in off, [acc(t2), f(t2), t2, off])
     check("2 %s, Plan off: it is a new process with the same history, and the Plan process ended" % n, t2["pid"] != t1["pid"] and t2["session"] == t1["session"] and not P.alive(t1["pid"]), [t1, t2, P.ended(H, agent, t1["pid"])])
@@ -95,8 +95,13 @@ def terminal_(agent):
     check(n + ", Plan off: the browser annotation reaches that terminal one time", len([s for q, s in g if q == p and "browser annotations on" in s and "QA464 annotation" in s]) == 1 and {q for q, _ in g} == {p}, [(q, s[:400]) for q, s in g])
     check(n + ": still one terminal process, never stopped", TT() == [p] and P.alive(p) and not P.ended(H, agent, p), [TT(), P.ended(H, agent, p)])
 def annotate():
-    palette("browser"); time.sleep(3); snap("4-browser"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); snap("4-browser-address"); key(RETURN); time.sleep(8); snap("4-browser-page")
-    click("AXButton", "^Annotate$"); img = wait(lambda: max((r for r in tree() if r["role"] == "AXImage" and r["w"] > 200 and r["h"] > 120), key=lambda r: r["w"] * r["h"], default=None), 25, "page image"); pointer("click", img); time.sleep(2); snap("4-annotate-click")
+    palette("browser"); time.sleep(3); snap("4-browser"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); snap("4-browser-address"); key(RETURN); time.sleep(8)
+    page = lambda: max((r for r in tree() if r["role"] == "AXImage" and r["w"] > 200 and any(n.startswith("Browser preview of") for n in names(r))), key=lambda r: r["w"], default=None)
+    for _ in range(4):  # the first start of the browser can take longer than the 12 seconds that the app waits
+        if page(): break
+        snap("4-browser-not-up"); log("the page is not up, once more"); click("*", "^Browser address$"); key(KA, "cmd"); qax("text", "http://127.0.0.1:8464/"); key(RETURN); time.sleep(16)
+    snap("4-browser-page")
+    click("AXButton", "^Annotate$"); img = wait(page, 25, "page image"); pointer("click", img); time.sleep(2); snap("4-annotate-click")
     note = wait(lambda: next((r for r in tree() if r["role"] == "AXTextArea" and r["w"] > 60 and not {"Message", "Terminal input"} & set(names(r)) and "xterm-helper-textarea" not in r["cls"]), None), 15, "annotation field"); pointer("click", note); qax("text", "QA464 annotation: make this bigger"); click("AXButton", "^Save annotation$"); snap("4-annotation-saved"); click("AXButton", "^Send annotations to chat$")
 
 
@@ -127,7 +132,7 @@ def main():
     os.makedirs(O, exist_ok=True)
     try:
         put(DMG); template(); serve()
-        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Google agents", google), ("1 and 2 chat", chat)): section(name, fn, *a)
+        for name, fn, *a in (("3 Kimi", kimi), ("4 Claude terminal", terminal_, "claude"), ("4 Codex terminal", terminal_, "codex"), ("5 Claude queue", queued, "claude"), ("5 Codex queue", queued, "codex"), ("5 Kimi queue", queued, "kimi"), ("6 Google agents", google), ("1 and 2 Claude chat", chat, "claude"), ("1 and 2 Codex chat", chat, "codex")): section(name, fn, *a)
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
     json.dump(results, open(O + "/results.json", "w"), indent=1, ensure_ascii=False, default=str); bad = [r for r in results if r["ok"] is False]
