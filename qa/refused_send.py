@@ -165,6 +165,12 @@ def terminal_inview(h, delay=3):
     if row["result"] != "BACK": row["problems"].append(row["result"])
     if not row["error"]: row["problems"].append("no visible error")
     if u["box"] == text and sorted(u["chips"]) != sorted(chips): row["problems"].append("chips came back as %s" % u["chips"])
+    if u["box"] == text and not row.get("way_back"):
+        # The composer shows under the ended terminal. The user closes the pane and opens the conversation again.
+        c = close_pane(h); row["way_back"] = [["Close pane", c], ["open again", search(h, cid)]]; w, u1 = h.where(s); row["pane_closed"] = [w, u1]; a.shot(s + "-pane-closed")
+        if not c: row["problems"].append("GAP: no Close pane button")
+        if u1["box"] != text or verdict(w, u1) != "BACK": row["problems"].append("after Close pane: %s, the composer has %r" % (w, u1["box"]))
+        if u1["box"] == text and sorted(u1["chips"]) != sorted(chips): row.setdefault("notes", []).append("the reference is gone after Close pane: %s" % u1["chips"])
     a.quit(); h.start(); time.sleep(5); row["reopened_by"] = show(h, cid); time.sleep(1); uncover(h, cid, row); w, u2 = h.where(s); row["reopened"] = [w, u2]; a.shot(s + "-reopened")
     if u2["box"] != text or verdict(w, u2) != "BACK": row["problems"].append("after the app opened again: %s, the composer has %r" % (w, u2["box"]))
     if u2["box"] == text and sorted(u2["chips"]) != sorted(chips): row.setdefault("notes", []).append("the reference is gone after the app opened again: %s" % u2["chips"])
@@ -176,6 +182,21 @@ def terminal_inview(h, delay=3):
     time.sleep(4); w, _ = h.where(s); row["after"] = w; a.shot(s + "-next")
     if w["cli"] != 1 or w["queue_db"] or w["draft_db"]: row["problems"].append("after the next Send: %s" % w)
     done(h, row)
+
+
+def terminal_output(h, delay, code):
+    """The CLI writes a line and then exits. Live output counts as a delivery. An exit at once can also return the message, with an error."""
+    a = h.a; cid = TERMINALS.pop(0); s = tok("y", "s"); text = s + " write the report"; row = {"case": "terminal, the CLI writes and exits with %d after %s s" % (code, delay), "token": s, "problems": []}; bad = row["problems"].append
+    show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, "%s %s" % (delay, code)); x11_focus(h); x11.key(RETURN)
+    try: a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal")
+    except AssertionError as e: bad("GAP: " + str(e)[:200])
+    time.sleep(delay + 6); w, u = h.where(s); err = error(h, "terminal"); a.shot(s + "-ended"); row.update(where=w, ui=u, error=err, alerts=alerts(h), starts=len(h.events(s, "terminal refused")))
+    back = u["box"] == text; row["result"] = "BACK" if back else "DELIVERED"
+    if back and (not err or w["queue_db"]): bad("returned without an error, or twice: %s" % w)
+    if not back and (err or u["box"] or w["composer"] or w["queue_db"] or w["draft_db"]): bad("not returned, but it left something: %s, error %s" % (w, err))
+    if back and delay: bad("returned after the live terminal wrote output")
+    if row["starts"] != 1: bad("the CLI started %d times with it" % row["starts"])
+    term(a, None); h.fill("", clear=True) if back else None; time.sleep(.5); done(h, row)
 
 
 def switch(h, kind, how, delay=5):
@@ -405,7 +426,7 @@ def accepted(h, kind):
 
 def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how in ("disk", "busy", "image")]
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
-def group_terminal(h): make_terminals(h, 6); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
+def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
 def group_typed(h): [guard(h, typed_case, k, how) for k in ("new", "ongoing") for how in ("disk", "busy")]
 def group_worktree(h): [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("no new text", "text after the refusal", "text during the Send")]; guard(h, worktree, "ongoing", "second reference")

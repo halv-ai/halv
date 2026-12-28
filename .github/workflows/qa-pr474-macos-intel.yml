@@ -24,10 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: codex, part: send, arch: x64, runner: macos-15-intel, sha: 94d4d3b67945224d589b559dce35b30f4da15f33, only: 'inview,switch,typed,accepted' }
-          - { build: head, control: 0, cli: codex, part: queue, arch: x64, runner: macos-15-intel, sha: 94d4d3b67945224d589b559dce35b30f4da15f33, only: 'queue,terminal,worktree,stop' }
-          - { build: head, control: 0, cli: claude, part: send, arch: x64, runner: macos-15-intel, sha: 94d4d3b67945224d589b559dce35b30f4da15f33, only: 'inview,switch,typed,accepted' }
-          - { build: head, control: 0, cli: claude, part: queue, arch: x64, runner: macos-15-intel, sha: 94d4d3b67945224d589b559dce35b30f4da15f33, only: 'queue,terminal,worktree,stop' }
+          - { build: head, control: 0, cli: codex, part: send, arch: x64, runner: macos-15-intel, sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a, only: 'inview,switch,typed,accepted' }
+          - { build: head, control: 0, cli: codex, part: queue, arch: x64, runner: macos-15-intel, sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a, only: 'queue,terminal,worktree,stop' }
+          - { build: head, control: 0, cli: claude, part: send, arch: x64, runner: macos-15-intel, sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a, only: 'inview,switch,typed,accepted' }
+          - { build: head, control: 0, cli: claude, part: queue, arch: x64, runner: macos-15-intel, sha: 03a33b2c2aaec00b33a671b4287b8c81658b567a, only: 'queue,terminal,worktree,stop' }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
