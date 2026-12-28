@@ -86,7 +86,7 @@ def profile():
                  ".gemini/antigravity-cli/settings.json": "{}", "alpha/README.md": "# alpha\n", "claude-fixture.log": ""}.items():
         with open(H + "/" + f, "w") as h: h.write(v)
     for rc in (".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".profile"):
-        with open(H + "/" + rc, "w") as h: h.write('export PATH="%s/.qa/bin:$PATH"\n' % H)
+        with open(H + "/" + rc, "w") as h: h.write('export PATH="%s/.qa/bin:$PATH"\nPS1="$ "\n' % H)
     for a in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=qa", "-c", "user.email=qa@example.invalid", "commit", "-qm", "init"]): cmd("git", "-C", H + "/alpha", *a)
 
 

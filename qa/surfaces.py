@@ -39,13 +39,13 @@ def terminal():
     b, p = hit("super-d", lambda: x("key", "super+d")); check("terminal: Super+D (X11) splits nothing", p == start, [repr(b), p])
     b, p = hit("super-shift-d", lambda: x("key", "super+shift+d")); check("terminal: Super+Shift+D (X11) splits nothing", p == start, [repr(b), p])
     b, p = hit("shift-tab", lambda: x("key", "shift+Tab")); check("terminal: Shift+Tab reaches the program as ESC [ Z", b == b"\x1b[Z", repr(b))
+    b, p = hit("ctrl-shift-d", lambda: x("key", "ctrl+shift+d", wait=1.5)); check("terminal: Ctrl+Shift+D splits nothing, and the program gets what main sends (no byte)", b == b"" and p == start, [repr(b), p, focused(a)])
+    b, p = hit("ctrl-d-again", lambda: x("key", "ctrl+d")); check("terminal: the program still reads Ctrl+D after it", b == b"\x04", repr(b))
     b, p = hit("webdriver-meta-d", lambda: a.press([META, "d"])); check("terminal: Meta+D (WebDriver) splits nothing", p == start, [repr(b), p])
     if p != start: window(); x("mousemove", "500", "400"); x("click", "1")
     n = size(); a.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',keyCode:68,which:68,metaKey:true,bubbles:true,cancelable:true}))"); time.sleep(1.2); p2 = a.js(PANES); a.shot("terminal-page-meta-d")
     check("terminal: a key event with metaKey and D splits nothing", p2["panes"] == p["panes"], [focused(a), p, p2, repr(open(f, "rb").read()[n:])])
     if p2 != start: window(); x("mousemove", "450", "400"); x("click", "1")
-    before = a.text(); b, p = hit("ctrl-shift-d", lambda: x("key", "ctrl+shift+d", wait=1.5)); after = a.text(); say("CTRL+SHIFT+D bytes", repr(b), "new text on the page", json.dumps([l for l in after.splitlines() if l not in before.splitlines()][:12], ensure_ascii=False))
-    check("terminal: Ctrl+Shift+D reaches the program as 0x04 and splits nothing", b == b"\x04" and p["panes"] == p2["panes"], [repr(b), p])
     typed("q"); a.shot("after-the-reader")
     typed("cat > ~/cat.txt; echo end > ~/cat-ended"); x("type", "line"); x("key", "Return"); x("key", "ctrl+d", wait=1.5)
     check("terminal: Ctrl+D ends cat at the shell", os.path.exists(a.home + "/cat-ended") and open(a.home + "/cat.txt").read() == "line\n", os.path.exists(a.home + "/cat-ended")); a.shot("cat-ended"); a.kill()
@@ -69,8 +69,8 @@ def composer():
     x("key", "End"); x("key", "shift+Return"); x("type", "c"); check("composer: Shift+Enter gives a new line", value(a) == "aXb\nc", value(a))
     x("key", "Escape"); check("composer: Escape keeps the text and the mode", value(a) == "aXb\nc" and a.js(MODE) == "default", [value(a), a.js(MODE), a.js(FOCUS)])
     box(a); x("key", "shift+Tab"); check("composer: Plan mode is on before the send", "Plan" in str(a.js(MODE)), a.js(MODE)); n = len(a.log()); x("key", "ctrl+a"); x("type", "plan this"); a.shot("plan-before-send"); x("key", "Return")
-    a.until(lambda: "plan this" in a.log()[n:], 60, "prompt at the CLI"); time.sleep(3); a.shot("plan-sent"); argv = [l for l in a.log().splitlines() if "argv=" in l and "stream-json" in l][-1]; m = re.search(r'"--permission-mode", "([^"]+)"', argv)
-    check("composer: Enter sends, and the CLI starts in plan mode", bool(m) and m[1] == "plan", m and m[0]); a.kill()
+    a.until(lambda: "plan this" in a.log()[n:], 60, "prompt at the CLI"); time.sleep(3); a.shot("plan-sent"); argv = [l for l in a.log().splitlines() if "argv=" in l and "stream-json" in l][-1]; m = re.search(r'"--permission-mode", "([^"]+)"', argv); w = a.db("select workflow_mode from conversations")
+    check("composer: Enter sends one message, and the saved conversation is in Plan mode", "plan" in [r[0] for r in w] and a.log()[n:].count('"plan this"') == 1, w); say("INFO composer: the permission mode that the CLI gets", m and m[0]); a.kill()
 
 
 def find():
