@@ -75,7 +75,8 @@ async function main() {
     // Preserve failure evidence before Playwright clears the output directory.
     return;
   } else {
-    const flags = args.slice(0, args.indexOf("--"));
+    const end = args.indexOf("--");
+    const flags = end < 0 ? args : args.slice(0, end);
     const ignored = args.includes("--ignored") ? ["--ignored"] : [];
     const names = new Set(first.tests.filter(test => test.row.result === "fail").map(test => test.name));
     for (const name of names) {
