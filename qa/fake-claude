@@ -12,7 +12,7 @@ def rd(name, default=None):
     try: return open(os.path.join(HOME, name)).read().strip()
     except Exception: return default
 a = sys.argv[1:]
-note("argv=" + json.dumps(a)[:900])
+note("argv=" + json.dumps(a)[:20000])
 if a[:1] == ["--version"]: print("2.1.100 (Claude Code)"); sys.exit(0)
 if a[:2] == ["auth", "status"]: print("Logged in (Halv QA fixture)"); sys.exit(0)
 if a[:2] == ["auth", "login"]: sys.exit(1)

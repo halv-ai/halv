@@ -30,7 +30,7 @@ def typed(text): x("type", "--delay", "30", text); x("key", "Return", wait=1)
 
 def terminal():
     """Item 7."""
-    a = cases.make("terminal", [], ""); prompt(a); shutil.copy(lib.QA + "/raw.py", a.home + "/raw.py"); a.start(); cases.ready(a); a.js(LOG); new_terminal(a)
+    a = cases.make("terminal", [], "a note"); prompt(a); shutil.copy(lib.QA + "/raw.py", a.home + "/raw.py"); a.start(); cases.ready(a); a.js(LOG); new_terminal(a)
     f = a.home + "/bytes"; typed("python3 ~/raw.py ~/bytes"); a.shot("reader"); size = lambda: os.path.getsize(f) if os.path.exists(f) else -1
     check("terminal: the raw reader runs", size() == 0, size()); start = a.js(PANES); say("panes", start); log(a, "typing"); got = {}
     def hit(label, act):
@@ -75,7 +75,7 @@ def composer():
 
 def find():
     """Item 9, the find bar."""
-    a = cases.make("find", [], ""); a.start(); cases.ready(a)
+    a = cases.make("find", [], "a note"); a.start(); cases.ready(a)
     for i, w in enumerate(("one", "two", "three")): a.keys(BOX, "question " + w + ENTER); a.until(lambda: a.db("select count(*) from messages where role='assistant'")[0][0] == i + 1 and not cases.ui(a)["running"], 60, "answer"); time.sleep(1.5)
     window(); time.sleep(.5); box(a); a.js(LOG); x("key", "ctrl+f", wait=1); x("type", "--delay", "30", "fixture answer"); time.sleep(.6); s = a.js(FIND); a.shot("find-open"); check("find: Ctrl+F opens the bar with 3 results", s and s["count"] == "1/3" and s["focus"], s); log(a, "open")
     def hit(key): x("key", key, wait=.8); s = a.js(FIND); a.shot("find-" + key.replace("+", "-")); log(a, key); say("FIND", key, json.dumps(s, ensure_ascii=False)); return s
@@ -89,7 +89,7 @@ def find():
 
 def tree():
     """Item 9, the project tree."""
-    a = cases.make("tree", [], ""); a.start(); cases.ready(a); window(); time.sleep(.5); a.js(LOG)
+    a = cases.make("tree", [], "a note"); a.start(); cases.ready(a); window(); time.sleep(.5); a.js(LOG)
     rows = a.js(VIS + "return [...document.querySelectorAll('[role=treeitem]')].filter(vis).map(e=>[e.dataset.treeKey,e.tabIndex])"); say("rows", rows); check("tree: the project row is there", rows, rows)
     def focus(): a.js("document.querySelector('.project-tree-root [role=treeitem]').focus()"); time.sleep(.3); return a.js(FOCUS)
     for how in ("x11", "webdriver"):
