@@ -3057,7 +3057,6 @@ mod tests {
     /// ran; `pr create` appends its arguments to `create.log`.
     #[cfg(unix)]
     fn fake_gh(directory: &Path, branch: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(directory).expect("fake gh directory should create");
         let state = directory.to_string_lossy();
         let pull_request = serde_json::json!({
@@ -3086,9 +3085,7 @@ mod tests {
              exit 2\n"
         );
         let path = directory.join("gh");
-        fs::write(&path, script).expect("fake gh should write");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-            .expect("fake gh should be executable");
+        crate::test_env::write_executable(&path, &script);
         path
     }
 
@@ -3336,11 +3333,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ship_names_the_gh_error_for_a_branch_without_commits() {
-        use std::os::unix::fs::PermissionsExt;
         let (base, root, _remote) = ship_sandbox("ship-gh-no-commits");
         assert_test_git(&root, &["checkout", "-q", "-b", "feature/gh-no-commits"]);
         let gh = base.join("no-commits-gh");
-        fs::write(
+        crate::test_env::write_executable(
             &gh,
             "#!/bin/sh
 \
@@ -3350,9 +3346,7 @@ mod tests {
 \
              exit 1
 ",
-        )
-        .expect("gh should write");
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("gh should run");
+        );
         assert_eq!(
             run_ship_step(&root, ShipStep::PullRequest, None, gh.as_os_str()),
             Err(SHIP_NOTHING_TO_SHIP.to_string())
@@ -3402,17 +3396,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ship_without_a_signed_in_github_cli_still_commits_and_pushes() {
-        use std::os::unix::fs::PermissionsExt;
         let (base, root, remote) = ship_sandbox("ship-no-gh");
         assert_test_git(&root, &["checkout", "-q", "-b", "feature/no-gh"]);
         let signed_out = base.join("signed-out-gh");
-        fs::write(
+        crate::test_env::write_executable(
             &signed_out,
             "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n",
-        )
-        .expect("signed-out gh should write");
-        fs::set_permissions(&signed_out, fs::Permissions::from_mode(0o755))
-            .expect("signed-out gh should be executable");
+        );
         let missing = base.join("missing-gh");
 
         for (gh, message) in [(&missing, "first"), (&signed_out, "second")] {

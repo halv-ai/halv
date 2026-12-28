@@ -1,0 +1,4 @@
+disallowed-methods = [
+  { path = "std::env::set_var", reason = "it changes the environment of every test in the process. In a test, use `crate::test_env::ProcessEnv`, or `ChildEnv` when only a child process needs the value. In the app, set the variable on the `Command`." },
+  { path = "std::env::remove_var", reason = "it changes the environment of every test in the process. In a test, use `crate::test_env::ProcessEnv`, or `ChildEnv` when only a child process needs the value. In the app, use `Command::env_remove`." },
+]

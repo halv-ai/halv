@@ -2642,9 +2642,7 @@ mod tests {
 
     #[test]
     fn credential_loader_honors_custom_claude_config_dir() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let config_dir = test_directory("custom-credential-directory");
         let credential_path = config_dir.join(".credentials.json");
         fs::write(
@@ -2657,24 +2655,17 @@ mod tests {
             .to_string(),
         )
         .expect("custom credential fixture should write");
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
 
         let credential = load_credential().expect("custom credential should load");
 
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         assert_eq!(credential.access_token, "custom-directory-token");
         let _ = fs::remove_dir_all(config_dir);
     }
 
     #[test]
     fn local_usage_fallback_honors_custom_claude_config_dir() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let config_dir = test_directory("custom-usage-directory");
         fs::write(
             config_dir.join(".claude.json"),
@@ -2687,15 +2678,10 @@ mod tests {
             }"#,
         )
         .expect("custom usage fixture should write");
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
 
         let windows = usage_windows();
 
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         assert_eq!(windows[0].used_percent, Some(23.0));
         let _ = fs::remove_dir_all(config_dir);
     }
@@ -2812,23 +2798,16 @@ mod tests {
     }
 
     fn with_test_credentials(contents: Option<&str>, assertion: impl FnOnce()) {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let config_dir = test_directory("stored-credentials");
         if let Some(contents) = contents {
             fs::write(config_dir.join(".credentials.json"), contents)
                 .expect("credentials fixture should write");
         }
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
 
         assertion();
 
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         let _ = fs::remove_dir_all(config_dir);
     }
 
@@ -3337,14 +3316,11 @@ mod tests {
 
     #[test]
     fn ponytail_prompt_tracks_mode_and_skips_the_active_claude_plugin() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let config_dir =
             env::temp_dir().join(format!("halv-claude-ponytail-{}", rand::random::<u64>()));
         fs::create_dir_all(&config_dir).expect("Claude config directory should exist");
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
 
         let gui_args = |mode| {
             gui_command_with_program(
@@ -3406,18 +3382,12 @@ mod tests {
         assert_eq!(appended_prompt(&gui_args(PonytailMode::Full)), None);
         assert_eq!(appended_prompt(&terminal_args(PonytailMode::Full)), None);
 
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         let _ = fs::remove_dir_all(config_dir);
     }
 
     #[test]
     fn fresh_interactive_spec_pins_the_assigned_session_id() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let spec = interactive_launch_spec_with_program(
             PathBuf::from("/tmp/claude"),
             Path::new("/tmp"),
@@ -3457,8 +3427,7 @@ mod tests {
             "{}\n",
         )
         .expect("session fixture should write");
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
         let spec_args = |resume: &str| {
             interactive_launch_spec_with_program(
                 PathBuf::from("/tmp/claude"),
@@ -3485,10 +3454,6 @@ mod tests {
         // A session Claude never persisted must not be resumed: --resume
         // exits 1, while --session-id reopens the same id cleanly.
         let unpersisted_args = spec_args("33333333-3333-4333-8333-333333333333");
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         let _ = fs::remove_dir_all(&config_dir);
 
         assert!(resumed_args
@@ -3998,9 +3963,7 @@ mod tests {
 
     #[test]
     fn a_strict_terminal_resume_fails_before_the_launch() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let config_dir =
             std::env::temp_dir().join(format!("halv-claude-strict-{:016x}", rand::random::<u64>()));
         // The CLI reads the real path of `/tmp`, `/private/tmp` on macOS.
@@ -4012,8 +3975,7 @@ mod tests {
             "{}\n",
         )
         .expect("session fixture should write");
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
         let launch = |resume: &str, resume_missing| {
             interactive_launch_spec_with_program_and_crux(
                 AgentKind::Claude,
@@ -4046,10 +4008,6 @@ mod tests {
         };
         let resumed = launch("22222222-2222-4222-8222-222222222222", ResumeMissing::Fail);
         let missing = launch("33333333-3333-4333-8333-333333333333", ResumeMissing::Fail);
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         let _ = fs::remove_dir_all(&config_dir);
 
         assert!(resumed
@@ -4061,7 +4019,7 @@ mod tests {
 
     #[test]
     fn a_strict_resume_uses_the_selected_claude_config_folder() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK.lock().unwrap();
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let root = std::env::temp_dir().join(format!(
             "halv-claude-selected-resume-{:016x}",
             rand::random::<u64>()
@@ -4077,8 +4035,7 @@ mod tests {
             fs::create_dir_all(&project).unwrap();
             fs::write(project.join(format!("{id}.jsonl")), "{}\n").unwrap();
         }
-        let previous = env::var_os("CLAUDE_CONFIG_DIR");
-        env::set_var("CLAUDE_CONFIG_DIR", &inherited);
+        process_env.set("CLAUDE_CONFIG_DIR", &inherited);
         let account = crate::wallet::AccountEnvironment {
             set: vec![(
                 "CLAUDE_CONFIG_DIR".into(),
@@ -4112,10 +4069,6 @@ mod tests {
         };
         let resumed = resume(selected_id);
         let wrong_folder = resume(inherited_id);
-        match previous {
-            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         fs::remove_dir_all(&root).unwrap();
 
         let spec = resumed.expect("the transcript in the selected folder must be resumable");
@@ -4230,11 +4183,8 @@ mod tests {
 
     #[test]
     fn subscription_proxy_preference_controls_terminal_routing() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude environment test lock poisoned");
-        let previous_base_url = env::var_os("ANTHROPIC_BASE_URL");
-        env::remove_var("ANTHROPIC_BASE_URL");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        process_env.remove("ANTHROPIC_BASE_URL");
         let root = test_directory("subscription-proxy");
         let rtk = root.join("rtk");
         write_test_executable(&rtk);
@@ -4287,17 +4237,13 @@ mod tests {
         .expect("session RTK settings should be JSON");
         assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "Bash");
 
-        env::set_var("ANTHROPIC_BASE_URL", " https://anthropic.example/custom ");
+        process_env.set("ANTHROPIC_BASE_URL", " https://anthropic.example/custom ");
         let custom_upstream = build(true);
         assert_eq!(
             launch_spec_env(&custom_upstream, "ANTHROPIC_CUSTOM_HEADERS"),
             Some("X-Headroom-Base-Url: https://anthropic.example/custom")
         );
 
-        match previous_base_url {
-            Some(value) => env::set_var("ANTHROPIC_BASE_URL", value),
-            None => env::remove_var("ANTHROPIC_BASE_URL"),
-        }
         let _ = fs::remove_file(settings_path);
         let _ = fs::remove_dir_all(root);
     }
@@ -4351,11 +4297,8 @@ mod tests {
 
     #[test]
     fn engine_upstreams_hold_every_upstream_that_a_lane_sends() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude environment test lock poisoned");
-        let previous_base_url = env::var_os("ANTHROPIC_BASE_URL");
-        env::remove_var("ANTHROPIC_BASE_URL");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
+        process_env.remove("ANTHROPIC_BASE_URL");
         assert_eq!(
             engine_upstreams(),
             vec![
@@ -4367,15 +4310,10 @@ mod tests {
         );
 
         // The subscription lane sends the gateway of the Halv environment.
-        env::set_var("ANTHROPIC_BASE_URL", " http://localhost:4000/anthropic ");
+        process_env.set("ANTHROPIC_BASE_URL", " http://localhost:4000/anthropic ");
         let upstreams = engine_upstreams();
         assert_eq!(upstreams[0], "http://localhost:4000/anthropic");
         assert_eq!(upstreams[0], claude_subscription_upstream());
-
-        match previous_base_url {
-            Some(value) => env::set_var("ANTHROPIC_BASE_URL", value),
-            None => env::remove_var("ANTHROPIC_BASE_URL"),
-        }
 
         assert_eq!(claude_api_key_upstream(None), ANTHROPIC_DEFAULT_BASE_URL);
         assert_eq!(
@@ -5161,9 +5099,7 @@ mod tests {
 
     #[test]
     fn task_routing_appends_the_coordinator_instructions() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let _process_env = crate::test_env::ProcessEnv::lock();
         let spec = |enabled: bool| {
             interactive_launch_spec_with_program_and_crux(
                 AgentKind::Claude,
@@ -5302,9 +5238,7 @@ mod tests {
 
     #[test]
     fn workflow_routing_joins_one_system_prompt_and_drops_a_codex_hint() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let _process_env = crate::test_env::ProcessEnv::lock();
         let args = routed_terminal_args(
             &SessionLane::ClaudeSubscription,
             "ask",
@@ -5352,9 +5286,7 @@ mod tests {
 
     #[test]
     fn routing_in_dont_ask_mode_allows_the_halv_tools() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let _process_env = crate::test_env::ProcessEnv::lock();
         let args = routed_terminal_args(
             &SessionLane::ClaudeSubscription,
             "never",
@@ -5372,9 +5304,7 @@ mod tests {
 
     #[test]
     fn the_ultracode_preference_writes_the_session_settings() {
-        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let _process_env = crate::test_env::ProcessEnv::lock();
         let settings = |lane: &SessionLane, ultracode: bool, session_id: &str| {
             let mut args = Vec::new();
             add_interactive_settings(&mut args, lane, session_id, None, None, ultracode)

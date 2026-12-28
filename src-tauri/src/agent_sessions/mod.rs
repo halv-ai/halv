@@ -175,8 +175,6 @@ pub(crate) fn codex_rollout_exists(home: &Path, cli_session_id: &str) -> bool {
 // A runaway backstop, not a product limit — Orca runs with no cap at all.
 const MAX_AGENT_SESSIONS: usize = 32;
 const SAVINGS_SETTLE_ATTEMPTS: usize = 7;
-#[cfg(test)]
-static CLAUDE_CONFIG_DIR_TEST_LOCK: Mutex<()> = Mutex::new(());
 const SAVINGS_SETTLE_STABLE_SAMPLES: usize = 3;
 const SAVINGS_SETTLE_DELAY: Duration = Duration::from_millis(350);
 const SAVINGS_SETTLE_ZERO_GRACE: Duration = Duration::from_millis(1_500);
@@ -13796,14 +13794,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_broken_engine_leaves_the_acp_agent_a_direct_context() {
-        use std::os::unix::fs::PermissionsExt;
-
         let resources =
             std::env::temp_dir().join(format!("halv-acp-broken-engine-{}", rand::random::<u64>()));
         let runtime = resources.join("headroom-runtime").join("headroom-runtime");
         std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
-        std::fs::write(&runtime, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_env::write_executable(&runtime, "#!/bin/sh\nexit 1\n");
         let sidecar = SidecarManager::new(0);
         sidecar.set_resource_dir(resources.clone());
         sidecar.set_enabled(true);
@@ -14383,9 +14378,7 @@ mod tests {
 
     #[test]
     fn claude_interactive_spec_keeps_proxied_lane_environment() {
-        let _guard = CLAUDE_CONFIG_DIR_TEST_LOCK
-            .lock()
-            .expect("Claude config test lock poisoned");
+        let mut process_env = crate::test_env::ProcessEnv::lock();
         let lane = SessionLane::ZaiGlm {
             credential: SessionCredential::ApiKey {
                 api_key: "secret-value".to_string(),
@@ -14402,8 +14395,7 @@ mod tests {
         std::fs::create_dir_all(&project_dir).expect("test directory should exist");
         std::fs::write(project_dir.join("resume-123.jsonl"), "{}\n")
             .expect("session fixture should write");
-        let previous = std::env::var_os("CLAUDE_CONFIG_DIR");
-        std::env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        process_env.set("CLAUDE_CONFIG_DIR", &config_dir);
         let spec = claude::interactive_launch_spec_with_program(
             PathBuf::from("/tmp/claude"),
             Path::new("/tmp"),
@@ -14420,10 +14412,6 @@ mod tests {
             None,
         )
         .expect("Claude interactive specification should build");
-        match previous {
-            Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
         let _ = std::fs::remove_dir_all(&config_dir);
         let spec = add_savings_stack_to_launch_spec(spec, "session-123");
         let args = spec_args(&spec);

@@ -133,9 +133,9 @@ pub(super) fn arm_exit_watchdog(timeout: Duration, on_timeout: impl FnOnce() + S
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::{macos_bundle_path, spawn_macos_relaunch_helper_with_opener};
+    use crate::test_env::write_executable;
     use std::{
         fs,
-        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
         sync::atomic::{AtomicU64, Ordering},
@@ -158,15 +158,6 @@ mod tests {
         ));
         fs::create_dir_all(&path).expect("test directory should be created");
         path
-    }
-
-    fn write_executable(path: &Path, contents: &str) {
-        fs::write(path, contents).expect("test executable should be written");
-        let mut permissions = fs::metadata(path)
-            .expect("test executable metadata should load")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).expect("test executable should be executable");
     }
 
     fn wait_for_child(child: &mut Child) {

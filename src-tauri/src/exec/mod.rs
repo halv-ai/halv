@@ -735,24 +735,11 @@ impl RtkHookNoticeFilter {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// A test sets this value to give the RTK and shell processes that it
-    /// starts on this thread a synthetic `HOME`.
-    static TEST_CHILD_HOME: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Sets the test `HOME` and clears any Claude config override on `command`.
-/// Outside tests, the function does nothing.
-fn apply_test_child_home(command: &mut Command) {
+/// Gives `command` the child environment of the current test. Outside tests,
+/// the function does nothing.
+fn apply_test_child_env(command: &mut Command) {
     #[cfg(test)]
-    TEST_CHILD_HOME.with(|home| {
-        if let Some(home) = home.borrow().as_ref() {
-            // RTK checks CLAUDE_CONFIG_DIR before falling back to HOME/.claude.
-            command.env("HOME", home).env_remove("CLAUDE_CONFIG_DIR");
-        }
-    });
+    crate::test_env::ChildEnv::current().apply_to(command);
     #[cfg(not(test))]
     let _ = command;
 }
@@ -1404,6 +1391,9 @@ pub(crate) fn rtk_database_path() -> PathBuf {
 }
 
 pub(crate) fn rtk_state_directory() -> PathBuf {
+    #[cfg(test)]
+    return crate::test_env::thread_directory().join("rtk-state");
+    #[cfg(not(test))]
     RTK_STATE_DIRECTORY.get().cloned().unwrap_or_else(|| {
         canonical_temp_directory().join(format!(
             "{RTK_STATE_DIRECTORY_PREFIX}{}",
@@ -1459,17 +1449,12 @@ fn launcher_root_for(app_data_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn launcher_root() -> Option<PathBuf> {
-    if let Some(root) = LAUNCHER_ROOT.get() {
-        return Some(root.clone());
-    }
     // Unit tests run without the app setup. Other builds never use the temp
     // directory, because a sandboxed command can write there.
     #[cfg(test)]
-    return Some(
-        canonical_temp_directory().join(format!("halv-launchers-test-{}", std::process::id())),
-    );
+    return Some(crate::test_env::thread_directory().join("launchers"));
     #[cfg(not(test))]
-    None
+    LAUNCHER_ROOT.get().cloned()
 }
 
 #[cfg(unix)]
@@ -2464,6 +2449,7 @@ fn try_rewrite_shell_command_with_rtk(
     ) else {
         return Ok(RtkRewriteAttempt::unavailable());
     };
+    apply_test_child_env(&mut command);
     command
         .current_dir(cwd)
         .env("PATH", &runtime.path)
@@ -2473,20 +2459,25 @@ fn try_rewrite_shell_command_with_rtk(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     host_env::apply_to_command(&mut command);
-    apply_test_child_home(&mut command);
     crate::process::hide_console(&mut command);
     configure_process_group(&mut command);
 
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(_) => return Ok(RtkRewriteAttempt::unavailable()),
+        Err(error) => {
+            return Ok(RtkRewriteAttempt::fallback(format!(
+                "RTK rewrite could not start: {error}. The command ran without a rewrite."
+            )));
+        }
     };
     let process_family = match ProcessFamily::attach(&child, None) {
         Ok(process_family) => process_family,
-        Err(_) => {
+        Err(error) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(RtkRewriteAttempt::unavailable());
+            return Ok(RtkRewriteAttempt::fallback(format!(
+                "RTK rewrite could not be protected: {error}. The command ran without a rewrite."
+            )));
         }
     };
     let captured = Arc::new(Mutex::new(Capture::with_limit(
@@ -2633,11 +2624,15 @@ fn prepare_private_directory(directory: &Path) -> bool {
 }
 
 fn path_with_preferred_rtk(binary: &Path) -> Option<OsString> {
+    #[cfg(test)]
+    let test_path = crate::test_env::ChildEnv::current().path;
+    #[cfg(not(test))]
+    let test_path = None;
     path_with_preferred_binary(
         binary,
         std::ffi::OsStr::new(rtk_binary_name()),
         launcher_root().as_deref(),
-        std::env::var_os("PATH").as_deref(),
+        test_path.or_else(|| std::env::var_os("PATH")).as_deref(),
     )
 }
 
@@ -2937,6 +2932,7 @@ fn run_shell_command_blocking(
             sandboxed.1
         }
     };
+    apply_test_child_env(&mut command);
     if let Some(runtime) = rtk_route.as_ref().map(RtkRoute::runtime) {
         command
             .env("PATH", &runtime.path)
@@ -2949,7 +2945,6 @@ fn run_shell_command_blocking(
         .stderr(Stdio::piped());
 
     host_env::apply_to_command(&mut command);
-    apply_test_child_home(&mut command);
     crate::process::hide_console(&mut command);
     configure_process_group(&mut command);
 
@@ -4771,15 +4766,10 @@ fn storage_safe_timestamp() -> String {
 /// `body`.
 #[cfg(all(test, unix))]
 pub(crate) fn write_sentinel_program(script: &Path, sentinel: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::write(
+    crate::test_env::write_executable(
         script,
-        format!("#!/bin/sh\n: > '{}'\n{body}\n", sentinel.display()),
-    )
-    .expect("sentinel program should write");
-    fs::set_permissions(script, fs::Permissions::from_mode(0o755))
-        .expect("sentinel program should become executable");
+        &format!("#!/bin/sh\n: > '{}'\n{body}\n", sentinel.display()),
+    );
 }
 
 /// Makes the local config of a test repository name a program that creates
@@ -5024,19 +5014,14 @@ impl FakeGitLfs {
     /// Writes the program, its log, and the empty global config in
     /// `directory`.
     pub(crate) fn new(directory: &Path) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let bin = directory.join("fake-git-lfs-bin");
         fs::create_dir_all(&bin).expect("fake git-lfs directory should create");
         let log = directory.join("fake-git-lfs.log");
         let program = bin.join("git-lfs");
-        fs::write(
+        crate::test_env::write_executable(
             &program,
-            FAKE_GIT_LFS_SCRIPT.replace("@LOG@", &format!("'{}'", log.display())),
-        )
-        .expect("fake git-lfs should write");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-            .expect("fake git-lfs should become executable");
+            &FAKE_GIT_LFS_SCRIPT.replace("@LOG@", &format!("'{}'", log.display())),
+        );
         let global = directory.join("fake-git-lfs-global.gitconfig");
         fs::write(&global, "").expect("empty global config should write");
 
@@ -5131,6 +5116,8 @@ fn make_stat_dirty(path: &Path) {
 mod tests {
     use super::*;
     use crate::storage::new_uuid_v4;
+    #[cfg(unix)]
+    use crate::test_env::{write_executable, ChildEnv, ChildEnvGuard};
     use serde_json::json;
 
     #[cfg(unix)]
@@ -6626,8 +6613,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn managed_git_ignores_repository_fsmonitor_hooks() {
-        use std::os::unix::fs::PermissionsExt;
-
         let repo = std::env::temp_dir().join(format!("halv-fsmonitor-{}", new_uuid_v4()));
         let sentinel = repo.join("fsmonitor-ran");
         let hook = repo.join("fsmonitor.sh");
@@ -6638,17 +6623,13 @@ mod tests {
         std::fs::write(repo.join("README.md"), "hello\n").expect("readme should write");
         git(&repo, &["add", "README.md"]);
         git(&repo, &["commit", "-m", "initial"]);
-        std::fs::write(
+        write_executable(
             &hook,
-            format!(
+            &format!(
                 "#!/bin/sh\n: > '{}'\nprintf 'token\\n'\n",
                 sentinel.display()
             ),
-        )
-        .expect("fsmonitor hook should write");
-        let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&hook, permissions).unwrap();
+        );
         git(
             &repo,
             &["config", "core.fsmonitor", hook.to_string_lossy().as_ref()],
@@ -7529,8 +7510,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn automatic_branch_creation_disables_repository_hooks() {
-        use std::os::unix::fs::PermissionsExt;
-
         let repo = std::env::temp_dir().join(format!("halv-git-hooks-{}", new_uuid_v4()));
         let sentinel = repo.join("post-checkout-ran");
         std::fs::create_dir_all(&repo).expect("repo dir should create");
@@ -7541,11 +7520,7 @@ mod tests {
         git(&repo, &["add", "README.md"]);
         git(&repo, &["commit", "-m", "initial"]);
         let hook = repo.join(".git/hooks/post-checkout");
-        std::fs::write(&hook, format!("#!/bin/sh\n: > '{}'\n", sentinel.display()))
-            .expect("post-checkout hook should write");
-        let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&hook, permissions).unwrap();
+        write_executable(&hook, &format!("#!/bin/sh\n: > '{}'\n", sentinel.display()));
 
         match prepare_first_write(&repo, "safe branch") {
             FirstWriteAction::Proceed(status) => {
@@ -7651,81 +7626,75 @@ mod tests {
     #[test]
     fn rtk_routes_supported_rewrites_and_preserves_cwd_db_and_output_path() {
         for rewrite_exit in [0, 3] {
-            let root = std::env::temp_dir()
-                .join(format!("halv-rtk-route-{rewrite_exit}-{}", new_uuid_v4()));
-            std::fs::create_dir_all(&root).expect("test cwd should create");
-            let rtk = write_fake_rtk(
-                &root.join("bin/rtk"),
+            let fixture = RtkFixture::new("route");
+            let rtk = fixture.write_rtk(
+                "bin/rtk",
                 &format!(
                     "#!/bin/sh\nif [ \"$1\" = rewrite ]; then\n  printf 'rtk wrapped-command'\n  exit {rewrite_exit}\nfi\nprintf 'WRAPPED cwd=%s db=%s telemetry=%s args=%s\\n' \"$PWD\" \"$RTK_DB_PATH\" \"$RTK_TELEMETRY_DISABLED\" \"$*\"\n"
                 ),
             );
             let streamed = Arc::new(Mutex::new(Vec::<u8>::new()));
             let streamed_for_callback = streamed.clone();
-            let result = run_shell_command_blocking(
-                ExecPlan {
-                    command: "printf ORIGINAL_SHOULD_NOT_RUN".to_string(),
-                    cwd: root.clone(),
-                    timeout_ms: 5_000,
-                    login: false,
-                    rtk_binary: Some(rtk),
-                    rtk_database_path: rtk_database_path(),
-                },
-                SandboxMode::DangerFullAccess,
-                WorkspaceRoots::for_cwd(&root),
-                Arc::new(AtomicBool::new(false)),
+            let result = fixture.run(
+                fixture.plan("printf ORIGINAL_SHOULD_NOT_RUN", Some(rtk)),
                 OutputCallback::new(move |chunk| {
                     streamed_for_callback
                         .lock()
                         .unwrap()
                         .extend_from_slice(chunk)
                 }),
-            )
-            .expect("rewritten command should execute");
+            );
 
-            assert_eq!(result.exit_code, 0);
+            assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
             assert_eq!(result.rtk_route, Some(RtkRouteKind::Rewritten));
             assert!(!result.captured_output.contains("ORIGINAL_SHOULD_NOT_RUN"));
-            let canonical_root = root.canonicalize().unwrap();
+            let canonical_root = fixture.root.canonicalize().unwrap();
             assert!(result
                 .captured_output
                 .contains(&format!("cwd={}", canonical_root.display())));
             assert!(result
                 .captured_output
-                .contains(&format!("db={}", rtk_database_path().display())));
+                .contains(&format!("db={}", fixture.database_path().display())));
             assert!(result.captured_output.contains("telemetry=1"));
             assert!(result.captured_output.contains("args=wrapped-command"));
             assert_eq!(
                 String::from_utf8(streamed.lock().unwrap().clone()).unwrap(),
                 result.captured_output
             );
-            let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[cfg(unix)]
+    fn rtk_rewrite_attempt(
+        fixture: &RtkFixture,
+        rtk: PathBuf,
+        timeout: Duration,
+    ) -> RtkRewriteAttempt {
+        try_rewrite_shell_command_with_rtk(
+            "printf ORIGINAL_COMMAND",
+            &fixture.root,
+            rtk,
+            fixture.database_path(),
+            &WorkspaceRoots::for_cwd(&fixture.root),
+            &AtomicBool::new(false),
+            RtkRewriteProbeOptions {
+                sandbox_mode: SandboxMode::DangerFullAccess,
+                timeout,
+            },
+        )
+        .expect("a failed rewrite probe should fall back")
     }
 
     #[cfg(unix)]
     #[test]
     fn rtk_rewrite_timeout_is_observable_and_falls_back() {
-        let root = std::env::temp_dir().join(format!("halv-rtk-timeout-{}", new_uuid_v4()));
-        std::fs::create_dir_all(&root).expect("test directory should create");
-        let rtk = write_fake_rtk(
-            &root.join("bin/rtk"),
+        let fixture = RtkFixture::new("timeout");
+        let rtk = fixture.write_rtk(
+            "bin/rtk",
             "#!/bin/sh\nif [ \"$1\" = rewrite ]; then sleep 5; exit 0; fi\nexit 97\n",
         );
 
-        let attempt = try_rewrite_shell_command_with_rtk(
-            "printf ORIGINAL_COMMAND",
-            &root,
-            rtk,
-            root.join("history.db"),
-            &WorkspaceRoots::for_cwd(&root),
-            &AtomicBool::new(false),
-            RtkRewriteProbeOptions {
-                sandbox_mode: SandboxMode::DangerFullAccess,
-                timeout: Duration::from_millis(50),
-            },
-        )
-        .expect("timed-out rewrite probe should fall back");
+        let attempt = rtk_rewrite_attempt(&fixture, rtk, Duration::from_millis(50));
 
         assert!(attempt.route.is_none());
         let warning = attempt
@@ -7736,54 +7705,74 @@ mod tests {
         assert!(warning.contains("the timeout was 50ms"));
         assert!(warning.contains("The command ran without a rewrite."));
         assert!(attempt.log_warning().is_none());
-        let _ = std::fs::remove_dir_all(root);
     }
+
+    #[cfg(unix)]
+    const EXPLICIT_RTK: &str = "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf '%s' \"$2\"; exit 3; fi\nprintf 'EXPLICIT args=%s db=%s\\n' \"$*\" \"$RTK_DB_PATH\"\n";
 
     #[cfg(unix)]
     #[test]
     fn explicitly_wrapped_rtk_command_uses_the_bundled_runtime_environment() {
-        let root = std::env::temp_dir().join(format!("halv-rtk-explicit-{}", new_uuid_v4()));
-        std::fs::create_dir_all(&root).expect("test cwd should create");
-        let rtk = write_fake_rtk(
-            &root.join("bundle/rtk-pinned"),
-            "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf '%s' \"$2\"; exit 3; fi\nprintf 'EXPLICIT args=%s db=%s\\n' \"$*\" \"$RTK_DB_PATH\"\n",
+        let fixture = RtkFixture::new("explicit");
+        let rtk = fixture.write_rtk("bundle/rtk-pinned", EXPLICIT_RTK);
+
+        let result = fixture.run(
+            fixture.plan("rtk already-wrapped", Some(rtk)),
+            OutputCallback::new(|_| {}),
         );
 
-        let result = run_shell_command_blocking(
-            ExecPlan {
-                command: "rtk already-wrapped".to_string(),
-                cwd: root.clone(),
-                timeout_ms: 5_000,
-                login: false,
-                rtk_binary: Some(rtk),
-                rtk_database_path: rtk_database_path(),
-            },
-            SandboxMode::DangerFullAccess,
-            WorkspaceRoots::for_cwd(&root),
-            Arc::new(AtomicBool::new(false)),
-            OutputCallback::new(|_| {}),
-        )
-        .expect("explicit RTK command should use the bundled launcher");
-
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(result.rtk_route, Some(RtkRouteKind::Rewritten));
+        assert_eq!(
+            result.rtk_route,
+            Some(RtkRouteKind::Rewritten),
+            "the fake RTK did not answer the rewrite probe: exit={} output={:?}",
+            result.exit_code,
+            result.captured_output
+        );
+        assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
         assert!(result
             .captured_output
             .contains("EXPLICIT args=already-wrapped"));
         assert!(result
             .captured_output
-            .contains(&format!("db={}", rtk_database_path().display())));
-        let _ = std::fs::remove_dir_all(root);
+            .contains(&format!("db={}", fixture.database_path().display())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicitly_wrapped_rtk_command_without_the_program_always_fails_and_says_why() {
+        for round in 0..10 {
+            let fixture = RtkFixture::new("missing");
+            let missing = fixture.root.join("bundle/rtk");
+
+            let result = fixture.run(
+                fixture.plan("rtk already-wrapped", Some(missing.clone())),
+                OutputCallback::new(|_| {}),
+            );
+            assert_eq!(result.rtk_route, None, "round {round}");
+            assert_eq!(result.exit_code, 127, "round {round}");
+            assert!(
+                result.captured_output.contains("rtk: command not found"),
+                "round {round}: {:?}",
+                result.captured_output
+            );
+
+            let attempt = rtk_rewrite_attempt(&fixture, missing, RTK_REWRITE_TIMEOUT);
+            assert!(attempt.route.is_none());
+            let warning = attempt.warning.expect("a probe that cannot start warns");
+            assert!(
+                warning.starts_with("RTK rewrite could not start: "),
+                "{warning}"
+            );
+        }
     }
 
     #[cfg(unix)]
     #[test]
     fn rtk_decline_uses_tracked_proxy_and_unavailable_binary_falls_back() {
-        let root = std::env::temp_dir().join(format!("halv-rtk-fallback-{}", new_uuid_v4()));
-        std::fs::create_dir_all(&root).expect("test cwd should create");
-        let marker = root.join("rtk-proxied");
-        let rtk = write_fake_rtk(
-            &root.join("bin/rtk"),
+        let fixture = RtkFixture::new("fallback");
+        let marker = fixture.root.join("rtk-proxied");
+        let rtk = fixture.write_rtk(
+            "bin/rtk",
             &format!(
                 "#!/bin/sh\nif [ \"$1\" = rewrite ]; then exit 1; fi\nif [ \"$1\" = proxy ]; then\n  shift\n  if [ \"$1\" = -- ]; then shift; fi\n  : > {}\n  exec \"$@\"\nfi\nexit 97\n",
                 shell_single_quote(&marker.to_string_lossy())
@@ -7792,21 +7781,10 @@ mod tests {
 
         for (binary, expect_proxy) in [(Some(rtk), true), (None, false)] {
             let _ = std::fs::remove_file(&marker);
-            let result = run_shell_command_blocking(
-                ExecPlan {
-                    command: "printf DIRECT_FALLBACK".to_string(),
-                    cwd: root.clone(),
-                    timeout_ms: 5_000,
-                    login: false,
-                    rtk_binary: binary,
-                    rtk_database_path: rtk_database_path(),
-                },
-                SandboxMode::DangerFullAccess,
-                WorkspaceRoots::for_cwd(&root),
-                Arc::new(AtomicBool::new(false)),
+            let result = fixture.run(
+                fixture.plan("printf DIRECT_FALLBACK", binary),
                 OutputCallback::new(|_| {}),
-            )
-            .expect("fallback command should execute");
+            );
             assert_eq!(result.exit_code, 0);
             assert_eq!(result.captured_output, "DIRECT_FALLBACK");
             assert_eq!(marker.exists(), expect_proxy);
@@ -7815,17 +7793,15 @@ mod tests {
                 expect_proxy.then_some(RtkRouteKind::Tracked)
             );
         }
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[cfg(unix)]
     #[test]
     fn login_shells_and_path_assignments_use_tracked_rtk_proxy() {
-        let root = std::env::temp_dir().join(format!("halv-rtk-ineligible-{}", new_uuid_v4()));
-        std::fs::create_dir_all(&root).expect("test cwd should create");
-        let marker = root.join("rtk-invoked");
-        let rtk = write_fake_rtk(
-            &root.join("bin/rtk"),
+        let fixture = RtkFixture::new("ineligible");
+        let marker = fixture.root.join("rtk-invoked");
+        let rtk = fixture.write_rtk(
+            "bin/rtk",
             &format!(
                 "#!/bin/sh\nif [ \"$1\" = proxy ]; then\n  printf '%s\\n' \"$*\" > {}\n  shift\n  if [ \"$1\" = -- ]; then shift; fi\n  exec \"$@\"\nfi\nexit 97\n",
                 shell_single_quote(&marker.to_string_lossy())
@@ -7838,21 +7814,9 @@ mod tests {
             ("env PATH=/usr/bin /usr/bin/printf ENV_PATH_DIRECT", false),
         ] {
             let _ = std::fs::remove_file(&marker);
-            let result = run_shell_command_blocking(
-                ExecPlan {
-                    command: command.to_string(),
-                    cwd: root.clone(),
-                    timeout_ms: 5_000,
-                    login,
-                    rtk_binary: Some(rtk.clone()),
-                    rtk_database_path: rtk_database_path(),
-                },
-                SandboxMode::DangerFullAccess,
-                WorkspaceRoots::for_cwd(&root),
-                Arc::new(AtomicBool::new(false)),
-                OutputCallback::new(|_| {}),
-            )
-            .expect("command should execute through RTK's tracked proxy");
+            let mut plan = fixture.plan(command, Some(rtk.clone()));
+            plan.login = login;
+            let result = fixture.run(plan, OutputCallback::new(|_| {}));
             assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
             assert_eq!(result.rtk_route, Some(RtkRouteKind::Tracked));
             assert!(
@@ -7866,17 +7830,15 @@ mod tests {
                 "unexpected RTK invocation for {command}"
             );
         }
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[cfg(unix)]
     #[test]
     fn cancellation_during_rtk_rewrite_stops_before_original_command() {
-        let root = std::env::temp_dir().join(format!("halv-rtk-cancel-{}", new_uuid_v4()));
-        std::fs::create_dir_all(&root).expect("test cwd should create");
-        let marker = root.join("original-ran");
-        let rtk = write_fake_rtk(
-            &root.join("bin/rtk"),
+        let fixture = RtkFixture::new("cancel");
+        let marker = fixture.root.join("original-ran");
+        let rtk = fixture.write_rtk(
+            "bin/rtk",
             "#!/bin/sh\nif [ \"$1\" = rewrite ]; then sleep 5; printf 'rtk noop'; exit 0; fi\n",
         );
         let cancel = Arc::new(AtomicBool::new(false));
@@ -7887,16 +7849,9 @@ mod tests {
         });
         let started = Instant::now();
         let result = run_shell_command_blocking(
-            ExecPlan {
-                command: format!(": > {}", shell_quote(&marker)),
-                cwd: root.clone(),
-                timeout_ms: 5_000,
-                login: false,
-                rtk_binary: Some(rtk),
-                rtk_database_path: rtk_database_path(),
-            },
+            fixture.plan(&format!(": > {}", shell_quote(&marker)), Some(rtk)),
             SandboxMode::DangerFullAccess,
-            WorkspaceRoots::for_cwd(&root),
+            WorkspaceRoots::for_cwd(&fixture.root),
             cancel,
             OutputCallback::new(|_| {}),
         );
@@ -7904,18 +7859,17 @@ mod tests {
         assert!(matches!(result, Err(ExecError::Cancelled)));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!marker.exists());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn bundled_rtk_records_a_sandboxed_real_command_in_the_shared_database() {
+    fn bundled_rtk_records_a_sandboxed_real_command_in_its_database() {
         let Some(rtk) = staged_rtk_binary_path().and_then(executable_rtk_file) else {
             panic!("the pinned RTK external binary must be staged before Rust tests");
         };
-        let _home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
+        let home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
         let cwd = std::env::current_dir().expect("current dir should resolve");
-        let before = rtk_command_count();
+        let before = rtk_command_count(&home.database_path());
         let result = run_shell_command_blocking(
             ExecPlan {
                 command: "git status --short".to_string(),
@@ -7923,7 +7877,7 @@ mod tests {
                 timeout_ms: 10_000,
                 login: false,
                 rtk_binary: Some(rtk),
-                rtk_database_path: rtk_database_path(),
+                rtk_database_path: home.database_path(),
             },
             SandboxMode::ReadOnly,
             WorkspaceRoots::for_cwd(&cwd),
@@ -7944,7 +7898,7 @@ mod tests {
         assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
         assert!(result.rtk_route.is_some());
         assert!(
-            rtk_command_count() > before,
+            rtk_command_count(&home.database_path()) > before,
             "RTK must persist this invocation where managed Headroom can poll it"
         );
     }
@@ -8050,6 +8004,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     struct SyntheticRtkHome {
         root: PathBuf,
+        _child_env: ChildEnvGuard,
     }
 
     #[cfg(target_os = "macos")]
@@ -8061,10 +8016,21 @@ mod tests {
                 .join("target/halv-test-fixtures")
                 .join(format!("rtk-home-{}", new_uuid_v4()));
             std::fs::create_dir_all(root.join(".claude")).expect("Claude folder should create");
-            let home = Self { root };
+            let child_env = ChildEnv {
+                home: Some(root.clone()),
+                path: None,
+            }
+            .install();
+            let home = Self {
+                root,
+                _child_env: child_env,
+            };
             home.make_notice_marker_stale();
-            TEST_CHILD_HOME.with(|child_home| *child_home.borrow_mut() = Some(home.root.clone()));
             home
+        }
+
+        fn database_path(&self) -> PathBuf {
+            rtk_database_path()
         }
 
         fn make_notice_marker_stale(&self) {
@@ -8089,7 +8055,7 @@ mod tests {
                 .stdin(Stdio::null());
             // This path would suppress the notice if it reached RTK.
             command.env("CLAUDE_CONFIG_DIR", self.root.join("missing-claude-config"));
-            apply_test_child_home(&mut command);
+            apply_test_child_env(&mut command);
             let output = command.output().expect("RTK probe should run");
             assert!(output.status.success());
             assert_eq!(
@@ -8104,7 +8070,6 @@ mod tests {
     #[cfg(target_os = "macos")]
     impl Drop for SyntheticRtkHome {
         fn drop(&mut self) {
-            TEST_CHILD_HOME.with(|child_home| *child_home.borrow_mut() = None);
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
@@ -8121,7 +8086,7 @@ mod tests {
         // The sandbox prevents RTK from renewing its notice marker, so each
         // run must keep the notice out of the command output.
         for run in 1..=2 {
-            let before = rtk_command_count();
+            let before = rtk_command_count(&home.database_path());
             let result = run_shell_command_blocking(
                 ExecPlan {
                     // `printf` uses the tracked proxy. Its output also proves
@@ -8131,7 +8096,7 @@ mod tests {
                     timeout_ms: 10_000,
                     login: false,
                     rtk_binary: Some(rtk.clone()),
-                    rtk_database_path: rtk_database_path(),
+                    rtk_database_path: home.database_path(),
                 },
                 SandboxMode::ReadOnly,
                 WorkspaceRoots::for_cwd(&cwd),
@@ -8153,7 +8118,7 @@ mod tests {
             assert_eq!(result.rtk_route, Some(RtkRouteKind::Tracked));
             assert_eq!(result.captured_output, "FIRST_PROMPT_RTK", "run {run}");
             assert!(
-                rtk_command_count() > before,
+                rtk_command_count(&home.database_path()) > before,
                 "RTK must track unsupported commands from the first prompt"
             );
         }
@@ -8163,29 +8128,21 @@ mod tests {
     #[test]
     fn rtk_hook_notice_text_stays_in_stderr_without_rtk() {
         let notice = std::str::from_utf8(RTK_HOOK_NOTICES[0]).expect("notice should use UTF-8");
-        let cwd = std::env::current_dir().expect("current dir should resolve");
+        let fixture = RtkFixture::new("notice");
         let streamed = Arc::new(Mutex::new(Vec::new()));
         let streamed_for_callback = streamed.clone();
-        let result = run_shell_command_blocking(
-            ExecPlan {
-                command: format!("printf '%s' {} >&2", shell_single_quote(notice)),
-                cwd: cwd.clone(),
-                timeout_ms: 10_000,
-                login: false,
-                rtk_binary: None,
-                rtk_database_path: rtk_database_path(),
-            },
-            SandboxMode::DangerFullAccess,
-            WorkspaceRoots::for_cwd(&cwd),
-            Arc::new(AtomicBool::new(false)),
+        let result = fixture.run(
+            fixture.plan(
+                &format!("printf '%s' {} >&2", shell_single_quote(notice)),
+                None,
+            ),
             OutputCallback::new(move |chunk| {
                 streamed_for_callback
                     .lock()
                     .unwrap()
                     .extend_from_slice(chunk);
             }),
-        )
-        .expect("command without RTK should execute");
+        );
         assert_eq!(result.exit_code, 0);
         assert_eq!(result.rtk_route, None);
         assert_eq!(result.captured_output, notice);
@@ -8214,7 +8171,7 @@ mod tests {
                 timeout_ms: 10_000,
                 login: false,
                 rtk_binary: Some(rtk),
-                rtk_database_path: rtk_database_path(),
+                rtk_database_path: home.database_path(),
             },
             SandboxMode::ReadOnly,
             WorkspaceRoots::for_cwd(&cwd),
@@ -8775,23 +8732,82 @@ mod tests {
 
     #[cfg(unix)]
     fn write_fake_rtk(path: &Path, contents: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         std::fs::create_dir_all(path.parent().unwrap()).expect("fake rtk parent should create");
-        std::fs::write(path, contents).expect("fake rtk should write");
-        let mut permissions = std::fs::metadata(path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(path, permissions).unwrap();
+        write_executable(path, contents);
         path.to_path_buf()
     }
 
+    /// The files and the child environment of one RTK test. No other test can
+    /// read or change the RTK program, its PATH, its launchers, or its
+    /// database.
+    #[cfg(unix)]
+    struct RtkFixture {
+        root: PathBuf,
+        _child_env: ChildEnvGuard,
+    }
+
+    #[cfg(unix)]
+    impl RtkFixture {
+        fn new(label: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("halv-rtk-{label}-{}", new_uuid_v4()));
+            let home = root.join("home");
+            std::fs::create_dir_all(&home).expect("RTK fixture should create");
+            let child_env = ChildEnv {
+                home: Some(home),
+                // An installed `rtk` must not replace the fake one.
+                path: Some("/usr/bin:/bin".into()),
+            }
+            .install();
+            Self {
+                root,
+                _child_env: child_env,
+            }
+        }
+
+        fn write_rtk(&self, name: &str, contents: &str) -> PathBuf {
+            write_fake_rtk(&self.root.join(name), contents)
+        }
+
+        fn database_path(&self) -> PathBuf {
+            rtk_database_path()
+        }
+
+        fn plan(&self, command: &str, rtk_binary: Option<PathBuf>) -> ExecPlan {
+            ExecPlan {
+                command: command.to_string(),
+                cwd: self.root.clone(),
+                timeout_ms: 5_000,
+                login: false,
+                rtk_binary,
+                rtk_database_path: self.database_path(),
+            }
+        }
+
+        fn run(&self, plan: ExecPlan, output: OutputCallback) -> ExecResult {
+            run_shell_command_blocking(
+                plan,
+                SandboxMode::DangerFullAccess,
+                WorkspaceRoots::for_cwd(&self.root),
+                Arc::new(AtomicBool::new(false)),
+                output,
+            )
+            .expect("command should execute")
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for RtkFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
     #[cfg(target_os = "macos")]
-    fn rtk_command_count() -> i64 {
-        let path = rtk_database_path();
-        if !path.is_file() {
+    fn rtk_command_count(database_path: &Path) -> i64 {
+        if !database_path.is_file() {
             return 0;
         }
-        rusqlite::Connection::open(path)
+        rusqlite::Connection::open(database_path)
             .and_then(|connection| {
                 connection.query_row("SELECT COUNT(*) FROM commands", [], |row| row.get(0))
             })

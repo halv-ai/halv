@@ -1,0 +1,266 @@
+//! The process environment in tests. Cargo runs the tests of this crate as
+//! threads of one process, so an environment variable, a shared folder, or an
+//! open file of one test can reach a neighbor. Tests change the environment
+//! only through this module; `clippy.toml` refuses the direct calls.
+
+use std::cell::RefCell;
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+static PROCESS_ENV: Mutex<()> = Mutex::new(());
+
+/// Holds the process environment for one test. The variables get their
+/// earlier values back on drop, also after a failed assertion.
+pub(crate) struct ProcessEnv {
+    earlier: Vec<(OsString, Option<OsString>)>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl ProcessEnv {
+    /// Waits until no other test holds the environment. A test that only
+    /// reads a variable that others change also needs this.
+    pub(crate) fn lock() -> Self {
+        Self {
+            earlier: Vec::new(),
+            // A panic restores the variables, so the lock stays usable.
+            _lock: PROCESS_ENV.lock().unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+
+    pub(crate) fn set(&mut self, name: &str, value: impl AsRef<OsStr>) {
+        self.keep_earlier(name);
+        write_variable(OsStr::new(name), Some(value.as_ref()));
+    }
+
+    pub(crate) fn remove(&mut self, name: &str) {
+        self.keep_earlier(name);
+        write_variable(OsStr::new(name), None);
+    }
+
+    fn keep_earlier(&mut self, name: &str) {
+        self.earlier.push((name.into(), std::env::var_os(name)));
+    }
+}
+
+impl Drop for ProcessEnv {
+    fn drop(&mut self) {
+        for (name, value) in self.earlier.drain(..).rev() {
+            write_variable(&name, value.as_deref());
+        }
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the one place that changes the process environment"
+)]
+fn write_variable(name: &OsStr, value: Option<&OsStr>) {
+    match value {
+        Some(value) => std::env::set_var(name, value),
+        None => std::env::remove_var(name),
+    }
+}
+
+/// A folder that only the current test uses. Each test has its own thread, so
+/// the RTK database and the launchers of one test go here and no neighbor
+/// sees them. The folder goes away with the thread.
+pub(crate) fn thread_directory() -> PathBuf {
+    THREAD_DIRECTORY.with(|directory| directory.0.clone())
+}
+
+struct ThreadDirectory(PathBuf);
+
+impl ThreadDirectory {
+    fn create() -> Self {
+        let temp = std::env::temp_dir();
+        let path = temp
+            .canonicalize()
+            .unwrap_or(temp)
+            .join(format!("halv-test-{}", crate::storage::new_uuid_v4()));
+        std::fs::create_dir_all(&path).expect("the folder of the test should create");
+        Self(path)
+    }
+}
+
+impl Drop for ThreadDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The environment of the RTK and shell processes that a test starts on its
+/// own thread. It does not change the process, so tests that use it can run
+/// at the same time.
+#[derive(Clone, Default)]
+pub(crate) struct ChildEnv {
+    pub(crate) home: Option<PathBuf>,
+    pub(crate) path: Option<OsString>,
+}
+
+thread_local! {
+    static THREAD_DIRECTORY: ThreadDirectory = ThreadDirectory::create();
+    static CHILD_ENV: RefCell<ChildEnv> = RefCell::default();
+}
+
+impl ChildEnv {
+    /// Applies until the guard drops, on this thread only.
+    #[must_use]
+    pub(crate) fn install(self) -> ChildEnvGuard {
+        ChildEnvGuard {
+            earlier: CHILD_ENV.replace(self),
+        }
+    }
+
+    pub(crate) fn current() -> Self {
+        CHILD_ENV.with_borrow(Clone::clone)
+    }
+
+    pub(crate) fn apply_to(&self, command: &mut Command) {
+        if let Some(home) = &self.home {
+            // RTK checks CLAUDE_CONFIG_DIR before falling back to HOME/.claude.
+            command.env("HOME", home).env_remove("CLAUDE_CONFIG_DIR");
+        }
+        if let Some(path) = &self.path {
+            command.env("PATH", path);
+        }
+    }
+}
+
+pub(crate) struct ChildEnvGuard {
+    earlier: ChildEnv,
+}
+
+impl Drop for ChildEnvGuard {
+    fn drop(&mut self) {
+        CHILD_ENV.set(std::mem::take(&mut self.earlier));
+    }
+}
+
+/// Writes a program that the test then runs.
+///
+/// Linux refuses to run a file that any process holds open for writing
+/// (`ETXTBSY`). If this process wrote the file, a child that a neighbor test
+/// forks at that moment would keep the open file until its own `exec`, and
+/// the program would sometimes not start. A separate process writes the file
+/// here, so no child of this process can inherit it.
+#[cfg(unix)]
+#[track_caller]
+pub(crate) fn write_executable(path: &std::path::Path, contents: &str) {
+    let output = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf %s "$2" > "$1" && chmod 755 "$1""#,
+            "write_executable",
+        ])
+        .arg(path)
+        .arg(contents)
+        .output()
+        .expect("/bin/sh should run");
+    assert!(
+        output.status.success(),
+        "`{}` was not written: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VARIABLE: &str = "HALV_TEST_ENV_PROBE";
+
+    #[test]
+    fn the_process_environment_is_restored_after_a_failed_test() {
+        let failed = std::thread::spawn(|| {
+            let mut process_env = ProcessEnv::lock();
+            process_env.set(VARIABLE, "first");
+            process_env.set(VARIABLE, "second");
+            process_env.remove(VARIABLE);
+            process_env.set(VARIABLE, "third");
+            assert_eq!(std::env::var(VARIABLE).as_deref(), Ok("not this value"));
+        })
+        .join();
+        assert!(failed.is_err());
+
+        let _process_env = ProcessEnv::lock();
+        assert_eq!(std::env::var_os(VARIABLE), None);
+    }
+
+    #[test]
+    fn a_child_environment_stays_on_its_thread_and_ends_with_its_guard() {
+        let guard = ChildEnv {
+            path: Some("/only/this/test".into()),
+            ..ChildEnv::default()
+        }
+        .install();
+        assert_eq!(
+            ChildEnv::current().path.as_deref(),
+            Some(OsStr::new("/only/this/test"))
+        );
+        std::thread::spawn(|| assert_eq!(ChildEnv::current().path, None))
+            .join()
+            .expect("another thread must not see the environment of this test");
+        drop(guard);
+        assert_eq!(ChildEnv::current().path, None);
+    }
+
+    #[test]
+    fn each_test_thread_has_its_own_rtk_state_and_launchers() {
+        let paths = || {
+            (
+                thread_directory(),
+                crate::exec::rtk_database_path(),
+                crate::exec::launcher_root().expect("tests have a launcher root"),
+            )
+        };
+        let here = paths();
+        let there = std::thread::spawn(paths).join().unwrap();
+
+        assert_eq!(here, paths());
+        for (directory, database, launchers) in [&here, &there] {
+            assert!(database.starts_with(directory));
+            assert!(launchers.starts_with(directory));
+        }
+        assert_ne!(here.0, there.0);
+        assert!(here.0.is_dir());
+        assert!(!there.0.exists(), "the folder goes away with its thread");
+    }
+
+    /// Fails on Linux when `write_executable` writes in this process.
+    #[cfg(unix)]
+    #[test]
+    fn a_written_program_starts_while_other_threads_fork() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root =
+            std::env::temp_dir().join(format!("halv-test-env-{}", crate::storage::new_uuid_v4()));
+        std::fs::create_dir_all(&root).expect("test directory should create");
+        let stop = AtomicBool::new(false);
+        let failures = std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = Command::new("/bin/sh").args(["-c", ":"]).status();
+                    }
+                });
+            }
+            let failures = (0..100)
+                .filter_map(|round| {
+                    let program = root.join(format!("program-{round}"));
+                    write_executable(&program, "#!/bin/sh\nexit 0\n");
+                    Command::new(&program)
+                        .status()
+                        .err()
+                        .map(|error| format!("round {round}: {error}"))
+                })
+                .collect::<Vec<_>>();
+            stop.store(true, Ordering::Relaxed);
+            failures
+        });
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+}

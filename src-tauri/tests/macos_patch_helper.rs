@@ -50,7 +50,10 @@ mod macos {
         fs::create_dir(&outside).unwrap();
         let neighbor = outside.join("neighbor.txt");
         fs::write(&neighbor, "unchanged\n").unwrap();
-        // Set this before the runtime starts any threads.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "this program has no other test and no other thread yet"
+        )]
         std::env::set_var(NEIGHBOR_PATH, &neighbor);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
