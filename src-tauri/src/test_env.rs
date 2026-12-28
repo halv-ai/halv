@@ -64,20 +64,27 @@ fn write_variable(name: &OsStr, value: Option<&OsStr>) {
 }
 
 /// A folder that only the current test uses. Each test has its own thread, so
-/// the RTK database and the launchers of one test go here and no neighbor
-/// sees them. The folder goes away with the thread.
+/// the RTK database of one test goes here and no neighbor sees it. The folder
+/// goes away with the thread.
 pub(crate) fn thread_directory() -> PathBuf {
     THREAD_DIRECTORY.with(|directory| directory.0.clone())
+}
+
+/// The app data folder of the current test, with the lifetime of
+/// `thread_directory`. As in the app, it is not in the temp folder: the Linux
+/// sandbox hides `/tmp`, so a launcher there does not run. The build folder
+/// holds it.
+pub(crate) fn app_data_directory() -> PathBuf {
+    APP_DATA_DIRECTORY.with(|directory| directory.0.clone())
 }
 
 struct ThreadDirectory(PathBuf);
 
 impl ThreadDirectory {
-    fn create() -> Self {
-        let temp = std::env::temp_dir();
-        let path = temp
+    fn create_in(parent: PathBuf) -> Self {
+        let path = parent
             .canonicalize()
-            .unwrap_or(temp)
+            .unwrap_or(parent)
             .join(format!("halv-test-{}", crate::storage::new_uuid_v4()));
         std::fs::create_dir_all(&path).expect("the folder of the test should create");
         Self(path)
@@ -100,7 +107,14 @@ pub(crate) struct ChildEnv {
 }
 
 thread_local! {
-    static THREAD_DIRECTORY: ThreadDirectory = ThreadDirectory::create();
+    static THREAD_DIRECTORY: ThreadDirectory = ThreadDirectory::create_in(std::env::temp_dir());
+    static APP_DATA_DIRECTORY: ThreadDirectory = ThreadDirectory::create_in(
+        std::env::current_exe()
+            .expect("the test program should have a path")
+            .parent()
+            .expect("the test program should be in a folder")
+            .to_path_buf(),
+    );
     static CHILD_ENV: RefCell<ChildEnv> = RefCell::default();
 }
 
@@ -212,6 +226,7 @@ mod tests {
         let paths = || {
             (
                 thread_directory(),
+                app_data_directory(),
                 crate::exec::rtk_database_path(),
                 crate::exec::launcher_root().expect("tests have a launcher root"),
             )
@@ -220,13 +235,15 @@ mod tests {
         let there = std::thread::spawn(paths).join().unwrap();
 
         assert_eq!(here, paths());
-        for (directory, database, launchers) in [&here, &there] {
+        for (directory, app_data, database, launchers) in [&here, &there] {
             assert!(database.starts_with(directory));
-            assert!(launchers.starts_with(directory));
+            assert!(launchers.starts_with(app_data));
         }
-        assert_ne!(here.0, there.0);
-        assert!(here.0.is_dir());
-        assert!(!there.0.exists(), "the folder goes away with its thread");
+        for (here, there) in [(&here.0, &there.0), (&here.1, &there.1)] {
+            assert_ne!(here, there);
+            assert!(here.is_dir());
+            assert!(!there.exists(), "the folder goes away with its thread");
+        }
     }
 
     /// Fails on Linux when `write_executable` writes in this process.
