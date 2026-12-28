@@ -23,6 +23,9 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
   // Counts the times the reader asked for a match: a search, next or previous.
   const [goToMatch, setGoToMatch] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The browser submits the form for Enter with any modifier. That key stays
+  // unhandled here, because the app can have an action on its chord.
+  const submitMovesRef = useRef(false);
   const normalizedQuery = query.trim().toLowerCase();
   const matchIds = useMemo(
     () =>
@@ -99,7 +102,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
       className="flex items-center gap-2 border-b border-surface-border/25 bg-surface-panel px-4 py-2"
       onSubmit={(event) => {
         event.preventDefault();
-        move(1);
+        if (submitMovesRef.current) move(1);
       }}
     >
       <span className="text-meta uppercase tracking-[0.14em] text-content-muted">
@@ -114,6 +117,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
           setGoToMatch((count) => count + 1);
         }}
         onKeyDown={(event) => {
+          submitMovesRef.current = eventMatchesAction(event, "task_find.next_match", {});
           if (event.key === "Escape") {
             event.preventDefault();
             onClose();

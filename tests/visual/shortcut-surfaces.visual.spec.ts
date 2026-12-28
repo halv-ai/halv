@@ -65,3 +65,42 @@ test("the terminal ignores a reserved split chord", async ({ page }) => {
   await page.keyboard.press("Meta+KeyD");
   await expect(panes).toHaveCount(count + 1);
 });
+
+// WebKit submits a form for Enter with any modifier. Playwright leaves out the
+// character of such a key, so Chromium gets it here from the protocol.
+async function pressEnterWith(page: Page, modifiers: number) {
+  const session = await page.context().newCDPSession(page);
+  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers };
+  await session.send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key });
+  await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  await session.detach();
+}
+
+const ALT = 1, CTRL = 2, META = 4, SHIFT = 8;
+
+test("Enter in the find bar moves only with its own chords", async ({ page }) => {
+  await open(page, "chat-active", {});
+  await page.getByRole("textbox", { name: "Message", exact: true }).focus();
+  await page.keyboard.press("Meta+KeyF");
+  const find = page.getByRole("textbox", { name: "Find in task" });
+  await find.fill("e");
+  const place = page.locator("form", { has: find }).getByText(/^\d+\/\d+$/);
+  await expect(place).toHaveText("1/2");
+
+  await find.press("Enter");
+  await expect(place).toHaveText("2/2");
+  for (const modifiers of [ALT, CTRL, META, ALT | SHIFT, CTRL | SHIFT, META | SHIFT]) {
+    await pressEnterWith(page, modifiers);
+    await expect(place, `modifiers ${modifiers}`).toHaveText("2/2");
+  }
+  await find.press("Shift+Enter");
+  await expect(place).toHaveText("1/2");
+});
+
+test("an app shortcut on Enter with a modifier works from the find bar", async ({ page }) => {
+  await open(page, "chat-active", { "application.command_menu": "mod+enter" });
+  await page.getByRole("textbox", { name: "Message", exact: true }).focus();
+  await page.keyboard.press("Meta+KeyF");
+  await page.getByRole("textbox", { name: "Find in task" }).press("Meta+Enter");
+  await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+});

@@ -326,6 +326,7 @@ export const fixedShortcutDefinitions: readonly FixedShortcutDefinition[] = [
     defaultBinding: "mod+shift+d",
     defaultBindingOther: "disabled",
   },
+  { id: "task_find.next_match", defaultBinding: "enter" },
   { id: "task_find.previous_match", defaultBinding: "shift+enter" },
   { id: "project_tree.context_menu", defaultBinding: "shift+f10" },
 ];
