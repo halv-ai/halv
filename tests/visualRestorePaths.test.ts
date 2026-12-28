@@ -15,7 +15,6 @@ test("restore visual specs run for restore-related paths", () => {
     "src/workspaceTabs.ts",
     "src/components/TerminalPane.tsx",
     "src/harness/index.ts",
-    "src-tauri/src/terminal_state.rs",
     "tests/visual/terminal-restore.visual.spec.ts",
   ]) {
     assert.ok(restorePaths.test(path), `${path} should run the restore specs`);
@@ -23,7 +22,8 @@ test("restore visual specs run for restore-related paths", () => {
 });
 
 test("restore visual specs skip unrelated paths", () => {
-  for (const path of ["src/AppX.tsx", "README.md", "src/ipcExtra.ts", "src/utils.ts"]) {
+  // The specs use the mock IPC, so Rust code cannot change their result.
+  for (const path of ["src/AppX.tsx", "README.md", "src/ipcExtra.ts", "src/utils.ts", "src-tauri/src/terminal_state.rs"]) {
     assert.ok(!restorePaths.test(path), `${path} should skip the restore specs`);
   }
 });
