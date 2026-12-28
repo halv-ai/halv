@@ -12,10 +12,15 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 const COPY_DIRECTORY_NAME: &str = "appimage";
 const CP_PATH: &str = "/bin/cp";
+const TEMPORARY_EXTENSION: &str = "tmp";
+/// Another Halv process can be writing its temporary file. That takes less
+/// than a second, so an older file is from a process that stopped.
+const ABANDONED_AGE: Duration = Duration::from_secs(60);
 
 /// The state of each copy that this process made or compared.
 static COPIES: Mutex<BTreeMap<PathBuf, Result<Copy, String>>> = Mutex::new(BTreeMap::new());
@@ -66,7 +71,7 @@ pub(super) fn copy_in(launcher_root: &Path, source: &Path, binary_name: &OsStr) 
     }
     let result =
         if prepare_private_directory(launcher_root) && prepare_private_directory(&directory) {
-            install(source, &target).map_err(|error| error.to_string())
+            install(source, &target, is_same_program).map_err(|error| error.to_string())
         } else {
             Err(format!("`{}` is not a private folder", directory.display()))
         };
@@ -90,17 +95,47 @@ pub(super) fn copy_in(launcher_root: &Path, source: &Path, binary_name: &OsStr) 
     copied.then_some(target)
 }
 
-fn install(source: &Path, target: &Path) -> io::Result<FileIdentity> {
-    if !is_same_program(source, target) {
-        let temporary = target.with_extension(format!("{}.tmp", std::process::id()));
-        let written =
-            write_program(source, &temporary).and_then(|()| fs::rename(&temporary, target));
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written?;
+fn install(
+    source: &Path,
+    target: &Path,
+    is_same: impl Fn(&Path, &Path) -> bool,
+) -> io::Result<FileIdentity> {
+    remove_abandoned_files(target);
+    // A write during the comparison changes the identity, so the bytes that
+    // were compared are the bytes of the identity.
+    let compared = || {
+        let identity = FileIdentity::of(target).ok()?;
+        (is_same(source, target) && FileIdentity::of(target).is_ok_and(|after| after == identity))
+            .then_some(identity)
+    };
+    if let Some(identity) = compared() {
+        return Ok(identity);
     }
-    FileIdentity::of(target)
+    let temporary = target.with_extension(format!("{}.{TEMPORARY_EXTENSION}", std::process::id()));
+    let written = write_program(source, &temporary).and_then(|()| fs::rename(&temporary, target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
+    compared().ok_or_else(|| io::Error::other("a process changed the copy"))
+}
+
+/// Removes the temporary files that a process left when it stopped during a
+/// copy to `target`.
+fn remove_abandoned_files(target: &Path) {
+    let entries = target.parent().and_then(|folder| fs::read_dir(folder).ok());
+    for entry in entries.into_iter().flatten().flatten() {
+        let path = entry.path();
+        let is_temporary = path.extension() == Some(OsStr::new(TEMPORARY_EXTENSION))
+            && path.file_stem().map(Path::new).and_then(Path::file_stem) == target.file_name();
+        let is_abandoned = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > ABANDONED_AGE));
+        if is_temporary && is_abandoned {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn is_same_program(source: &Path, target: &Path) -> bool {
@@ -231,5 +266,70 @@ mod tests {
         assert_eq!(left.count(), 0);
 
         assert!(fixture.copy().is_some());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_no_temporary_file() {
+        let fixture = Fixture::new();
+        let copy = fixture.copy().expect("rtk should copy");
+        fs::remove_file(&copy).unwrap();
+        fs::create_dir(&copy).unwrap();
+
+        assert_eq!(fixture.copy(), None);
+        let left = fs::read_dir(copy.parent().unwrap()).unwrap();
+        assert_eq!(
+            left.map(|entry| entry.unwrap().path()).collect::<Vec<_>>(),
+            [copy]
+        );
+    }
+
+    #[test]
+    fn a_copy_that_changes_during_the_comparison_is_replaced() {
+        let fixture = Fixture::new();
+        let copy = fixture.copy().expect("rtk should copy");
+
+        let comparisons = std::cell::Cell::new(0);
+        let identity = install(&fixture.source, &copy, |source, target| {
+            let same = is_same_program(source, target);
+            if comparisons.replace(comparisons.get() + 1) == 0 {
+                write_executable(target, "#!/bin/sh\necho changed\n");
+            }
+            same
+        })
+        .expect("the copy should be replaced");
+        assert_eq!(output_of(&copy), "first\n");
+        assert!(FileIdentity::of(&copy).unwrap() == identity);
+
+        let changed_each_time = install(&fixture.source, &copy, |source, target| {
+            let same = is_same_program(source, target);
+            write_executable(target, "#!/bin/sh\necho changed\n");
+            same
+        });
+        assert!(changed_each_time.is_err());
+    }
+
+    #[test]
+    fn the_temporary_file_of_a_stopped_process_is_removed() {
+        let fixture = Fixture::new();
+        let copy = fixture.copy().expect("rtk should copy");
+        let directory = copy.parent().unwrap();
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(60 * 60);
+        let create = |name: &str, modified: Option<std::time::SystemTime>| {
+            let path = directory.join(name);
+            let file = fs::File::create(&path).unwrap();
+            if let Some(modified) = modified {
+                file.set_modified(modified).unwrap();
+            }
+            path
+        };
+        let abandoned = create("rtk.4242.tmp", Some(hour_ago));
+        let in_progress = create("rtk.4243.tmp", None);
+        let other_program = create("crux.4242.tmp", Some(hour_ago));
+
+        install(&fixture.source, &copy, is_same_program).unwrap();
+        assert!(!abandoned.exists());
+        assert!(in_progress.exists());
+        assert!(other_program.exists());
+        assert_eq!(output_of(&copy), "first\n");
     }
 }
