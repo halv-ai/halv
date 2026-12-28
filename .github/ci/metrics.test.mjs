@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { lineHash } from "../../tools/lint/lint.mjs";
 import { baselineRows, classify, clippy, eslintRows, playwright, record, result, rust } from "./records.mjs";
-import { absences, summarize } from "./summary.mjs";
+import { absences, expected, summarize } from "./summary.mjs";
 
 test("a real ESLint probe is synthetic and deduplicates the same finding", () => {
   const { Linter } = createRequire(new URL("../../tools/lint/package.json", import.meta.url))("eslint");
@@ -56,6 +56,15 @@ test("an unassigned Mac, a filtered suite and a cancelled job are distinct", () 
   for (const reason of ["runner_not_acquired", "cancelled", "skipped_by_path_filter", "artifact_missing"]) {
     assert.ok(rows.some(row => row.reason === reason));
   }
+});
+
+test("every job that collects metrics is in the needs of ci-metrics and in the summary", () => {
+  const jobs = readFileSync(".github/workflows/build.yml", "utf8").split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m);
+  const name = job => /^ {2}([\w-]+):/.exec(job)?.[1];
+  const needs = /^ {4}needs: \[(.+)\]$/m.exec(jobs.find(job => name(job) === "ci-metrics"))[1].split(", ");
+  const collecting = jobs.filter(job => /^ {6}- [&*]collect\b/m.test(job)).map(name).filter(job => job !== "ci-metrics");
+  assert.deepEqual(needs.toSorted(), Object.keys(expected).sort(), "needs of ci-metrics and expected in summary.mjs");
+  assert.deepEqual(collecting.sort(), Object.keys(expected).sort(), "jobs with the collect step and expected in summary.mjs");
 });
 
 function collect(t, snapshots, status = "failure", sources = []) {
