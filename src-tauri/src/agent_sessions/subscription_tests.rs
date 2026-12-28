@@ -769,5 +769,6 @@ mod claude_restart_retry;
 mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
+mod plan_toggle;
 mod pre_submit_rejection;
 mod retry_keeps_reply;
