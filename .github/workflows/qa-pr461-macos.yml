@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr461-macos-findbar
+  group: qa-pr461-macos-findbar-26
   cancel-in-progress: false
 
 env:
@@ -26,7 +26,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: after-15, control: 0, arch: arm64, runner: macos-15, sha: 9c6d816480459014592606b00daccea90c7527a9 }
           - { build: after-26, control: 0, arch: arm64, runner: macos-26, sha: 9c6d816480459014592606b00daccea90c7527a9 }
           - { build: main-26, control: 1, arch: arm64, runner: macos-26, sha: 1d887f8ea65d3ea69a261064d12c23bee1a12a9c }
     timeout-minutes: 120

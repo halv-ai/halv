@@ -98,7 +98,7 @@ def main():
     os.makedirs(O, exist_ok=True)
     try:
         put(DMG); world()
-        for name, fn in (("0 conversation", conversation), ("1 Enter", item1), ("2 modifiers", item2), ("3 saved shortcut", item3), ("4 Escape", item4), ("5 composition", item5), ("6 selected word", selected)): section(name, fn)
+        for name, fn in (("0 conversation", conversation), ("1 Enter", item1), ("2 modifiers", item2), ("6 selected word", selected), ("3 saved shortcut", item3), ("4 Escape", item4), ("5 composition", item5)): section(name, fn)
         alive("the end"); quit_()
     except Exception as e: traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
     c = crashes(); check("no crash report of Halv", not c, c); sweep()
