@@ -167,6 +167,7 @@ def terminal_inview(h, delay=3):
     if u["box"] == text and sorted(u["chips"]) != sorted(chips): row["problems"].append("chips came back as %s" % u["chips"])
     a.quit(); h.start(); time.sleep(5); row["reopened_by"] = show(h, cid); time.sleep(1); uncover(h, cid, row); w, u2 = h.where(s); row["reopened"] = [w, u2]; a.shot(s + "-reopened")
     if u2["box"] != text or verdict(w, u2) != "BACK": row["problems"].append("after the app opened again: %s, the composer has %r" % (w, u2["box"]))
+    if u2["box"] == text and sorted(u2["chips"]) != sorted(chips): row.setdefault("notes", []).append("the reference is gone after the app opened again: %s" % u2["chips"])
     term(a, None)
     if CONTROL or not u2["box"]: done(h, row); return
     x11_focus(h); x11.key(RETURN)
@@ -205,6 +206,8 @@ def switch(h, kind, how, delay=5):
         try: a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal"); row["refused_after_s"] = round(h.events(s, "terminal refused")[0]["t"] / 1000 + delay - t0, 2)
         except AssertionError as e: bad("GAP: " + str(e)[:160])
         time.sleep(6)
+    # A refusal while A was still in view returns the message to its composer. After the change of view it goes to the queue.
+    back = how == "terminal" and row["refused_after_s"] is not None and seen is not None and row["refused_after_s"] < seen; row["expected_in"] = "composer of A" if back else "queue of A"
     time.sleep(4); ub = h.ui(); a.shot(s + "-view-B"); row["B"] = ub; row["B_alerts"] = alerts(h)
     if ub["box"] != other: bad("the text of B changed: %r" % ub["box"])
     if ub["queue"] or ub["chips"] or ub["held"] or error(h, how): bad("B has something of A: %s %s" % (ub, row["B_alerts"]))
@@ -212,13 +215,15 @@ def switch(h, kind, how, delay=5):
     w, _ = h.where(s)
     if CONTROL: row.update(where=w, result=verdict(w, ub)); bad(row["result"]); allow(a); term(a, None); ca and show(h, ca); a.shot(s + "-view-A"); row["A_ui"] = h.ui(); w, u = h.where(s); row["result"] = verdict(w, u); done(h, row); return
     if ca:
-        if list(q) != [ca] or len(q[ca]) != 1: bad("the message is not once in the saved queue of A: %s" % q)
+        if back:
+            if q: bad("the message is in a queue too: %s" % q)
+        elif list(q) != [ca] or len(q[ca]) != 1: bad("the message is not once in the saved queue of A: %s" % q)
         elif not q[ca][0][1]: bad("the queue item has no reference")
         row["opened_by"] = show(h, ca)
     else: row["note"] = "no row for A: the message waits for the new conversation"; h.new()
     time.sleep(1.5); a.shot(s + "-view-A")
     if kind == "terminal": uncover(h, ca, row); a.shot(s + "-view-A-composer"); a.dump(s + "-view-A")
-    w, u = settle(h, s, text, row, chips, how, in_queue=True, away=True)
+    w, u = settle(h, s, text, row, chips, how, in_queue=not back, away=not back)
     allow(a)
     sent = h.prompts(s); time.sleep(3)
     if h.prompts(s) != sent or sent: bad("the message went out by itself")
@@ -226,13 +231,21 @@ def switch(h, kind, how, delay=5):
         a.quit(); h.start(); time.sleep(5)
         if s not in json.dumps(h.ui()): row["reopened_by"] = show(h, ca); time.sleep(1); uncover(h, ca, row)
         w, _ = h.where(s); row["reopened"] = w; a.shot(s + "-reopened")
-        if w["queue_db"] != 1 or w["queue_ui"] != 1 or w["cli"] or w["composer"]: bad("after the app opened again: %s" % w)
-    term(a, None); h.fill("go on " + n); time.sleep(.3); x11_focus(h); x11.key(RETURN)
+        if back:
+            u = h.ui()
+            if u["box"] != text or verdict(w, u) != "BACK": bad("after the app opened again: %s, the composer has %r" % (w, u["box"]))
+            if sorted(u["chips"]) != sorted(chips): row.setdefault("notes", []).append("the reference is gone after the app opened again: %s" % u["chips"])
+        elif w["queue_db"] != 1 or w["queue_ui"] != 1 or w["cli"] or w["composer"]: bad("after the app opened again: %s" % w)
+    term(a, None)
+    # The returned text goes out again as it is. New text would join it in one prompt, and the fake CLI logs one token of a prompt.
+    if not back: h.fill("go on " + n)
+    time.sleep(.3); x11_focus(h); x11.key(RETURN)
     if kind == "terminal":
         # The second message of a terminal queue stays there on main too (#3959), so one of the two is enough here.
         try: a.until(lambda: h.prompts(s) or h.prompts(n), 30, "a prompt in the terminal")
         except AssertionError as e: bad("next Send: " + str(e)[:160])
-        time.sleep(5); f = {t: h.where(t)[0] for t in (s, n)}; row["after"] = f; a.shot(s + "-next")
+        time.sleep(5); f = {t: h.where(t)[0] for t in ((s,) if back else (s, n))}; row["after"] = f; a.shot(s + "-next")
+        if back and f[s]["cli"] != 1: bad("the returned message did not go out once: %s" % f[s])
         for t, x in f.items():
             if x["cli"] + max(x["queue_db"], x["queue_ui"]) + x["composer"] != 1: bad("after the next Send: %s %s" % (t, x))
     else:
@@ -317,7 +330,9 @@ def worktree(h, kind, typed):
     try: a.until(lambda: h.events(s, "completed"), 90, "answer in the new worktree")
     except AssertionError as e: bad("GAP: " + str(e)[:200])
     time.sleep(5); w, u = h.where(s); wn, _ = h.where(n); a.shot(s + "-worktree"); q = h.events(s, "prompt"); row.update(after=w, new_text=wn, end=u, quoted=[e["quoted"] for e in q], root=a.db("select w.root_path from messages m join conversations c on c.id=m.conversation_id left join workspaces w on w.id=c.workspace_id where m.role='user' and m.content like ?", "%" + s + "%"), worktrees=subprocess.run(["git", "-C", a.home + "/repos/alpha", "worktree", "list"], capture_output=True, text=True).stdout.count("\n"))
-    if w["history"] != 1 or w["cli"] != 1 or w["composer"] or w["queue_db"] or w["draft_db"]: bad("after the run: %s" % w)
+    known = int(kind == "ongoing" and typed in ("no new text", "second reference"))
+    if w["history"] != 1 or w["cli"] != 1 or w["composer"] or w["queue_db"] or w["draft_db"] > known: bad("after the run: %s" % w)
+    if known and w["draft_db"]: row.setdefault("notes", []).append("the first conversation keeps the sent text as its draft, on main too (#3978)")
     if q and not q[-1]["quoted"]: bad("sent without the reference")
     if typed in ("no new text", "second reference"):
         if u["box"]: bad("the composer is not empty: %r" % u["box"])
@@ -342,10 +357,17 @@ def stop_switch(h, kind, when):
     restarted(h) if kind == "ongoing" else h.new()
     h.fill(m + " first", clear=True); time.sleep(.4); x11_focus(h); refuse(a, q1)
     if when == "before the prompt":
-        a.slow(main=6, turn_start=6); x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop"); enqueue(h, q1); h.aim(); x11.click(); time.sleep(9); a.slow()
+        # Claude gets the prompt on its stdin at once, so a slow CLI does not delay it. The write lock holds the app itself, for less than its 5 s limit.
+        lockit = CLI == "claude"
+        if not lockit: a.slow(main=6, turn_start=6)
+        with held(a, lockit) as lock:
+            x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop"); enqueue(h, q1); h.aim(); h.js("q.log.length=0"); x11.click()
+            a.until(lambda: h.js("return q.log.some(e=>e.ev==='click'&&e.label==='Stop response')"), 4, "click on Stop"); row["stop_at"] = h.js("return q.log.find(e=>e.ev==='click'&&e.label==='Stop response').t"); time.sleep(.4); lock["free"]()
+        row["lock_s"] = lock.get("for"); time.sleep(9); a.slow(); row["prompt_minus_stop_ms"] = [round(e["t"] - row["stop_at"]) for e in h.events(m, "prompt")]
+        if lockit and row["lock_s"] > 4.5: bad("GAP: the lock was held for %s s, near the limit of the app" % row["lock_s"])
         wq, uq = h.where(q1); row["queue_after_stop"] = [wq, uq]
         if wq["cli"] or wq["queue_db"] != 1 or not uq["held"]: bad("the queue did not wait behind the stopped message: %s held=%s" % (wq, uq["held"]))
-        w, u = h.where(m); row["stopped"] = [w, u]; a.shot(q1 + "-stopped"); assert not w["cli"], "the CLI had the first message already: %s" % w
+        w, u = h.where(m); row["stopped"] = [w, u]; a.shot(q1 + "-stopped"); assert not w["cli"], "the CLI had the first message, %s ms after the Stop: %s" % (row["prompt_minus_stop_ms"], w)
         ca = conv(a, m)
         if m not in (u["box"] or ""): h.fill("go on " + n, clear=True); time.sleep(.3)
         x11_focus(h); x11.key(RETURN); a.until(lambda: h.events(m, "prompt"), 20, "the first message goes out again"); row["view_on_B"] = show(h, cb); row["running_when_B_opened"] = not h.events(m, "completed")

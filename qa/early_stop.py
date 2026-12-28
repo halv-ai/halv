@@ -254,7 +254,7 @@ def later(h, kind, ms, locked):
     try:
         x11.key(RETURN); v = h.seen(armed); x11.type("later " + n); d = v["t"] / 1000 + ms / 1000 - time.time()
         if d > 0: time.sleep(d)
-        x11.key(ESCAPE); time.sleep(.4)
+        x11.key(ESCAPE); a.until(lambda: h.js("return q.log.some(e=>e.ev==='keydown'&&e.key==='Escape')"), 4, "Escape in the page"); time.sleep(.4)
     finally:
         free = time.time() * 1000
         if c: c.execute("rollback"); c.close()
