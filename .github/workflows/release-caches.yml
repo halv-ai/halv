@@ -1,10 +1,11 @@
 name: Release caches
 
 # Keeps what the next release restores from the cache of main: the frozen
-# Headroom runtime of each platform. GitHub removes an entry after 7 days without
-# access, and removes the least recently used ones when the repository is full.
-# So the daily run looks up the four runtimes, which renews them, and freezes
-# only the missing ones. It also deletes the old Rust caches that fill the space.
+# Headroom runtime of each platform and the Rust dependencies that the last
+# release compiled. GitHub removes an entry after 7 days without access, and
+# removes the least recently used ones when the repository is full. So the daily
+# run looks up each entry, which renews it, and freezes the missing runtimes.
+# It also deletes the old Rust caches that fill the space.
 #
 # This workflow has no secrets and no environment, and nothing here is signed.
 # It must never run for a pull request: a release restores what it saves.
@@ -59,6 +60,72 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/ci/prune-caches.mjs
+
+  rust:
+    # Only a release saves these entries, so a missing one is not an error: the
+    # next release compiles its dependencies and saves them again.
+    name: Renew the Rust cache of ${{ matrix.target }}
+    if: github.repository == 'halv-ai/halv' && github.ref == 'refs/heads/main' && github.event_name != 'workflow_run'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub finds an entry only with the exact paths of its save, which
+        # rust-cache writes in full. A Linux runner finds the macOS entries.
+        # Windows entries are visible only to Windows.
+        include:
+          - target: aarch64-apple-darwin
+            runner: ubuntu-22.04
+            cache: v1-rust-release-aarch64-apple-darwin-build-artifacts-Darwin-arm64
+            path: &macos-paths |
+              /Users/runner/.cargo/registry
+              /Users/runner/.cargo/git
+              /Users/runner/work/halv/halv/src-tauri/target
+              /Users/runner/work/halv/halv/src-tauri/supervisor/target
+          - target: x86_64-apple-darwin
+            runner: ubuntu-22.04
+            cache: v1-rust-release-x86_64-apple-darwin-build-intel-macos-Darwin-arm64
+            path: *macos-paths
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            cache: v1-rust-release-x86_64-unknown-linux-gnu-build-artifacts-Linux-x64
+            path: |
+              /home/runner/.cargo/registry
+              /home/runner/.cargo/git
+              /home/runner/work/halv/halv/src-tauri/target
+              /home/runner/work/halv/halv/src-tauri/supervisor/target
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            cache: v1-rust-release-x86_64-pc-windows-msvc-build-artifacts-Windows_NT-x64
+            path: |
+              C:\Users\runneradmin\.cargo\registry
+              C:\Users\runneradmin\.cargo\git
+              D:\a\halv\halv\src-tauri\target
+              D:\a\halv\halv\src-tauri\supervisor\target
+    steps:
+      # The key ends in hashes of the Rust version and of the lock files of the
+      # release, so this finds the newest entry by the text before them.
+      - name: Look up the Rust cache of the last release
+        id: rust
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.path }}
+          key: ${{ matrix.cache }}-newest
+          restore-keys: ${{ matrix.cache }}-
+          lookup-only: true
+
+      - name: Report the result
+        shell: bash
+        env:
+          CACHE: ${{ matrix.cache }}
+          KEY: ${{ steps.rust.outputs.cache-matched-key }}
+        run: |
+          if [[ -n "$KEY" ]]; then
+            echo "Renewed: \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No entry to renew. The next release saves one: \`$CACHE\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   runtime:
     name: Headroom runtime

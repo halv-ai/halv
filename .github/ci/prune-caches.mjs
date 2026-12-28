@@ -71,12 +71,14 @@ async function main(env) {
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
     return method === "GET" ? response.json() : null;
   };
-  const caches = [];
+  // An entry can move to the next page between two requests, so the API can list it twice.
+  const byId = new Map();
   for (let page = 1; ; page++) {
     const body = await request(`?per_page=100&sort=created_at&direction=asc&page=${page}`);
-    caches.push(...body.actions_caches);
-    if (!body.actions_caches.length || caches.length >= body.total_count) break;
+    for (const cache of body.actions_caches) byId.set(cache.id, cache);
+    if (!body.actions_caches.length || byId.size >= body.total_count) break;
   }
+  const caches = [...byId.values()];
   const old = oldRustCaches(caches);
   for (const cache of old) {
     await request(`/${cache.id}`, "DELETE");
