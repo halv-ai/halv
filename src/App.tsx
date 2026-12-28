@@ -15337,6 +15337,7 @@ function App() {
           dictationShortcut={formatShortcut(
             shortcutForAction("input.dictation", shortcutOverrides),
           )}
+          shortcutOverrides={shortcutOverrides}
           stashScope={referenceScope}
           conversations={conversations}
           references={references}

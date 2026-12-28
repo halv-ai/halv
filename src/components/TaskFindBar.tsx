@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/runtime";
+import { eventMatchesAction } from "../shortcuts";
 import { TASK_FIND_MOVED_EVENT } from "../transcriptFollow";
 import type { UiMessage } from "../types";
 
@@ -116,7 +117,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
           if (event.key === "Escape") {
             event.preventDefault();
             onClose();
-          } else if (event.key === "Enter" && event.shiftKey) {
+          } else if (eventMatchesAction(event, "task_find.previous_match", {})) {
             event.preventDefault();
             move(-1);
           }

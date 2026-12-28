@@ -1,6 +1,8 @@
 // Local lint rules of Halv. They turn a mistake that review or QA rejected
 // more than once into an error that names the fix.
 
+import { shortcutResolver } from "./shortcut-resolver-rule.mjs";
+
 const ACTIVATION_KEYS = new Set(["Enter", " ", "Spacebar"]);
 const GUARDS = new Set(["ignoreHeldActivation", "handleDialogKey"]);
 
@@ -231,4 +233,10 @@ const dialogKeyGuard = {
   },
 };
 
-export default { rules: { "held-activation-key": heldActivationKey, "dialog-key-guard": dialogKeyGuard } };
+export default {
+  rules: {
+    "held-activation-key": heldActivationKey,
+    "dialog-key-guard": dialogKeyGuard,
+    "shortcut-resolver": shortcutResolver,
+  },
+};
