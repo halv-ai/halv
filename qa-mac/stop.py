@@ -171,14 +171,14 @@ def alive(label): check(label + ": the app is still running", bool(pid()))
 
 
 # --- early Stop
-NAMES = {"claude": "Claude Code", "codex": "Codex"}; DELAYS = (0, 60, 150); table = []
+NAMES = {k: v for k, v in (("claude", "Claude Code"), ("codex", "Codex")) if k in os.environ.get("QA_CLI", "claude,codex")}; DELAYS = (0, 60, 150); table = []
 def events(tok=None):
     out = [json.loads(l) for l in open(H + "/cli.jsonl").read().splitlines() if l.strip()]
     return [e for e in out if tok is None or e.get("token") == tok]
 def history(cid): return [dict(role=r, content=c, error=bool(e)) for r, c, e in db("select role,content,error from messages where conversation_id=? order by rowid", cid)] if cid else []
 def convs(tok): return [r[0] for r in db("select distinct c.id from conversations c left join messages m on m.conversation_id=c.id where c.draft like ? or c.title like ? or m.content like ?", *["%" + tok + "%"] * 3)]
 def empty_convs(): return [r[0] for r in db("select c.id from conversations c where coalesce(c.draft,'')='' and not exists (select 1 from messages m where m.conversation_id=c.id)")]
-def button(t): return next((n for r in t if r["role"] == "AXButton" for n in names(r) if n in ("Send message", "Stop response", "Queue message after the current response")), None)
+def button(t): return next((n for r in t if r["role"] == "AXButton" for n in names(r) if n in ("Send message", "Stop response", "Queue message after the current response", "Steer the current response")), None)
 def chips(t): return sorted({n for r in t if r["role"] in ("AXButton", "AXImage") for n in names(r) if re.search(r"\.png$", n)})
 def dismiss():
     if find("AXButton", "^Keep going without it$"): press("AXButton", "^Keep going without it$", 3)
@@ -299,9 +299,38 @@ def back_then_end(cli, how):
     check(n + ": still there once, and nothing is sent", u["box"] == text_ and w["draft_db"] == 1 and not (w["history"] or w["queue_db"] or w["cli"]), {"where": w, "ui": u}); fill("", clear=True); time.sleep(1.5)
 
 
+def enqueue(q):
+    """In a live session Enter with text only steers the running turn; a message with an image goes to the queue."""
+    fill("queued " + q); b = button(tree()); image = b == "Steer the current response"; log("label with text only:", b)
+    if image: paste(O + "/qa-image.png"); pointer("click", box())
+    wait(lambda: button(tree()) == "Queue message after the current response", 8, "queue button"); key(RETURN); wait(lambda: any(q in x for x in ui()["queue"]), 10, "queued message"); return image
+
+
+def queue_case(cli, kind, ms, how):
+    """The first message runs, two wait. It is stopped, and the next one again when it leaves the queue."""
+    n = "%s: %s, queue message, Stop at %d ms, then %s" % (NAMES[cli], kind, ms, how); b = "qa3848%sq%s%d%s" % (cli[1], kind[0], ms, how[0].lower()); m, q1, q2, nxt = b + "al", b + "bs", b + "cp", b + "dp"
+    if kind == "ongoing": seed_conversation(b + "p")
+    else: open_item("Text conversation"); wait(box, 20, "composer")
+    send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05); image = {q: enqueue(q) for q in (q1, q2)}; snap(b + "-queue"); front()
+    c, out = cmd(BIN + "/stopclick", str(pid()), str(ms), "3000", "queue", t=40); log("stopclick", c, out); assert '"stop"' in out, "the second Stop was not pressed"
+    time.sleep(6); wm, _ = places(m); w, u = places(q1); w2, _ = places(q2); snap(b + "-stopped"); back = w["composer"] + max(w["queue_ui"], w["queue_db"]); d = {"first": wm, "stopped": w, "waiting": w2, "ui": u}
+    check(n + ": the first message stays in the history only", wm["history"] == wm["cli"] == 1 and not wm["composer"] and not wm["queue_db"], wm)
+    check(n + ": the stopped queue message is in one place", (back, w["history"], w["cli"]) in ((1, 0, 0), (0, 1, 1)), d)
+    if back: check(n + ": it came back to the head of the held queue", w["queue_db"] == w["queue_ui"] == 1 and q1 in u["queue"][0] and w2["queue_db"] == 1 and w2["cli"] == 0, u)
+    else: info(n + ": the CLI had the queue message already")
+    sent = sum(e["ev"] == "prompt" for e in events()); kill9() if how == "SIGKILL" else quit_(); start("start again"); wait(box, 60, "composer"); time.sleep(4); w1, u = places(q1); w3, _ = places(q2); snap(b + "-reopened"); same = ("queue_db", "history", "cli")
+    check(n + ": the same places after the app opens again, and nothing is sent", all(w1[k] == w[k] and w3[k] == w2[k] for k in same) and sum(e["ev"] == "prompt" for e in events()) == sent, {"stopped": w1, "waiting": w3, "ui": u})
+    if back: check(n + ": the reopened app shows it once", w1["queue_ui"] + w1["composer"] == 1, u)
+    send("go on " + nxt, clear=bool(u["box"]))
+    try: [answered(x, 60) for x in (nxt, q2)]
+    except AssertionError as e: log(e)
+    time.sleep(3); f = {x: places(x)[0] for x in (q1, q2, nxt)}; snap(b + "-next"); got = {q: [e["images"] for e in events(q) if e["ev"] == "prompt"] for q in image}
+    check(n + ": after the next Send each message reached the CLI once, with its image if it had one", all(v["cli"] == v["history"] == 1 and not v["queue_db"] for v in f.values()) and all(got[q] == [int(image[q])] for q in image), {"order": [e["token"] for e in events() if e["ev"] == "prompt" and e["token"] in f], "places": f, "images": got, "had": image})
+
+
 def after_prompt(cli):
-    n = NAMES[cli] + ": Stop after the prompt"; b = "qa3848%se" % cli[1]; m, q = b + "s", b + "queuep"; open_item("Text conversation"); wait(box, 20, "composer"); send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05)
-    send("queued " + q); key(ESC)
+    n = NAMES[cli] + ": Stop after the prompt"; b = "qa3848%se" % cli[1]; m, q = b + "l", b + "queuep"; open_item("Text conversation"); wait(box, 20, "composer"); send("Write the report " + m); wait(lambda: sum(e["ev"] == "piece" for e in events(m)) > 3, 30, "first words", .05)
+    enqueue(q); key(ESC)
     try: answered(q, 40)
     except AssertionError as e: log(e)
     time.sleep(2); w, u = places(m); wq, _ = places(q); snap(b); part = [h["content"] for i in convs(m) for h in history(i) if h["role"] == "assistant" and m in h["content"]]
@@ -310,8 +339,8 @@ def after_prompt(cli):
 
 
 def more(cli):
-    if ONLY and "more" not in ONLY.split(","): return
-    for fn, *a in ((typed_after_send, "new"), (typed_after_send, "ongoing"), (after_prompt,), (back_then_end, "quit"), (back_then_end, "SIGKILL")):
+    for fn, *a in ((typed_after_send, "new"), (typed_after_send, "ongoing"), (after_prompt,), (back_then_end, "quit"), (back_then_end, "SIGKILL"), (queue_case, "new", 0, "quit"), (queue_case, "new", 60, "SIGKILL"), (queue_case, "ongoing", 0, "SIGKILL"), (queue_case, "ongoing", 60, "quit")):
+        if ONLY and not {"more", fn.__name__} & set(ONLY.split(",")): continue
         try: log("=====", fn.__name__, *a); fn(cli, *a)
         except Exception as e:
             traceback.print_exc(); check("%s: %s %s finished" % (NAMES[cli], fn.__name__, a), False, str(e)); snap(fn.__name__ + "-error")

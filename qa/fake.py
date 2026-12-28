@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # QA fixture of two CLIs, by file name: claude (stream-json) and codex (app-server). No network, no credentials.
-# The last QA token of the prompt picks the answer: ...s streams 30 pieces in about 4 s, any other one 4 pieces at once.
+# The last QA token of the prompt picks the answer: ...s streams 30 pieces in about 4 s, ...l 200 pieces in about 40 s, any other one 4 pieces at once.
 import sys, os, json, time, uuid, select, re
 KIND = "codex" if "codex" in os.path.basename(sys.argv[0]) else "claude"; HOME = os.environ.get("HOME", "/tmp"); a = sys.argv[1:]
 def note(ev, **k):
@@ -18,8 +18,8 @@ slow("main"); buf = b""; job = None; n = 0
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
 def begin(text, **k):
     global job, n
-    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith("s")] or found or ["?"])[-1]; long = tok.endswith("s"); note("prompt", token=tok, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
-    job = dict(k, token=tok, i=0, count=30 if long else 4, gap=.12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
+    n += 1; found = re.findall(r"qa3848[a-z0-9]+", text); tok = ([x for x in found if x.endswith(("s", "l"))] or found or ["?"])[-1]; long = tok.endswith(("s", "l")); note("prompt", token=tok, chars=len(text), images=k.pop("images", 0), quoted="Quoted conversation" in text, session=k.get("thread") or sid)
+    job = dict(k, token=tok, i=0, count=200 if tok.endswith("l") else 30 if long else 4, gap=.2 if tok.endswith("l") else .12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
 def piece():
     global job
     j = job; j["i"] += 1; end = j["i"] == j["count"]

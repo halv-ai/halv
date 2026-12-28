@@ -1,4 +1,5 @@
 // stopclick <pid> <offset ms> [watch ms]: one real pointer click on Send, then one real pointer click on Stop.
+// With "queue" as the 4th argument: the first click is on Stop, and the second one <offset ms> after the head of the queue left the screen.
 // The offset counts from the first accessibility read that shows "Stop response". All times are wall-clock ms.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -31,16 +32,19 @@ static id hit(CGPoint p) {
 static void ev(CGEventType t, CGPoint p) { CGEventRef e = CGEventCreateMouseEvent(NULL, t, p, kCGMouseButtonLeft); if (t != kCGEventMouseMoved) CGEventSetIntegerValueField(e, kCGMouseEventClickState, 1); CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
 int main(int n, char **a) { @autoreleasepool {
   if (n < 3) return 2;
-  app = AXUIElementCreateApplication(atoi(a[1])); AXUIElementSetMessagingTimeout(app, 3.0); double offset = atof(a[2]), watch = n > 3 ? atof(a[3]) : 3000;
-  id b = nil; for (id w in (NSArray *)get(app, kAXWindowsAttribute, NULL) ?: @[]) if ((b = walk((__bridge AXUIElementRef)w, @"Send message", 0))) break;
-  if (!b || !enabled((__bridge AXUIElementRef)b)) { puts("{\"error\":\"no enabled Send\"}"); return 3; }
+  app = AXUIElementCreateApplication(atoi(a[1])); AXUIElementSetMessagingTimeout(app, 3.0); double offset = atof(a[2]), watch = n > 3 ? atof(a[3]) : 3000; BOOL queue = n > 4; NSString *first = queue ? @"Stop response" : @"Send message";
+  id row = nil; if (queue) { for (id w in (NSArray *)get(app, kAXWindowsAttribute, NULL) ?: @[]) if ((row = walk((__bridge AXUIElementRef)w, @"Remove queued message", 0))) break; if (!row) { puts("{\"error\":\"no queued message\"}"); return 3; } nodes = 0; }
+  id b = nil; for (id w in (NSArray *)get(app, kAXWindowsAttribute, NULL) ?: @[]) if ((b = walk((__bridge AXUIElementRef)w, first, 0))) break;
+  if (!b || !enabled((__bridge AXUIElementRef)b)) { puts("{\"error\":\"no enabled button for the first click\"}"); return 3; }
   CGRect r = frame((__bridge AXUIElementRef)b); CGPoint p = CGPointMake(CGRectGetMaxX(r) - 18, CGRectGetMidY(r));
   CGPoint from = CGPointMake(p.x - 60, p.y - 90); for (int i = 0; i <= 12; i++) { ev(kCGEventMouseMoved, CGPointMake(from.x + (p.x - from.x) * i / 12, from.y + (p.y - from.y) * i / 12)); usleep(10000); } usleep(350000);
   NSMutableDictionary *o = [@{@"offset": @(offset), @"x": @(p.x), @"y": @(p.y)} mutableCopy]; NSMutableArray *line = [NSMutableArray new];
   ev(kCGEventLeftMouseDown, p); usleep(12000); ev(kCGEventLeftMouseUp, p); double sent = now(); o[@"send"] = @(sent);
   double before = sent, seen = 0, worst = 0; int polls = 0; BOOL viaHit = NO;
   while (now() - sent < 5000) {
-    double t = now(); AXError err = 0; NSString *s = name((__bridge AXUIElementRef)b, &err);
+    double t = now(); AXError err = 0;
+    if (row) { get((__bridge AXUIElementRef)row, kAXRoleAttribute, &err); if (!err && frame((__bridge AXUIElementRef)row).size.height > 0) { before = t; usleep(1500); continue; } row = nil; err = 0; o[@"dequeued"] = @(now()); }
+    NSString *s = name((__bridge AXUIElementRef)b, &err);
     if (err) { id h = hit(p); viaHit = YES; if (h) { b = h; s = name((__bridge AXUIElementRef)b, NULL); } }
     double e = now(); polls++; worst = MAX(worst, e - t);
     if (s && ![line.lastObject[1] isEqual:s]) [line addObject:@[@(round(e - sent)), s]];

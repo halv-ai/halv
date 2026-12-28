@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr467-linux-parts
+  group: qa-pr467-linux-queue
   cancel-in-progress: false
 
 env:
@@ -116,16 +116,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: text, only: "matrix", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: claude, part: attachments, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: claude, part: queue, only: "queued,typed", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: claude, part: end, only: "after_prompt,reopen", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: main, control: 1, cli: claude, part: text, only: "matrix", sha: 8d5402863e4fddd9c88b806d72ccaf0dcc6332c9 }
-          - { build: head, control: 0, cli: codex, part: text, only: "matrix", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: attachments, only: "extras", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: queue, only: "queued,typed", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: head, control: 0, cli: codex, part: end, only: "after_prompt,reopen", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
-          - { build: main, control: 1, cli: codex, part: text, only: "matrix", sha: 8d5402863e4fddd9c88b806d72ccaf0dcc6332c9 }
+          - { build: head, control: 0, cli: claude, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: claude, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: codex, part: queue, only: "queued", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
+          - { build: head, control: 0, cli: codex, part: end, only: "after_prompt", sha: 177e2fe485cc69da94ce8951707ebae4769ef399 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

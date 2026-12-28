@@ -266,11 +266,20 @@ def typed(h):
         for ms in (60, 150): guard(h, later, kind, ms, False)
 
 
-def queue_case(h, ms, how, locked):
+def enqueue(h, q, image):
+    """Puts one message in the queue. In a live session Enter with text only steers the running turn; a message with an image goes to the queue."""
+    h.fill("queued " + q); time.sleep(.3)
+    if image or h.label().startswith("Steer"): say("label with text only:", h.label()); attach(h); image = True
+    h.a.until(lambda: h.label() == "Queue message after the current response", 5, "queue button"); x11_focus(h); x11.key(RETURN)
+    h.a.until(lambda: any(q in t for t in h.ui()["queueText"]), 10, "queued message " + q); return image
+
+
+def queue_case(h, kind, ms, how, locked):
     """The first message runs, two wait. It is stopped after its first words, and the next one again when it leaves the queue."""
-    a = h.a; m, q1, q2 = tok("a", "s"), tok("b", "s"), tok("c", "p"); name = "queue message, Stop at %d ms%s, then %s" % (ms, ", busy disk" if locked else "", how)
-    ongoing(h); h.fill("first " + m); x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 2, 30, "first words")
-    for q in (q1, q2): h.fill("queued " + q); time.sleep(.3); x11.key(RETURN); time.sleep(.6)
+    a = h.a; m, q1, q2 = tok("a", "l"), tok("b", "s"), tok("c", "p"); name = kind + ", queue message, Stop at %d ms%s, then %s" % (ms, ", busy disk" if locked else "", how)
+    ongoing(h) if kind == "ongoing" else h.new()
+    h.fill("first " + m); x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 2, 30, "first words")
+    image = {q: enqueue(h, q, kind == "ongoing") for q in (q1, q2)}; time.sleep(.6)
     u = h.ui(); assert len(u["queue"]) == 2 and u["label"] == "Stop response", u
     h.aim(); armed = h.arm("n<2&&l==='Stop response'"); c = None; x11.click()
     if locked:  # The disk gets busy when the next message leaves the queue on the screen.
@@ -293,6 +302,7 @@ def queue_case(h, ms, how, locked):
     except AssertionError as e: say(str(e)[:200])
     time.sleep(1); f = {x: h.where(x)[0] for x in (q1, q2, n)}; order = [e["token"] for e in h.events(None, "prompt") if e["token"] in f]
     check(name + ": after the next Send each message reached the CLI once", all(v["cli"] == 1 and v["history"] == 1 and not v["queue_db"] for v in f.values()), {"order": order, "places": f})
+    got = {q: [e["images"] for e in h.events(q, "prompt")] for q in image}; check(name + ": each queued message has its image, if it had one", all(got[q] == [int(image[q])] for q in image), {"image": image, "at the CLI": got})
 
 
 def h_open(h, token):
@@ -302,17 +312,18 @@ def h_open(h, token):
 
 
 def queued(h):
-    guard(h, queue_case, 0, "quit", False); guard(h, queue_case, 60, "SIGKILL", False); guard(h, queue_case, 0, "SIGKILL", True)
+    for kind in ("new", "ongoing"):
+        for c in ((0, "quit", False), (60, "SIGKILL", False), (0, "SIGKILL", True), (0, "quit", True)): guard(h, queue_case, kind, *c)
 
 
 def after_prompt(h):
     """Stop when the answer is on the screen, with one message in the queue."""
     a = h.a
     for kind in ("new", "ongoing"):
-        m, q = tok("e", "s"), tok("f", "p"); name = "Stop after the prompt, " + kind
+        m, q = tok("e", "l"), tok("f", "p"); name = "Stop after the prompt, " + kind
         if kind == "ongoing": ongoing(h)
         else: h.new()
-        h.fill("first " + m); x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 4, 30, "first words"); h.fill("queued " + q); time.sleep(.3); x11.key(RETURN); time.sleep(.6)
+        h.fill("first " + m); x11.key(RETURN); a.until(lambda: len(h.events(m, "piece")) > 4, 30, "first words"); enqueue(h, q, kind == "ongoing"); time.sleep(.6)
         h.aim(); h.js("q.log.length=0"); x11.click(); h.answered(q, 40); time.sleep(1); w, u = h.where(m); wq, _ = h.where(q); a.shot(m)
         part = a.db("select content from messages where role='assistant' and content like ?", "%" + m + "%")
         check(name + ": the message and the partial answer stay in the history", w["history"] == 1 and w["cli"] == 1 and not w["composer"] and not w["queue_db"] and len(part) == 1 and "END-" not in part[0][0], {"where": w, "partial": part})
