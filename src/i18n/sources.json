@@ -2020,6 +2020,7 @@
   "The response could not be copied.",
   "The resumed process exited with code {exitCode}.",
   "The resumed terminal did not appear in the terminal list.",
+  "The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again.",
   "The security check wasn’t completed — please try again.",
   "The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.",
   "The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.",

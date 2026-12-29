@@ -17,7 +17,12 @@ import { cliSessionResume } from "./cliSessionResume.ts";
 const LIVE_STATUSES = ["starting", "running", "waiting_input"];
 
 /** How the new process resumes. Without `accountId` it uses the active account. */
-type ResumePlan = { resumeMissing?: AgentResumeMissing; accountId?: string };
+type ResumePlan = {
+  resumeMissing?: AgentResumeMissing;
+  accountId?: string;
+  /** The permission of the pin that the new process gets from Rust. */
+  pinnedPermission?: string;
+};
 
 /**
  * The terminals that a restart stopped and did not open again, with the
@@ -62,6 +67,12 @@ export function conversationTerminalForSend<
   return restart ? { entry: restart, restart: true } : null;
 }
 
+/** The names that `canonical_permission_mode` in Rust reads as one permission. */
+function canonicalPermission(mode: string) {
+  if (mode === "" || mode === "default") return "ask";
+  return mode === "on-failure" ? "on_failure" : mode;
+}
+
 /** The titles that a session keeps when a new process takes its place. */
 export function restartTitleState(
   session: AgentSession,
@@ -82,6 +93,8 @@ export type PlanTerminalSteps = {
   busyMessage: () => string;
   /** The error for a terminal that a new process cannot resume. */
   cannotResumeMessage: () => string;
+  /** The error for a permission that is not the one of the pinned terminal. */
+  permissionChangedMessage: () => string;
   /** wallet_restart_check. Without an account, the target is the active one. */
   check: (sessionId: string, accountId?: string) => Promise<WalletRestartCheck>;
   /** The account that Rust pins the terminal to, from the current session list. */
@@ -120,7 +133,7 @@ async function pinnedPlanResume(
   const check = await steps.check(sessionId, accountId);
   const blocker = check.blocker ?? (check.fresh ? "transcriptMissing" : null);
   if (blocker) throw new Error(steps.blockedMessage(blocker));
-  return {};
+  return { pinnedPermission: check.pinnedPermissionMode };
 }
 
 /**
@@ -148,6 +161,7 @@ async function planResume(session: AgentSession, steps: PlanTerminalSteps): Prom
   return {
     resumeMissing: check.fresh ? "startFresh" : "fail",
     ...(accountId ? { accountId } : {}),
+    pinnedPermission: check.pinnedPermissionMode,
   };
 }
 
@@ -184,17 +198,27 @@ export async function restartPlanTerminal(
   const refuseBusy = () => {
     if (live && steps.busy(session.id)) throw new Error(steps.busyMessage());
   };
+  // Rust opens a pinned terminal read-only when the permission is not the
+  // pinned one, and it does not tell the caller. The message would be lost.
+  const refuseOtherPermission = (pinned: string | undefined) => {
+    const requested = canonicalPermission(launch.permissionMode);
+    if (pinned === undefined || requested === "read_only") return;
+    if (canonicalPermission(pinned) !== requested) throw new Error(steps.permissionChangedMessage());
+  };
+  // The permission can change again after a restart that did not finish.
+  if (!live) refuseOtherPermission(steps.unfinished.get(session.id)?.pinnedPermission);
   if (!resumedByPanel) refuseBusy();
   const replace = () => cliSessionResume.run(
     session.agentKind,
     cliSessionId,
     async () => {
-      let resume = steps.unfinished.get(session.id);
+      let plan = steps.unfinished.get(session.id);
       if (live) {
-        resume = await planResume(session, steps);
+        plan = await planResume(session, steps);
+        refuseOtherPermission(plan.pinnedPermission);
         // A turn can start while the check runs.
         refuseBusy();
-        steps.unfinished.set(session.id, resume);
+        steps.unfinished.set(session.id, plan);
         await steps.stop(session.id);
       }
       await steps.waitForExit(session.id);
@@ -212,7 +236,8 @@ export async function restartPlanTerminal(
         rows: 24,
         permissionMode: launch.permissionMode,
         resumeCliSessionId: cliSessionId,
-        ...resume,
+        resumeMissing: plan?.resumeMissing,
+        accountId: plan?.accountId,
         previousSessionId: session.id,
         titleState: restartTitleState(session, launch.fallbackTitle),
       });

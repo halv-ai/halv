@@ -2011,6 +2011,7 @@
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "O processo retomado foi encerrado com o código {exitCode}.",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",
+  "The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again.": "A permissão salva mudou depois que este terminal recebeu a conta, então o Halv não consegue continuá-lo com a nova permissão. Volte à permissão anterior ou feche o terminal para iniciar uma nova sessão. Depois, envie de novo.",
   "The security check wasn’t completed — please try again.": "A verificação de segurança não foi concluída — tente novamente.",
   "The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.": "A conta Claude escolhida mudou. Reconecte a conta original em Conexões e selecione “Resume”.",
   "The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.": "A conta Claude escolhida não está mais disponível. Se possível, recupere a mesma conta em Conexões e selecione “Resume”.",

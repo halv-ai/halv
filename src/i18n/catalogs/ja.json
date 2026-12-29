@@ -2011,6 +2011,7 @@
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "再開したプロセスがコード {exitCode} で終了しました。",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",
+  "The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again.": "このターミナルにアカウントが割り当てられた後に、保存された権限が変更されました。そのため、Halv は新しい権限でこのターミナルを続行できません。権限を元に戻すか、ターミナルを閉じて新しいセッションを開始してください。その後、もう一度送信してください。",
   "The security check wasn’t completed — please try again.": "セキュリティチェックが完了しませんでした。もう一度お試しください。",
   "The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.": "選択した Claude アカウントが変わりました。接続画面で元のアカウントを再接続し、「Resume」を選択してください。",
   "The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.": "選択した Claude アカウントは利用できなくなりました。可能であれば接続画面で同じアカウントを復旧し、「Resume」を選択してください。",

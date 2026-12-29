@@ -8415,6 +8415,8 @@ function App() {
               t("The terminal still runs a read-only turn from Plan mode. Wait for it to end or stop it, then send again."),
             cannotResumeMessage: () =>
               t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
+            permissionChangedMessage: () =>
+              t("The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again."),
             check: (id, accountId) => ipc.wallet.restartCheck({ sessionId: id, accountId }),
             pinnedAccount: async (id) =>
               (await agentSessionStore.refreshSessions()).find((row) => row.id === id)?.pinnedAccountId,
