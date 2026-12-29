@@ -120,6 +120,9 @@ export type WalletRestartCheck = {
   // The CLI session ran no turn, so no account has its transcript. The
   // restart starts it again under the same id and loses nothing.
   fresh: boolean;
+  // The account that the user kept the pane on, when it is not the active
+  // one. Only a check of the active account has it.
+  keptAccountId?: string;
   // Present only when the terminal-limit preflight confirms eligibility.
   terminalLimitEligible?: boolean;
 };
