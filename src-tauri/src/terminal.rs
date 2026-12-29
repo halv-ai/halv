@@ -37,6 +37,8 @@ use tauri::{AppHandle, Emitter};
 #[cfg(any(windows, test))]
 mod cursor_request;
 mod input;
+#[cfg(windows)]
+mod program_killer;
 mod restore_list;
 pub(crate) use restore_list::TerminalRestoreSource;
 use restore_list::{restore_scope_matches, TerminalList, TerminalRestoreRequest};
@@ -2971,6 +2973,12 @@ fn spawn_in_process_terminal(
         .spawn_command(command)
         .map_err(|error| format!("failed to start terminal program: {error}"))?;
     let pid = child.process_id().unwrap_or(0);
+    #[cfg(windows)]
+    let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(
+        program_killer::ProgramKiller::of(child.as_ref())
+            .map_err(|error| format!("failed to attach terminal program: {error}"))?,
+    );
+    #[cfg(not(windows))]
     let killer = child.clone_killer();
     let reader = pair
         .master
@@ -5572,6 +5580,8 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    mod close_tests;
     mod cursor_request_tests;
     mod restore_list_tests;
 
