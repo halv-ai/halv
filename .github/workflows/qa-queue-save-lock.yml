@@ -1,0 +1,50 @@
+name: QA of the queue save on a locked database
+# Temporary QA workflow. Read access only, no secrets, publishes nothing.
+on:
+  push:
+    branches: ["qa/queue-save-lock"]
+    paths: [.github/workflows/qa-queue-save-lock.yml, src-tauri/**]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: node scripts/fetch-rtk.mjs
+      - run: node scripts/fetch-crux.mjs
+      - run: node scripts/build-supervisor.mjs
+      - name: With the fix
+        id: fix
+        working-directory: src-tauri
+        run: cargo test --locked --lib a_queue_save_ -- --nocapture
+      - name: With the transaction of main (must fail)
+        if: always() && steps.fix.outcome != 'skipped'
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          python - <<'P'
+          p='src/storage/mod.rs'; s=open(p,encoding='utf-8').read()
+          i=s.index('fn save_held_queue('); a='connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?'
+          j=s.index(a,i); assert j-i<700
+          open(p,'w',encoding='utf-8',newline='\n').write(s[:j]+'connection.transaction()?'+s[j+len(a):])
+          P
+          cargo test --locked --lib a_queue_save_ -- --nocapture
