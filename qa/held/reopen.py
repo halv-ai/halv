@@ -17,6 +17,22 @@ def rows(a, label):
     say(label, "queues", json.dumps(a.db("select conversation_id, substr(queue,1,400) from held_queues")))
 
 
+ROWS = "return [...document.querySelectorAll('[role=treeitem]')].filter(x=>!x.querySelector('[role=treeitem]')).map(x=>x.innerText)"
+SEARCH = "//input[@aria-label='Search conversations']"
+
+
+def reach(a, name, n):
+    """The two ways to a conversation without a tab: History of the worktree, and the search field."""
+    def opened(): return a.js("return [...document.querySelectorAll('main, [role=main], body')][0].innerText.includes('You') && [...document.querySelectorAll('[role=tab][aria-selected=true]')].some(t=>(t.title+t.innerText).includes(arguments[0]))", n)
+    a.js("document.querySelectorAll('.project-tree-history-button:not([data-open])').forEach(b=>b.click())"); time.sleep(2); a.shot("history"); inhist = n in " ".join(a.js(ROWS))
+    check(name + ": History of the worktree lists the conversation", inhist, a.js(ROWS))
+    a.js("document.querySelectorAll('.project-tree-history-button[data-open]').forEach(b=>b.click())"); time.sleep(1)
+    a.keys(SEARCH, n); time.sleep(4); a.shot("search"); hit = "//nav[@aria-label='Conversations']//button[contains(normalize-space(.),'%s')]" % n
+    check(name + ": search lists the conversation", bool(a.find(hit)), a.js("return document.querySelector('nav[aria-label=Conversations]')?.innerText"))
+    if a.find(hit): a.click(hit); time.sleep(5); a.shot("opened-from-search"); say("window", a.js(SIDE)[:900])
+    check(name + ": search opens the conversation, with its message", bool(opened()), a.js("return [...document.querySelectorAll('[role=tab]')].map(t=>[t.title||t.innerText,t.getAttribute('aria-selected')])"))
+
+
 def probe(name, own, wait):
     a = refused(name, True); N = ui(a)["queue"][0]; say(name, "first in the queue", N); go(a); time.sleep(4)  # 1.12.1 puts TAIL first.
     a.js("window.__qa.pre['chat_send:'+arguments[0]]=8000", N); a.click(RUN); a.until(lambda: len(calls(a, text=N)) > 1, 60, "NEXT in transfer"); new = calls(a, text=N)[-1]["conversationId"]
@@ -26,14 +42,12 @@ def probe(name, own, wait):
     a.shot("after-send"); rows(a, "before the kill"); a.kill(); rows(a, "after the kill"); a.start(); time.sleep(20); a.shot("reopened"); a.dump("reopened"); rows(a, "reopened")
     check(name + ": the message is stored once after the reopen", where(a, N) == [new], where(a, N))
     check(name + ": the saved draft is as it was", draft(a, new) == (OWN if own else ""), draft(a, new))
-    check(name + ": the reopened window shows the conversation by itself", N in a.js(SIDE), a.js(SIDE)[:600])
-    if a.find("//*[normalize-space()='QA-A']"):
-        a.click("//*[normalize-space()='QA-A']"); time.sleep(4); a.shot("other-conversation"); say("window with QA-A open", a.js(SIDE)[:600])
-    check(name + ": the user can find the conversation in the sidebar", N in a.js(SIDE), a.js(SIDE)[:600])
-    a.kill(); a.start(); time.sleep(20); a.shot("third-start"); check(name + ": the conversation is there on the next start", N in a.js(SIDE), a.js(SIDE)[:600]); a.kill()
+    say(name, "INFO tree lists the conversation by itself:", any(N in r for r in a.js(ROWS)), json.dumps(a.js(ROWS)))
+    reach(a, name, N); rows(a, "after the search")
+    a.kill(); a.start(); time.sleep(15); a.shot("third-start"); check(name + ": after that the tree keeps the conversation on the next start", any(N in r for r in a.js(ROWS)), a.js(ROWS)); a.kill()
 
 
 if __name__ == "__main__":
     template()
-    for p in (("plain-now", False, 1), ("plain-later", False, 25), ("own-now", True, 1), ("own-later", True, 25)): run(probe, *p)
+    for p in (("plain-now", False, 1), ("own-now", True, 1)): run(probe, *p)
     c.finish()

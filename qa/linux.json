@@ -4,6 +4,15 @@
 "name": "held-reopen",
 "dir": "held",
 "script": "reopen.py",
+"build": "head",
+"only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "held-reopen",
+"dir": "held",
+"script": "reopen.py",
 "build": "old",
 "only": "",
 "cli": "",
