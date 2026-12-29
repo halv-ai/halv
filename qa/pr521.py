@@ -99,6 +99,23 @@ def steer(h, to, slow, typed=False, layout=""):
     finish(r, ca, m, text, b, keep)
 
 
+# 3b. How often a key lands between the end of the send and the redraw of the field
+def pace(h, gap, rounds):
+    """Several steers in one answer. After each Enter the user goes on typing with `gap` seconds between the keys."""
+    a = h.a; r = None; seen = []; m = None
+    for i in range(rounds):
+        if i % 9 == 0:
+            if m: answered(h, m)
+            ongoing(h); m = tok("m", "l"); r = r or Row(h, "typing goes on after Enter, %d ms per key, %d steers" % (gap * 1000, rounds), m); answering(h, r, m)
+        s = tok("s", "p"); text = "change of plan " + s; h.fill(text); time.sleep(.5); assert h.label() == STEER, h.label(); x11_focus(h); x11.key(RETURN)
+        for c in " " + TAIL: time.sleep(gap); x11.key(ord(c))
+        a.until(lambda: exact(h, text), 10, "steer at the CLI"); time.sleep(.6); u = box(h); seen.append("clean" if u == TAIL else "sent text stays" if u.startswith(text) else u); len(seen) == 1 + seen.index(seen[-1]) and a.shot(s + "-typed"); h.fill("", clear=True); time.sleep(.3)
+        if len(exact(h, text)) != 1: r.bad("%s reached the CLI %d times" % (s, len(exact(h, text))))
+    r.d["seen"] = {k: seen.count(k) for k in seen}; say("PACE", CLI, "control" if CONTROL else "head", gap, r.d["seen"])
+    if set(seen) != {"clean"}: r.bad("the field: %s" % r.d["seen"])
+    answered(h, m); r.clean(); r.end()
+
+
 # 4. A refused steer
 def refused(h, how, to):
     """plan: storage says that the conversation is in Plan mode, so the app refuses before the CLI. disk: SQLite refuses to save, with the text at the CLI. codex: `turn/steer` gives an error after 1.5 s."""
@@ -148,6 +165,7 @@ CASES = {
     "slow": [(steer, B_DRAFT, True), (steer, B_ANSWERED, True), (steer, B_NEW, True)],
     "plain": [(steer, B_DRAFT, False), (steer, B_ANSWERED, False), (steer, B_NEW, False), (steer, B_NONE, False)],
     "typed": [(steer, B_NONE, True, True), (steer, B_NONE, False, True), (steer, B_DRAFT, True, True)],
+    "pace": [(pace, .003, 18), (pace, .06, 18), (pace, .12, 9)],
     "refused": [(refused, "plan", B_NONE), (refused, "disk", B_NONE), (refused, "disk", B_DRAFT)] + ([(refused, "codex", B_NONE), (refused, "codex", B_DRAFT)] if CLI == "codex" else []),
     "notabs": [(no_tabs,), (loading, B_ANSWERED), (loading, B_DRAFT), (steer, B_DRAFT, True, False, "tabs off: "), (steer, B_ANSWERED, True, False, "tabs off: "), (steer, B_NONE, True, True, "tabs off: ")],
 }
