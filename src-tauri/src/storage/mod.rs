@@ -2668,7 +2668,9 @@ impl Storage {
         draft_revision: Option<i64>,
     ) -> StorageResult<()> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
-        let transaction = connection.transaction()?;
+        // The filter reads before the write. A transaction that reads first does not wait for the lock.
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // An edit can send an older snapshot after the message transaction commits.
         let filtered = queue
             .map(|raw| filter_accepted_items(&transaction, conversation_id, raw))
@@ -15024,6 +15026,82 @@ mod tests {
         let saved = storage.set_conversation_draft(&id, "NEXT", false);
         release.join().unwrap();
         assert_eq!(saved.unwrap().unwrap().draft, "NEXT");
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_queue_save_waits_for_another_writer() {
+        let path = test_db_path("queue-lock");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let revision = storage
+            .set_conversation_draft(&id, "NEXT", false)
+            .unwrap()
+            .unwrap()
+            .draft_revision;
+        let queue = r#"[{"id":"next"}]"#;
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            writer.execute_batch("COMMIT").unwrap();
+        });
+        let saved = storage.save_held_queue(&id, Some(queue), Some(revision));
+        release.join().unwrap();
+        saved.unwrap();
+        assert_eq!(
+            storage.list_held_queues().unwrap(),
+            [(id.clone(), queue.to_owned())]
+        );
+        assert_eq!(storage.conversation_summary(&id).unwrap().draft, "");
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_queue_save_that_waits_too_long_changes_nothing() {
+        let path = test_db_path("queue-lock-timeout");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let original = r#"[{"id":"first"}]"#;
+        storage.set_held_queue(&id, Some(original)).unwrap();
+        let revision = storage
+            .set_conversation_draft(&id, "NEXT", false)
+            .unwrap()
+            .unwrap()
+            .draft_revision;
+        let next = r#"[{"id":"first"},{"id":"next"}]"#;
+        let save = || storage.save_held_queue(&id, Some(next), Some(revision));
+        let state = || {
+            (
+                storage.conversation_summary(&id).unwrap().draft,
+                storage.list_held_queues().unwrap(),
+            )
+        };
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(save().is_err());
+        assert_eq!(
+            state(),
+            ("NEXT".to_owned(), vec![(id.clone(), original.to_owned())])
+        );
+        writer.execute_batch("COMMIT").unwrap();
+        save().unwrap();
+        assert_eq!(
+            state(),
+            (String::new(), vec![(id.clone(), next.to_owned())])
+        );
         drop(storage);
         let _ = fs::remove_file(path);
     }
