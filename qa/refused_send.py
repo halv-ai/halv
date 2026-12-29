@@ -202,13 +202,16 @@ def terminal_output(h, delay, code, silence=0):
 
 def card_buttons(h): return h.js("return [...document.querySelectorAll('.terminal-exit-card button')].filter(q.shown).map(e=>e.innerText.trim())")
 LIVE = [False]
-def restart(h, still):
+def restart(h, still, edited=False):
     """The app opens again after the refusal, with the pane still there. The CLI works again, or it still fails (still=True)."""
-    a = h.a; cid = TERMINALS.pop(0); s = tok("z", "s"); text = s + " write the report"; row = {"case": "refused message, app restart without closing the pane, CLI %s" % ("still fails" if still else "works again"), "token": s, "problems": []}; bad = row["problems"].append
+    a = h.a; cid = TERMINALS.pop(0); s = tok("z", "s"); text = s + " write the report"; row = {"case": "refused message, app restart without closing the pane, CLI %s" % (("still fails" if still else "works again") + (", text edited after the refusal" if edited else "")), "token": s, "problems": []}; bad = row["problems"].append
     show(h, cid); refer(h, TITLE[0]); h.fill(text); time.sleep(.6); term(a, 1); x11_focus(h); x11.key(RETURN); a.until(lambda: h.events(s, "terminal refused"), 15, "start of the CLI in the terminal"); time.sleep(6)
     def look(k):
-        w, u = h.where(s); row[k] = {"where": w, "box": u["box"], "error": error(h, "terminal"), "card": card_buttons(h), "dialog": h.js("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(q.shown).map(e=>e.innerText.slice(0,300))")}; a.shot(s + "-" + k); return row[k]
+        w, u = h.where(s); row[k] = {"where": w, "box": u["box"], "chips": u["chips"], "error": error(h, "terminal"), "card": card_buttons(h), "dialog": h.js("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(q.shown).map(e=>e.innerText.slice(0,300))")}; a.shot(s + "-" + k); return row[k]
     if look("refused")["box"] != text: bad("not returned before the restart")
+    if edited and row["refused"]["box"] == text:
+        text = s + " write the edited report"; h.fill(text); time.sleep(2)
+        if look("edited")["box"] != text: bad("GAP: the edit did not reach the composer")
     if not still: term(a, None)
     a.quit(); h.start(); time.sleep(5); row["back"] = show(h, cid); time.sleep(5); r = look("restarted"); row["result"] = "IN VIEW" if r["box"] == text else "NOT IN VIEW"
     if r["box"] != text: bad("after the restart the composer has %r, saved draft %s" % (r["box"], r["where"]["draft_db"]))
@@ -217,7 +220,22 @@ def restart(h, still):
         if d["dialog"]:
             b = h.js("return [...document.querySelectorAll('[role=dialog] button,[role=alertdialog] button')].filter(q.shown).find(e=>/close|stop/i.test(e.innerText)&&!/cancel|keep/i.test(e.innerText))??null"); b and a.at(b[KEY]); time.sleep(3)
         row["opened"] = search(h, cid); time.sleep(2); e = look("opened-again"); row["result"] += ", THEN " + ("IN VIEW" if e["box"] == text else "NOT IN VIEW") + " AFTER CLOSE AND OPEN"
-    term(a, None); done(h, row)
+    term(a, None)
+    if r["box"] == text:
+        # The text is back: once, not sent by itself. A second restart keeps it. Then one Send delivers it, and a third restart shows no rest of it.
+        note = row.setdefault("notes", []).append; w = r["where"]
+        if w["composer"] != 1 or w["queue_db"] or w["cli"]: bad("not once in the composer after the restart: %s" % w)
+        if not r["chips"]: note("the reference did not come back")
+        if not r["error"]: note("no error text after the restart")
+        a.quit(); h.start(); time.sleep(5); show(h, cid); time.sleep(5); r2 = look("restarted-twice")
+        if r2["box"] != text or r2["where"]["cli"]: bad("after the second restart: %s, composer %r" % (r2["where"], r2["box"]))
+        else:
+            x11_focus(h); x11.key(RETURN); time.sleep(10); d = look("sent")
+            if d["where"]["cli"] != 1 or d["where"]["composer"] or d["where"]["queue_db"] or d["where"]["draft_db"]: bad("after the Send: %s" % d["where"])
+            a.quit(); h.start(); time.sleep(5); show(h, cid); time.sleep(5); e = look("restarted-after-send")
+            if e["where"]["cli"] != 1 or e["where"]["composer"] or e["where"]["queue_db"] or e["where"]["draft_db"]: bad("after the Send and a restart: %s" % e["where"])
+            if e["box"] is not None: note("a composer is still on the screen after the Send and a restart: %r" % e["box"])
+    done(h, row)
 
 
 def live_terminal(h, row, cid, s, text, r, look, n):
@@ -511,7 +529,7 @@ def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
 def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
 def group_resume(h): make_terminals(h, 11); [guard(h, terminal_resume, *c) for c in ((3, "Resume in the same view"), (3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (3, "Open shell here"))]; [guard(h, terminal_output, *c) for c in ((0, 1, 1), (0, 1, 1), (.1, 1, 1), (.5, 1, 1), (3, 1, 1), (0, 0, 1))]
-def group_restart(h): make_terminals(h, 5); [guard(h, restart, x) for x in (False, True, False, True)]
+def group_restart(h): make_terminals(h, 7); [guard(h, restart, *c) for c in ((False,), (True,), (False,), (True,), (False, True), (True, True))]
 def group_live(h): LIVE[0] = True; make_terminals(h, 5); [guard(h, terminal_resume, *c) for c in ((3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (0, "Resume after an app restart"))]
 def group_away(h): make_terminals(h, 5); [guard(h, switch, "terminal", "terminal", d) for d in (0, 0, 1, 5)]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
