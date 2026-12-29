@@ -871,6 +871,23 @@ for (const [conversation, messageCount] of [["a new", 0], ["an ongoing", 2]] as 
     assert.deepEqual(app.queuedRef.current, []);
   });
 
+  test(`a message returned to ${conversation} conversation stays saved when the save of the empty composer is already waiting`, async (t) => {
+    const { app, saved, sent, unlock, refuse, fail } = await sendDuringDraftSave(t, messageCount);
+    saved.draft = "FIRST";
+    app.scope.conversationsRef.current = app.scope.conversationsRef.current.map((row) => ({ ...row, draft: "FIRST" }));
+    app.setDraft("FIRST MORE");
+    app.setDraft("FIRST");
+    await refuse();
+    await delay(320);
+    await fail();
+    assert.equal(app.scope.draftRef.current, "FIRST");
+    await unlock();
+    await delay(320);
+    assert.deepEqual(sent(), ["FIRST"]);
+    assert.deepEqual([app.scope.draftRef.current, saved.draft], ["FIRST", "FIRST"]);
+    assert.deepEqual(app.queuedRef.current, []);
+  });
+
   test(`a message refused in ${conversation} conversation after the wait is saved in the queue, and later text stays a draft`, async (t) => {
     const { app, saved, savedQueue, sent, unlock, fail } = await sendDuringDraftSave(t, messageCount);
     app.setDraft("FIRST MORE");

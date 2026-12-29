@@ -9556,8 +9556,9 @@ function App() {
       if (submittedReferences.length > 0) {
         setReferenceIds((current) => [...new Set([...submittedReferences, ...current])]);
       }
-      // A scheduled save still has the draft without this message.
-      if (id && (startingConversation?.draftOnly || draftSaveTimersRef.current.has(id) || unsentText !== (savedDraft ?? ""))) {
+      // A scheduled or running save still has the draft without this message.
+      if (id && (startingConversation?.draftOnly || draftSaveTimersRef.current.has(id) ||
+          draftSavePromisesRef.current.has(id) || unsentText !== (savedDraft ?? ""))) {
         scheduleConversationDraftSave(id, unsentText);
       }
       givenBack.restoredDraft = unsentText;
