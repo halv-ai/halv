@@ -190,3 +190,28 @@ test("a refused steer keeps its text in its conversation", async ({ page }) => {
   await expect(composer(page)).toHaveValue(SENT);
   await expectOneSteer(turn);
 });
+
+for (const before of ["", " and"]) {
+  test(`probe: a key before React renders again, after typing "${before}"`, async ({ page }) => {
+    await openChat(page);
+    const turn = await sendHeldSteer(page);
+    if (before) await composer(page).pressSequentially(before);
+    const shown = await composer(page).evaluateHandle((element) => element as HTMLTextAreaElement);
+    const seen = await page.evaluate(async ([state, field]) => {
+      state.deliver();
+      // Only microtasks run here, so React has no task of its own to render in.
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+      const atKey = field.value;
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      set.call(field, `${field.value} wait`);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      return atKey;
+    }, [turn, shown] as const);
+    console.log(`field at the key: ${JSON.stringify(seen)}`);
+    await expect(page.getByRole("button", { name: "Halv is steering the current response." })).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: test.info().outputPath("typed.png") });
+    await expect(composer(page)).toHaveValue(`${before} wait`);
+    await expectOneSteer(turn);
+  });
+}
