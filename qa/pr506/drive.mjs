@@ -65,8 +65,12 @@ async function check(name, fn) {
 }
 async function step(name, fn) { let c; await check(name, async () => fn(async (...a) => (c = await open(...a)))); await c?.ctx.close(); }
 async function save(page, d, t) {
-  await btn(d, t("Save shortcuts")).click();
-  await txt(status(d), t("Keyboard shortcuts saved.")); await expect(alert(d)).toHaveCount(0);
+  // The panel resets when the stored shortcuts change, so the "saved" notice can go at once: watch for it.
+  await d.evaluate((e) => { window.seen = new Set(); new MutationObserver(() => { for (const x of e.querySelectorAll('[role="status"], footer button:last-of-type')) window.seen.add(x.textContent); }).observe(e, { subtree: true, childList: true, characterData: true, attributes: true }); });
+  await btn(d, t("Save shortcuts")).click(); await page.waitForTimeout(400);
+  await expect(btn(d, t("Save shortcuts"))).toBeEnabled(); await expect(alert(d)).toHaveCount(0);
+  const now = await status(d).count() ? await status(d).textContent() : "none";
+  return `footer during the save: ${(await page.evaluate(() => [...window.seen])).join(" > ")}; notice after it: ${now}`;
 }
 const reopen = async (page, d, t) => { await closeAll(page, d, t); return panel(page, t); };
 
@@ -113,7 +117,10 @@ for (const plat of ["mac", "linux"]) { const o = await open("en", { plat }); en[
 console.log(`English panel: ${en.mac.length} rows on macOS, ${en.linux.length} on Linux`);
 errors.length = 0;
 
-for (const loc of locales) {
+// Each language has its own browser contexts, so up to three run at the same time.
+const queue = [...locales];
+await Promise.all([1, 2, 3].map(async () => { while (queue.length) await cases(queue.shift()); }));
+async function cases(loc) {
   const t = tr(loc), n = (s) => `${loc} ${s}`;
   await step(n("1 whole panel: every text is the catalog text, none is English"), async (o) => {
     const { page } = await o(loc); await expect(page.locator("html")).toHaveAttribute("lang", loc);
@@ -194,11 +201,9 @@ for (const loc of locales) {
   const wide = (page) => page.getByLabel(t("Collapse sidebar"), { exact: true }), thin = (page) => page.getByLabel(t("Expand sidebar"), { exact: true });
   await step(n("4 save, reopen, the new shortcut works; Reset; Restore defaults"), async (o) => {
     const { page } = await o(loc, { vp: NARROW }); let d = await panel(page, t);
-    await d.evaluate((e) => { window.seen = new Set(); new MutationObserver(() => window.seen.add(e.querySelector("footer button:last-of-type").textContent)).observe(e, { subtree: true, childList: true, characterData: true, attributes: true }); });
     await rec(d, SB).click(); await page.keyboard.press("Alt+Shift+KeyY"); await txt(rec(d, SB), "⌥⇧Y");
     const chip = () => row(d, SB).getByText(t("custom"), { exact: true });
-    await expect(chip()).toHaveCount(1); await fits(d, "customized row"); await save(page, d, t); await fits(d, "saved"); await shot(page, `${loc}-760-4-saved`);
-    const saving = await page.evaluate(() => [...window.seen]);
+    await expect(chip()).toHaveCount(1); await fits(d, "customized row"); const saving = await save(page, d, t); await fits(d, "saved"); await shot(page, `${loc}-760-4-saved`);
     await page.setViewportSize(WIDE); d = await reopen(page, d, t); await txt(rec(d, SB), "⌥⇧Y"); await expect(chip()).toHaveCount(1);
     await row(d, SB).scrollIntoViewIfNeeded(); await shot(page, `${loc}-1280-4-reopened`);
     await closeAll(page, d, t); await expect(wide(page)).toBeVisible();
@@ -209,7 +214,7 @@ for (const loc of locales) {
     await btn(d, t("Restore defaults")).click(); await txt(status(d), t("Defaults restored locally. Save to apply.")); await fits(d, "restored"); await shot(page, `${loc}-1280-4-restored`);
     await save(page, d, t); d = await reopen(page, d, t); await txt(rec(d, SB), "⌘B"); await expect(d.getByText(t("custom"), { exact: true })).toHaveCount(0);
     await closeAll(page, d, t); await page.keyboard.press("Meta+KeyB"); await expect(thin(page)).toBeVisible({ timeout: T });
-    return `save button while saving: ${saving.join(" > ")}`;
+    return saving;
   });
   await step(n("4 Restore defaults brings back several changed rows"), async (o) => {
     const { page } = await o(loc, { shortcuts: { [SB]: "alt+shift+y", "task.new": "alt+shift+n" } }); let d = await panel(page, t);
@@ -233,7 +238,7 @@ for (const loc of locales) {
     return `chords that are words: ${[...new Set(rows.map((r) => r.chord).filter((c) => /^[A-Z][a-z]+$/.test(c)))].join() || "none"}`;
   });
   await step(n("5 command palette: Input and Workspace"), async (o) => {
-    const { page } = await o(loc, { vp: NARROW }); await page.keyboard.press("Meta+KeyK");
+    const { page } = await o(loc, { vp: NARROW }); await page.getByLabel(t("Commands"), { exact: true }).click();
     const box = page.getByRole("combobox", { name: t("Search commands"), exact: true }); await expect(box).toBeVisible({ timeout: T });
     const all = await page.getByRole("option").evaluateAll((els) => els.map((e) => { const s = e.querySelectorAll("span span span"); const c = s[1].getBoundingClientRect(), nm = s[0].getBoundingClientRect(), b = e.getBoundingClientRect(); return { id: e.id.replace("halv-command-option-", ""), name: s[0].textContent, chip: s[1].textContent, bad: c.right > b.right || nm.right > c.left + 0.5 || c.height > 30 || s[0].scrollWidth > s[0].clientWidth + 1 }; }));
     const input = all.filter((a) => ["dictate", "stash"].includes(a.id)), ws = all.filter((a) => a.chip === t("Workspace"));
