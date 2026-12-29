@@ -943,7 +943,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/futures-rs
 - License texts: [t-ca1991cda75e](#t-ca1991cda75e) (`LICENSE-APACHE`), [t-b420d8add23b](#t-b420d8add23b) (`LICENSE-MIT`)
 
-### futures-lite 2.6.1
+### futures-lite 2.7.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/smol-rs/futures-lite
@@ -1467,7 +1467,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/libc
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-c96302294382](#t-c96302294382) (`LICENSE-MIT`)
 
-### libc 0.2.191
+### libc 0.2.192
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/libc
@@ -1529,7 +1529,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/log
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-14435fbcd271](#t-14435fbcd271) (`LICENSE-MIT`)
 
-### mac-notification-sys 0.6.15
+### mac-notification-sys 0.6.16
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/h4llow3En/mac-notification-sys
@@ -1584,7 +1584,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 - License texts: [t-7427abc63036](#t-7427abc63036) (`LICENSE`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE.md`), [t-ac9859ce4e9a](#t-ac9859ce4e9a) (`LICENSE-MIT.md`), [t-eac3911cc3d4](#t-eac3911cc3d4) (`LICENSE-ZLIB.md`)
 
-### mio 1.2.1
+### mio 1.2.6
 
 - License: MIT
 - Source: https://github.com/tokio-rs/mio
@@ -1641,7 +1641,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/nix-rust/nix
 - License texts: [t-b9b039b5058c](#t-b9b039b5058c) (`LICENSE`)
 
-### notify-rust 4.19.0
+### notify-rust 4.19.1
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/hoodie/notify-rust
@@ -2850,7 +2850,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### tokio 1.54.2
+### tokio 1.55.0
 
 - License: MIT
 - Source: https://github.com/tokio-rs/tokio
@@ -3043,7 +3043,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/hsivonen/utf8_iter
 - License texts: [t-76c0e37c107d](#t-76c0e37c107d) (`COPYRIGHT`), [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-7dc2f6402447](#t-7dc2f6402447) (`LICENSE-MIT`)
 
-### uuid 1.29.3
+### uuid 1.30.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/uuid-rs/uuid
