@@ -118,7 +118,11 @@ def retry(h, leave=None, real=True):
     cite(h, "Beta"); time.sleep(1); r.view("Beta added", text, ["Alpha", "Beta"]); n = trees(a); b = next(e for e in a.find(RUN) if h.js("return q.shown(arguments[0])", {KEY: e})); p = pointer(h, d[0]) if leave else None; a.at(b)
     if leave == "new worktree made, then B": a.until(lambda: trees(a) > n, 30, "new worktree")
     if leave == "message at the CLI, then B": a.until(lambda: sent(h, s), 40, "prompt")
+    if leave == "message at the CLI, then B": p = a.until(lambda: tab_at(h, d[0]) or row_at(h, d[0]), 10, "B on the screen")  # the new worktree moves the tabs and the rows
     if leave: hit(h, p); r.d["left_after_prompt"] = bool(sent(h, s))
+    if leave == "message at the CLI, then B":
+        time.sleep(1); r.d["B_opened"] = h.ui()["box"].strip() == d[1]; r.d["answer_running_when_B_opened"] = not h.events(s, "completed")
+        if not r.d["B_opened"]: r.bad("GAP: the click did not open B")
     answered(h, s, 90); time.sleep(3)
     if leave: r.view("B", d[1], ["Gamma"])
     ca = conv(a, s); r.view("A at the end", "", ["Beta"], ca if leave else None); r.got(s, ["Alpha"]); r.d["new_worktrees"] = trees(a) - n
@@ -230,6 +234,7 @@ CASES = {
     # A CLI conversation does not take the workspace lease, so a running shell command does not refuse it. SQLite gives the busy answer.
     "2": [(retry, None, False), (retry, None, False)],
     "3": [(retry, "at once to B", False), (retry, "new worktree made, then B", False), (retry, "message at the CLI, then B", False)],
+    "3c": [(retry, "message at the CLI, then B", False)] * 2,
     "4": [(queue, "A open"), (queue, "A open with new text and @Gamma"), (queue, "B open"), (queue, "B open during both sends")],
     "5": [(refused, "edit at once"), (refused, "another draft before the edit")],
     "6": [(steer, "A stays open", False), (steer, "draft with @Beta", False), (steer, "draft with @Beta", True), (steer, "answered conversation with @Beta", False), (steer, "answered conversation with @Beta", True), (steer, "new conversation", False), (steer, "new conversation", True)],
