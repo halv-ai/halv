@@ -116,9 +116,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
-          - { build: head, control: 0, cli: codex, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
-          - { build: main, control: 1, cli: claude, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
+          - { build: head, control: 0, cli: claude, part: switch, only: "", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
+          - { build: head, control: 0, cli: codex, part: switch, only: "", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -154,7 +153,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: queued_text.py
+          QA_SCRIPT: switch.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
