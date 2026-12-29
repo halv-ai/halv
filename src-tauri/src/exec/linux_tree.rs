@@ -200,6 +200,13 @@ fn stop(root: Identity, mut scan: impl FnMut() -> HashMap<i32, Process>) -> Vec<
 /// the kernel continue a stopped process group, so the children go first.
 fn kill(root: Identity, descendants: &[Identity]) {
     for member in descendants.iter().rev() {
+        let leads_group = Process::read(member.pid)
+            .is_some_and(|process| process.identity == *member && process.pgid == member.pid);
+        if leads_group {
+            // The group can hold a child that no scan found.
+            // SAFETY: the call takes no pointers.
+            let _ = unsafe { libc::kill(-member.pid, libc::SIGKILL) };
+        }
         signal_if_current(*member, libc::SIGKILL);
     }
     let reused = Process::read(root.pid).is_some_and(|process| process.identity != root);
@@ -323,6 +330,10 @@ mod tests {
         let script = "sleep 60 & echo $!; (sleep 60 & echo $!); \
                       setsid sh -c 'sleep 60 & echo $$ $!; (sleep 60 & echo $!); wait' & wait";
         let (mut child, root, printed) = start(script, 5);
+        let descendants = stop(root.identity.unwrap(), process_table);
+        for identity in &printed {
+            assert!(descendants.contains(identity), "{identity:?} not found");
+        }
         root.terminate();
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
         for identity in printed {
@@ -432,6 +443,24 @@ mod tests {
         kill(root.identity.unwrap(), &[]);
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert_ends(printed[0]);
+    }
+
+    #[test]
+    fn the_signal_to_the_group_of_a_descendant_kills_a_child_that_no_scan_found() {
+        let script = "setsid sh -c 'sleep 60 & echo $$ $!; wait' & wait";
+        let (mut child, root, printed) = start(script, 2);
+        let identity = root.identity.unwrap();
+        let descendants = stop(identity, || {
+            let mut table = process_table();
+            table.remove(&printed[1].pid);
+            table
+        });
+        assert_eq!(descendants, printed[..1]);
+        kill(identity, &descendants);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        for identity in printed {
+            assert_ends(identity);
+        }
     }
 
     #[test]
