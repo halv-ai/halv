@@ -199,6 +199,8 @@ async function cases(loc) {
     return `${hits} row(s) for ${t("Toggle sidebar")}`;
   });
   const wide = (page) => page.getByLabel(t("Collapse sidebar"), { exact: true }), thin = (page) => page.getByLabel(t("Expand sidebar"), { exact: true });
+  // The app collapses the sidebar when the window gets narrower than 768 px: start the key checks from an expanded one.
+  const expand = async (page) => { if (await thin(page).isVisible()) await thin(page).click(); await expect(wide(page), "sidebar expanded before the keys").toBeVisible(); };
   await step(n("4 save, reopen, the new shortcut works; Reset; Restore defaults"), async (o) => {
     const { page } = await o(loc); let d = await panel(page, t); await page.setViewportSize(NARROW);
     await rec(d, SB).click(); await page.keyboard.press("Alt+Shift+KeyY"); await txt(rec(d, SB), "⌥⇧Y");
@@ -206,14 +208,14 @@ async function cases(loc) {
     await expect(chip()).toHaveCount(1); await fits(d, "customized row"); const saving = await save(page, d, t); await fits(d, "saved"); await shot(page, `${loc}-760-4-saved`);
     await page.setViewportSize(WIDE); d = await reopen(page, d, t); await txt(rec(d, SB), "⌥⇧Y"); await expect(chip()).toHaveCount(1);
     await row(d, SB).scrollIntoViewIfNeeded(); await shot(page, `${loc}-1280-4-reopened`);
-    await closeAll(page, d, t); await expect(wide(page)).toBeVisible();
-    await page.keyboard.press("Meta+KeyB"); await page.waitForTimeout(400); await expect(wide(page)).toBeVisible(); // the old chord is free
-    await page.keyboard.press("Alt+Shift+KeyY"); await expect(thin(page)).toBeVisible({ timeout: T });
-    await page.keyboard.press("Alt+Shift+KeyY"); await expect(wide(page)).toBeVisible({ timeout: T });
+    await closeAll(page, d, t); await expand(page);
+    await page.keyboard.press("Meta+KeyB"); await page.waitForTimeout(400); await expect(wide(page), "old chord does nothing").toBeVisible(); // the old chord is free
+    await page.keyboard.press("Alt+Shift+KeyY"); await expect(thin(page), "new chord collapses").toBeVisible({ timeout: T });
+    await page.keyboard.press("Alt+Shift+KeyY"); await expect(wide(page), "new chord expands").toBeVisible({ timeout: T });
     d = await panel(page, t); await btn(row(d, SB), t("Reset")).click(); await txt(rec(d, SB), "⌘B"); await expect(chip()).toHaveCount(0);
     await btn(d, t("Restore defaults")).click(); await txt(status(d), t("Defaults restored locally. Save to apply.")); await fits(d, "restored"); await shot(page, `${loc}-1280-4-restored`);
     await save(page, d, t); d = await reopen(page, d, t); await txt(rec(d, SB), "⌘B"); await expect(d.getByText(t("custom"), { exact: true })).toHaveCount(0);
-    await closeAll(page, d, t); await page.keyboard.press("Meta+KeyB"); await expect(thin(page)).toBeVisible({ timeout: T });
+    await closeAll(page, d, t); await page.keyboard.press("Meta+KeyB"); await expect(thin(page), "default chord is back").toBeVisible({ timeout: T });
     return saving;
   });
   await step(n("4 Restore defaults brings back several changed rows"), async (o) => {
@@ -227,7 +229,7 @@ async function cases(loc) {
     await btn(row(d, SB), t("Unassign")).click(); const shown = await rec(d, SB).innerText(); await fits(d, "unassigned"); await save(page, d, t);
     await page.setViewportSize(WIDE); d = await reopen(page, d, t); await txt(rec(d, SB), shown); await expect(row(d, SB).getByText(t("custom"), { exact: true })).toHaveCount(1);
     await row(d, SB).scrollIntoViewIfNeeded(); await shot(page, `${loc}-1280-4-unassigned`);
-    await closeAll(page, d, t); await page.keyboard.press("Meta+KeyB"); await page.waitForTimeout(500); await expect(wide(page)).toBeVisible();
+    await closeAll(page, d, t); await expand(page); await page.keyboard.press("Meta+KeyB"); await page.waitForTimeout(500); await expect(wide(page), "removed chord does nothing").toBeVisible();
     return `the button shows "${shown}"`;
   });
   await step(n("1 Linux panel: rows and reserved Ctrl+D"), async (o) => {
