@@ -128,6 +128,9 @@ export type WalletRestartCheck = {
   unansweredSwitch?: WalletStaleSession;
   // Present only when the terminal-limit preflight confirms eligibility.
   terminalLimitEligible?: boolean;
+  // The permission of the pin that the new process gets. With another
+  // permission, Rust opens the new process read-only.
+  pinnedPermissionMode?: string;
 };
 
 export const EMPTY_WALLET_STATE: WalletState = {

@@ -47,6 +47,10 @@ pub struct WalletRestartCheck {
     pub unanswered_switch: Option<WalletStaleSession>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub terminal_limit_eligible: bool,
+    /// The permission of the pin that the new process gets. With another
+    /// permission, the new process opens read-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_permission_mode: Option<String>,
 }
 
 impl WalletRestartCheck {
@@ -57,6 +61,7 @@ impl WalletRestartCheck {
             kept_account_id: None,
             unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         }
     }
 }
@@ -95,6 +100,7 @@ pub(super) fn check(
             kept_account_id: None,
             unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         };
     }
     // Without a transcript in the old folder too, the session ran no turn.
@@ -109,8 +115,21 @@ pub(super) fn check(
             kept_account_id: None,
             unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         },
         _ => WalletRestartCheck::blocked(RestartBlocker::TranscriptMissing),
+    }
+}
+
+/// The blocker for an account that the launch of a pinned pane refuses. A
+/// folder with another login no longer has the login of the pin.
+pub(super) fn pinned_account_blocker(error: &str) -> Option<RestartBlocker> {
+    match error {
+        "pinned_claude_account_unavailable" => Some(RestartBlocker::AccountFolderMissing),
+        "pinned_claude_account_needs_login" | "pinned_claude_account_identity_changed" => {
+            Some(RestartBlocker::SignedOut)
+        }
+        _ => None,
     }
 }
 
@@ -299,6 +318,7 @@ mod tests {
             kept_account_id: None,
             unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         }
     }
 
@@ -406,6 +426,27 @@ mod tests {
     }
 
     #[test]
+    fn an_account_that_a_pinned_launch_refuses_blocks_the_restart() {
+        for (error, blocker) in [
+            (
+                "pinned_claude_account_unavailable",
+                Some(RestartBlocker::AccountFolderMissing),
+            ),
+            (
+                "pinned_claude_account_needs_login",
+                Some(RestartBlocker::SignedOut),
+            ),
+            (
+                "pinned_claude_account_identity_changed",
+                Some(RestartBlocker::SignedOut),
+            ),
+            ("pinned_claude_account_unsafe", None),
+        ] {
+            assert_eq!(pinned_account_blocker(error), blocker, "{error}");
+        }
+    }
+
+    #[test]
     fn a_session_that_ran_no_turn_restarts_fresh() {
         let scratch = Scratch::new("fresh");
         let cwd = scratch.folder("project");
@@ -426,6 +467,7 @@ mod tests {
                 kept_account_id: None,
                 unanswered_switch: None,
                 terminal_limit_eligible: false,
+                pinned_permission_mode: None,
             }
         );
     }
