@@ -165,6 +165,8 @@ jobs:
           done | sudo tee -a /etc/hosts
           if curl -sS -m 5 -o /dev/null https://api.anthropic.com; then exit 1; fi
           if curl -sS -m 5 -o /dev/null https://chatgpt.com; then exit 1; fi
+          # The script opens a local port 443 that never answers, to keep an account check pending.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
 
       - name: Drive the app
         env:
