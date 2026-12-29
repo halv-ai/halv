@@ -39,30 +39,17 @@ export function draftStashScope(input: {
   return `new:${input.projectId ?? "none"}`;
 }
 
-/** The conversation whose composer shows the references of a scope. */
-export type ReferenceOwner = {
-  id: string | null;
-  /** Undefined while the conversation is not loaded. */
-  draftOnly: boolean | undefined;
-  scope: string;
-};
-
-export function sameReferenceOwner(a: ReferenceOwner, b: ReferenceOwner) {
-  return a.id === b.id && a.draftOnly === b.draftOnly && a.scope === b.scope;
+/** The references a composer shows. Each conversation has its own, and a draft too. */
+export function referenceScope(conversationId: string | null, projectId: number | null) {
+  return draftStashScope({ conversationId, draftOnly: false, projectId });
 }
 
-/** The first message changes the scope of a draft. References added after Send stay in its composer. */
-export function referencesAfterFirstMessage(
-  references: Map<string, string[]>,
-  previous: ReferenceOwner,
-  current: ReferenceOwner,
-) {
-  const kept = references.get(previous.scope);
-  if (!kept || previous.id !== current.id || previous.draftOnly !== true || current.draftOnly !== false) {
-    return references;
-  }
-  const next = new Map(references).set(current.scope, kept);
-  next.delete(previous.scope);
+/** The references of a composer that gets or loses its conversation. */
+export function movedReferences(references: Map<string, string[]>, from: string, to: string) {
+  const moved = references.get(from);
+  if (!moved || from === to) return references;
+  const next = new Map(references).set(to, [...new Set([...(references.get(to) ?? []), ...moved])]);
+  next.delete(from);
   return next;
 }
 

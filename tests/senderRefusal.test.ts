@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { compileFunction } from "node:vm";
+import { referenceScope } from "../src/draftStash.ts";
 import { holdForSend } from "../src/sendReceipt.ts";
 
 // The senders that do not go through `sendMessage`. Its own table is in chatQueueAdmission.test.ts.
@@ -62,6 +63,7 @@ const SENDERS: Sender[] = [
     scope: (fixture) => ({
       text: TEXT, paths: [], references: [], referenceIds: ["reference"], referencedText: (text: string) => text,
       handleSteerMessage: fixture.deliver, setReferenceIds: emptied("references", fixture),
+      referenceScope, currentConversationId: "a",
     }),
   },
   {

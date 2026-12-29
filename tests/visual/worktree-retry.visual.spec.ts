@@ -40,6 +40,22 @@ async function refuseFirstSend(page: Page, replyError: string | null, refusal: s
   }, { busy: BUSY, replyError, refusal });
 }
 
+/** The next reply waits for release. */
+async function holdNextReply(page: Page) {
+  await page.evaluate(async () => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+    const probe: RetryProbe = { sent: [], release: () => {} };
+    Object.assign(window, { worktreeRetryProbe: probe });
+    const send = ipc.chat.send;
+    ipc.chat.send = async (request) => {
+      probe.sent.push(request.conversationId);
+      await new Promise<void>((resolve) => { probe.release = resolve; });
+      return send(request);
+    };
+  });
+}
+
 const sent = (page: Page) =>
   page.evaluate(() => (window as unknown as { worktreeRetryProbe: RetryProbe }).worktreeRetryProbe.sent);
 
@@ -326,3 +342,71 @@ for (const added of [true, false]) {
     await expect(reference(page, ADDED_REFERENCE)).toHaveCount(0);
   });
 }
+
+for (const open of ["first", "second"] as const) {
+  test(`a draft keeps its reference when the first reply of another conversation ends with the ${open} one open`, async ({ page }) => {
+    const tab = (key: string) => strip(page).locator(`.workspace-tab[data-workspace-tab-key="${key}"]`);
+    const newTextTab = async () => {
+      await page.getByRole("button", { name: "New tab" }).click();
+      await page.getByRole("menuitem", { name: "Text conversation" }).click();
+      await expect(page.locator("article[data-message-id]")).toHaveCount(0);
+      await expect(composer(page)).toHaveValue("");
+    };
+    await openTextConversation(page);
+    await composer(page).fill(ADDED_REFERENCE);
+    await composer(page).press("Enter");
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toBeEnabled();
+    await newTextTab();
+    await holdNextReply(page);
+    await composer(page).fill(PROMPT);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+    const first = String(await activeTab(page).getAttribute("data-workspace-tab-key"));
+    await composer(page).press("Enter");
+    await expect.poll(async () => (await sent(page)).length).toBe(1);
+
+    await newTextTab();
+    await composer(page).fill(OTHER_DRAFT);
+    await addReference(page, ADDED_REFERENCE);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+    const second = String(await activeTab(page).getAttribute("data-workspace-tab-key"));
+    expect(second).not.toBe(first);
+    await tab(first).click();
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", first);
+    await expect(composer(page)).not.toHaveValue(new RegExp(OTHER_DRAFT));
+    await expect(reference(page, ADDED_REFERENCE)).toHaveCount(0);
+    if (open === "second") {
+      await tab(second).click();
+      await expect(reference(page, ADDED_REFERENCE)).toBeVisible();
+    }
+    await release(page);
+    await expect.poll(() => promptWorkspaces(page)).toHaveLength(1);
+    await tab(first).click();
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toBeEnabled();
+    await expect(composer(page)).toHaveValue("");
+    await expect(reference(page, ADDED_REFERENCE)).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("first-conversation.png") });
+    await tab(second).click();
+    await expect(composer(page)).toHaveValue(new RegExp(`^${OTHER_DRAFT}`));
+    await expect(reference(page, ADDED_REFERENCE)).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("second-draft.png") });
+  });
+}
+
+test("a draft that loses its text keeps its reference in the composer", async ({ page }) => {
+  await openTextConversation(page);
+  await composer(page).fill(ADDED_REFERENCE);
+  await composer(page).press("Enter");
+  await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "New tab" }).click();
+  await page.getByRole("menuitem", { name: "Text conversation" }).click();
+  await expect(composer(page)).toHaveValue("");
+  await composer(page).fill(OTHER_DRAFT);
+  await addReference(page, ADDED_REFERENCE);
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+  await composer(page).fill("");
+  await expect(activeTab(page)).not.toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+  await expect(reference(page, ADDED_REFERENCE)).toBeVisible();
+  await composer(page).fill(NEWER);
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+  await expect(reference(page, ADDED_REFERENCE)).toBeVisible();
+});
