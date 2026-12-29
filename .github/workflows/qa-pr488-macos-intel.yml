@@ -1,16 +1,16 @@
-name: QA of a refused Send of PR 474 (macOS app, Intel)
+name: QA of two queued messages of PR 488 (macOS app, Intel)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr474-refused-send-switch]
-    paths: [qa-mac/**, qa/fake.py, .github/workflows/qa-pr474-macos-intel.yml]
+    branches: [qa/pr488-queued-text]
+    paths: [qa-mac/**, qa/fake.py, qa/pairs.py, .github/workflows/qa-pr488-macos-intel.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr474-macos-intel-${{ github.run_id }}
+  group: qa-pr488-macos-intel-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -24,10 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: restartworks, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartworks' }
-          - { build: head, control: 0, cli: claude, part: restartfails, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartfails' }
-          - { build: head, control: 0, cli: codex, part: restartworks, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartworks' }
-          - { build: head, control: 0, cli: codex, part: restartfails, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartfails' }
+          - { build: head, control: 0, cli: claude, part: pairs, arch: x64, runner: macos-15-intel, sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
+          - { build: main, control: 1, cli: claude, part: pairs, arch: x64, runner: macos-15-intel, sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
@@ -40,7 +38,7 @@ jobs:
         id: pkg
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr474-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+          key: qa-pr488-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Check out the tested commit
         if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +77,7 @@ jobs:
         if: steps.pkg.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-pr474-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
+          key: qa-pr488-mac-${{ matrix.arch }}-${{ env.HEAD_UNDER_TEST }}
       - name: Block the production services and compile the test tools
         run: |
           set -euo pipefail
@@ -95,12 +93,12 @@ jobs:
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
-          ONLY: ${{ matrix.only }}
+          ROUNDS: 'new:new:12,ongoing:ongoing:10,sweep-new:new:12'
           CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
         run: |
           set -o pipefail; mkdir -p "$RUNNER_TEMP/out"
-          python3 -u qa-mac/refused.py "$RUNNER_TEMP/out" "$RUNNER_TEMP/fix/Halv.app" 2>&1 | tee "$RUNNER_TEMP/out/driver.log"
+          python3 -u qa-mac/pair.py "$RUNNER_TEMP/out" "$RUNNER_TEMP/fix/Halv.app" 2>&1 | tee "$RUNNER_TEMP/out/driver.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

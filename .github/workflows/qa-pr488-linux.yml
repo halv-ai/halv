@@ -1,21 +1,21 @@
-name: QA of a refused Send of PR 474 (Linux app)
+name: QA of two queued messages of PR 488 (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr474-refused-send-switch]
-    paths: [qa/**, .github/workflows/qa-pr474-linux.yml]
+    branches: [qa/pr488-queued-text]
+    paths: [qa/**, .github/workflows/qa-pr488-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr474-linux-${{ github.run_id }}
+  group: qa-pr488-linux-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 4b4c4b35dce7dd272e54166192267ac81acd78ae
+  HEAD_UNDER_TEST: 2fce62d87cf9d6b77af46fdc3df316f5e1077794
 
 jobs:
   build:
@@ -27,16 +27,16 @@ jobs:
       matrix:
         include:
           - build: main
-            sha: 704235895b65b3cb98e12c500bcac45186a4f9aa
+            sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853
           - build: head
-            sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae
+            sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794
     steps:
       - name: Restore the built app
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr474-linux-${{ matrix.sha }}
+          key: qa-pr488-linux-${{ matrix.sha }}
 
       - name: Checkout the tested commit
         if: steps.app.outputs.cache-hit != 'true'
@@ -105,7 +105,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr474-linux-${{ matrix.sha }}
+          key: qa-pr488-linux-${{ matrix.sha }}
 
   drive:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
@@ -116,16 +116,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: restart, only: "restart", sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae }
-          - { build: head, control: 0, cli: codex, part: restart, only: "restart", sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae }
-          - { build: head, control: 0, cli: claude, part: typed, only: "typed", sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae }
-          - { build: head, control: 0, cli: codex, part: typed, only: "typed", sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae }
+          - { build: head, control: 0, cli: claude, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
+          - { build: head, control: 0, cli: codex, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
+          - { build: main, control: 1, cli: claude, part: pairs, only: "new:new:6,ongoing:ongoing:4", sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr474-linux-${{ matrix.sha }}
+          key: qa-pr488-linux-${{ matrix.sha }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
@@ -155,7 +154,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: refused_send.py
+          QA_SCRIPT: queued_text.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
