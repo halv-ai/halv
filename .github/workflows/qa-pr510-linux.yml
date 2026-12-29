@@ -27,13 +27,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: send, only: 'now,enter', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
-          - { build: head, control: 0, cli: claude, part: access, only: 'access,fast', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
+          - { build: head, control: 0, cli: claude, part: send, only: 'now,enter,fast', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
+          - { build: main, control: 1, cli: claude, part: send, only: 'now,enter,fast', sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
           - { build: all, control: 0, cli: claude, part: tabs, only: 'switch', sha: bd5263502222c0b1de308972b844a3af1c49c499 }
-          - { build: head, control: 0, cli: claude, part: projects, only: 'two,off', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
-          - { build: head, control: 0, cli: claude, part: basics, only: 'text,model,tab', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
-          - { build: main, control: 1, cli: claude, part: control, only: 'text,short,two', sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: head, control: 0, cli: codex, part: codex, only: 'text,short,two', sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

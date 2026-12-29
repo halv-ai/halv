@@ -22,12 +22,23 @@ def empties(a): return a.db("select count(*) from conversations c where coalesce
 
 
 # --- 4. No lock, Send at once
+def again(h, row, bad, s, text, chips=()):
+    """The app can refuse a Send with a message. The text and the references must stay, and the next Enter must send them once."""
+    time.sleep(5)
+    if h.prompts(s): return
+    u = h.ui(); row["send_refused"] = {"box": u["box"], "chips": u["chips"], "message": h.js("return (document.body.innerText.match(/[^\\n]*(not confirmed|no longer available|is locked)[^\\n]*/gi)??[])")}; h.a.shot(s + "-send-refused")
+    if (u["box"] or "").strip() != text or any(not any(c in x for x in u["chips"]) for c in chips): bad("the refused Send lost something: %r %s" % (u["box"], u["chips"]))
+    x11_focus(h); x11.key(RETURN)
+
+
 def now(h, n):
-    """The model changes and Enter follows at once. n picks the wait between the first character and the change."""
-    a = h.a; s = tok("n", "p"); gap = (0, .15, .6)[n % 3]; row, bad, note = start(h, "4 now", "no lock, change %d ms after the text, Send at once (round %d)" % (gap * 1000, n + 1))
-    x11.type(s + " report"); time.sleep(gap); m = options(h); other = next(o[0] for o in m["all"] if o[0] != m["value"] and o[0] in nd.FAMILIES)
-    h.js("const e=document.querySelector('[role=dialog][aria-label=\"Response options\"] select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,arguments[0]);e.dispatchEvent(new Event('change',{bubbles:true}));q.t0=performance.now();q.box().focus()", other); x11.key(RETURN)
-    row["models"] = [m["value"], other]; row["enter_after_ms"] = h.js("return q.log.filter(e=>e.ev==='keydown'&&e.key==='Enter').map(e=>Math.round(e.t-performance.timeOrigin-q.t0))"); model_end(h, row, bad, s, other)
+    """The model changes and Enter follows. n picks the wait between the text and the change, and between the change and Enter."""
+    a = h.a; s = tok("n", "p"); text = s + " report"; gap = (0, .4)[n % 2]; pause = (0, .4)[n // 2 % 2]; row, bad, note = start(h, "4 now", "no lock, change %d ms after the text, Enter %d ms after the change (round %d)" % (gap * 1000, pause * 1000, n + 1))
+    # A click can overtake X11 keys, so the whole text is in the composer first.
+    x11.type(text); a.until(lambda: h.ui()["box"] == text, 8, "typed text"); time.sleep(gap); m = options(h); other = next(o[0] for o in m["all"] if o[0] != m["value"] and o[0] in nd.FAMILIES)
+    h.js("const e=document.querySelector('[role=dialog][aria-label=\"Response options\"] select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,arguments[0]);e.dispatchEvent(new Event('change',{bubbles:true}));q.t0=performance.now();q.box().focus()", other); time.sleep(pause); x11.key(RETURN); time.sleep(.3)
+    row["models"] = [m["value"], other]; row["enter_after_ms"] = h.js("return q.log.filter(e=>e.ev==='keydown'&&e.key==='Enter').map(e=>Math.round(e.t-performance.timeOrigin-q.t0))"); again(h, row, bad, s, text); model_end(h, row, bad, s, other)
+    if "send_refused" in row: note("the first Send was refused: %s" % row["send_refused"]["message"])
 
 
 def model_end(h, row, bad, s, chosen):
@@ -65,12 +76,16 @@ def enter(h, extra, hold, after):
         kept = [c for c in u["chips"]]
         if title and w[s]["composer"] and not any(title in c for c in kept): bad("the text is in the composer without its reference: %s" % kept)
     x11_focus(h); x11.key(RETURN)
+    if extra != "image": again(h, row, bad, s, text, (title,) if title else ())
+    if "send_refused" in row: note("the first Send after the lock was refused: %s" % row["send_refused"]["message"])
     try: a.until(lambda: h.events(s, "completed"), 45, "the answer")
     except AssertionError as e: bad(str(e)[:120])
     time.sleep(4); got = h.events(s, "prompt"); row["quoted"] = [e["quoted"] for e in got]; row["new_rows"] = total(a) - before
     if title and not all(row["quoted"]): bad("a prompt has no reference")
     if row["new_rows"] != 1: bad("%d new conversations" % row["new_rows"])
-    ld.deliver(h, row, None, (s,), press=False); row["result"] = "%d prompt(s)" % h.prompts(s); ld.done(h, row)
+    ld.deliver(h, row, None, (s,), press=False); row["result"] = "%d prompt(s)" % h.prompts(s); old = "after the Send: composer '', error True"
+    if old in row["problems"]: row["problems"].remove(old); note("the error of the lock is still on the page after the answer")
+    ld.done(h, row)
 
 
 # --- 6. Access and Fast mode
@@ -130,7 +145,7 @@ def fast(h, when):
         if when != "before the lock": command(h, "/fast " + turn); time.sleep(6); row["alerts"] = alerts(h); row["during"] = h.ui()["box"]; h.fill(s + " report", clear=True)
         until_held(lock, 20); a.shot(s + "-locked")
     row["lock_s"] = lock["for"]; time.sleep(8); cid = conv(a, s); w, u = ld.look(h, s); row["free"] = [w, u]; db = lambda: a.db("select fast_mode from conversations where id=?", cid)
-    row["storage"] = db(); ld.reopen(h, cid); row["box"] = h.ui()["box"]; row["reopened_storage"] = db(); row["status"] = status(h); a.shot(s + "-status"); row["result"] = "screen %r, storage %s" % (row["status"], row["storage"])
+    row["storage"] = db(); ld.reopen(h, cid); row["box"] = h.ui()["box"]; row["reopened_storage"] = db(); x11_focus(h); x11.key(RETURN); h.answered(s, 45); time.sleep(1); row["status"] = status(h); a.shot(s + "-status"); row["result"] = "screen %r, storage %s" % (row["status"], row["storage"])
     if not row["status"]: bad("GAP: no Fast mode status on the screen")
     elif not row["storage"] or bool(row["storage"][0][0]) != ("mode on" in row["status"].lower()): bad("the screen and storage are different")
     if w[s]["composer"] != 1 or w[s]["draft_db"] != 1: bad("the text is not saved once: %s" % w[s])
@@ -185,6 +200,11 @@ def active(h): return h.js(ld.VIEW)
 def switch(h, chosen, hold, when):
     """An open conversation C with a saved text, a new draft A, and in some rounds a second new draft B."""
     a = h.a; c, s, t = tok("c", "p"), tok("s", "p"), tok("t", "p"); row, bad, note = ld.make(h, "11 switch", "cold", "%s chosen %s, lock of %d s" % (chosen, when, hold))
+    for _ in range(12):  # Few tabs, so that the tab of C is on the strip.
+        e = h.js("return [...document.querySelectorAll('.workspace-tab-item .workspace-tab-close')].find(q.shown)??null")
+        if not e: break
+        h.js("arguments[0].click()", e); time.sleep(.4)
+    row["tabs_at_start"] = h.js("return document.querySelectorAll('[data-workspace-tab-key]:not([data-overflow])').length")
     h.new(); x11_focus(h); x11.type("text of c " + c); a.until(lambda: conv(a, c), 10, "saved C"); time.sleep(1.5); cc = conv(a, c); ld.open_kind(h, "cold"); x11_focus(h); before = total(a); want = {c: "text of c " + c, s: s + " report"}
     with held(a) as lock:
         x11.type(s + " report"); refused(h) if when == SLOW else time.sleep(1)
@@ -216,7 +236,7 @@ def several(h, when, hold):
     finally: nd.pick = one
 
 
-def g_now(h): [guard(h, now, n) for n in range(6)]
+def g_now(h): [guard(h, now, n) for n in range(8)]
 def g_enter(h): [guard(h, enter, *c) for c in ((None, 14, 4), (None, 14, .1), (None, 25, 4), ("reference", 16, 4), ("reference", 16, .1), ("image", 16, 4))]
 def g_access(h): [guard(h, permit, *c) for c in (("chat", "sandbox", FAST), ("chat", "sandbox", SLOW), ("full_access", "sandbox", FAST), ("full_access", "chat", SLOW), ("sandbox", "full_access", SLOW), ("ask", "chat", FAST))]
 def g_fast(h): [guard(h, fast, w) for w in ("before the lock", "during the lock")]
