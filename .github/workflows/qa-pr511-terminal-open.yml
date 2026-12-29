@@ -95,7 +95,7 @@ jobs:
       - name: Build the app
         if: steps.app.outputs.cache-hit != 'true'
         run: |
-          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+          test "$(git rev-parse HEAD${{ matrix.merge && '^1' || '' }})" = ${{ matrix.sha }}
           pnpm install --frozen-lockfile
           node scripts/fetch-rtk.mjs
           node scripts/fetch-crux.mjs
