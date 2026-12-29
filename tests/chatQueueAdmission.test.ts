@@ -116,7 +116,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const workspace = { result: Promise.resolve(null) };
   const scope = {
     window: { setTimeout, clearTimeout, crypto }, draftRef: { current: "" },
-    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Set() }, composerSendsRef: { current: new Set() }, draftClearsRef: { current: new Set() },
+    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Set() }, returnedDraftsRef: { current: new Map() }, composerSendsRef: { current: new Set() }, draftClearsRef: { current: new Set() },
     chatRoutePublications: { current: new Map() }, captureChatError: () => noOp,
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
     activeRewind: () => false, conversationRewindsRef: { current: new Map() },
@@ -236,6 +236,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     },
   };
   const buildHandlers = compileFunction(`${stripTypeScriptTypes([
+    "draftWithReturnedMessage", "releaseReturnedDraft",
     ...(database ? ["trackDraftSave", "persistConversationDraft", "scheduleConversationDraftSave",
       "flushConversationDraft", "clearComposerDraftLocally", "restoreComposerDraftLocally", "switchComposerDraft",
       "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice", "handleQueueMessage", "makeQueuedMessage"] : []),
@@ -1706,6 +1707,174 @@ test("the queue gets a stopped message at once, and then the draft keeps only th
   await flush();
   assert.deepEqual(await saved(), ["FIRST"]);
   assert.deepEqual(scheduled, ["TYPED"]);
+});
+
+/** Stop while the CLI does not have FIRST yet, and the user already typed TYPED. Storage is a model of the SQLite rows. */
+async function stoppedWithNewerText(t: test.TestContext) {
+  const stored = { draft: "", draftRevision: 0, rows: [] as StorageState["rows"] };
+  const write = (draft: string) => Object.assign(stored, { draft, draftRevision: stored.draftRevision + 1 });
+  const database: ReturnType<typeof sqliteProfile> = ({ change, draft }: { change?: HeldQueueWrite; draft?: string } = {}) => {
+    if (draft !== undefined) write(draft);
+    if (change) {
+      stored.rows = change.queue === null ? [] : [{ conversationId: change.conversationId, queue: change.queue }];
+      if (change.draftRevision === stored.draftRevision) write("");
+    }
+    return { ...stored, drafts: {} };
+  };
+  const { app: opened, handlers, saved: savedQueue, rows } = busyWorkspace(t, 2, [], database);
+  const app = { ...opened, ...handlers };
+  app.scope.loadConversations = () => {
+    Object.assign(rows[0], { draft: stored.draft, draftRevision: stored.draftRevision });
+    return Promise.resolve(rows);
+  };
+  Object.assign(app, app.rebuild());
+  const settle = async () => { for (let turn = 0; turn < 5; turn += 1) await setImmediate(); };
+  app.setDraft("FIRST");
+  await app.flushConversationDraft("a");
+  app.submitComposer();
+  await settle();
+  assert.deepEqual(app.calls.map((call) => call.text), ["FIRST"]);
+  write("");
+  app.setDraft("TYPED");
+  await app.flushConversationDraft("a");
+  await app.handleCancel();
+  return {
+    app, stored, savedQueue, settle,
+    composer: () => app.scope.draftRef.current,
+    /** Storage puts FIRST before the text of the draft, and then the app gets the answer. */
+    answer: async () => {
+      write([app.calls[0].unsentDraft, stored.draft].filter(Boolean).join("\n\n"));
+      app.calls[0].result.resolve({ conversationId: "a", promptNotDelivered: true });
+      await settle();
+    },
+  };
+}
+
+for (const wait of ["a short", "a long"]) {
+  for (const refused of [false, true]) {
+    test(`Enter during Stop keeps each message once when ${refused ? "storage refuses" : "storage takes"} it after ${wait} wait`, async (t) => {
+      const { app, stored, savedQueue, settle, composer, answer } = await stoppedWithNewerText(t);
+      const transfer = deferred<void>();
+      const { setHeldQueue } = app.storage;
+      app.storage.setHeldQueue = async (change) => {
+        app.storage.setHeldQueue = setHeldQueue;
+        await transfer.promise;
+        await setHeldQueue(change);
+      };
+      app.submitComposer();
+      await settle();
+      await answer();
+      if (wait === "a long") await delay(320);
+      assert.equal(stored.draft, "FIRST\n\nTYPED", "the draft has the only saved copy of FIRST");
+      if (refused) transfer.reject(new Error("database is locked"));
+      else transfer.resolve();
+      await settle();
+      await delay(320);
+      assert.deepEqual(await savedQueue(), refused ? ["FIRST"] : ["FIRST", "TYPED"]);
+      assert.equal(composer(), refused ? "TYPED" : "");
+      assert.equal(stored.draft, composer(), "the draft has only the text of the composer");
+    });
+  }
+}
+
+for (const edit of ["", " MORE"]) {
+  test(`a stopped message that the queue could not save stays in the draft until the next Send${edit && ", also after an edit"}`, async (t) => {
+    const { app, stored, savedQueue, settle, composer, answer } = await stoppedWithNewerText(t);
+    const { setHeldQueue } = app.storage;
+    let refusals = 0;
+    app.storage.setHeldQueue = () => {
+      refusals += 1;
+      return Promise.reject(new Error("database is locked"));
+    };
+    await answer();
+    assert.equal(refusals, 2);
+    if (edit) app.setDraft(`TYPED${edit}`);
+    await delay(320);
+    assert.deepEqual(await savedQueue(), []);
+    assert.equal(stored.draft, `FIRST\n\nTYPED${edit}`);
+    assert.equal(composer(), `TYPED${edit}`);
+
+    const draftsAfterWrite: string[] = [];
+    app.storage.setHeldQueue = async (change) => {
+      await setHeldQueue(change);
+      draftsAfterWrite.push(stored.draft);
+    };
+    app.submitComposer();
+    await settle();
+    assert.equal(draftsAfterWrite[0], "", "one write adds the newer text to the queue and clears the draft");
+    await delay(320);
+    assert.deepEqual(app.calls.map((call) => call.text), ["FIRST", "FIRST"]);
+    assert.deepEqual(await savedQueue(), ["FIRST", `TYPED${edit}`]);
+    assert.equal(composer(), "");
+    assert.equal(stored.draft, "");
+  });
+}
+
+test("Enter while the queue saves the stopped message keeps each message once", async (t) => {
+  const { app, stored, savedQueue, settle, composer, answer } = await stoppedWithNewerText(t);
+  const { setHeldQueue } = app.storage;
+  const writes: ReturnType<typeof deferred<void>>[] = [];
+  app.storage.setHeldQueue = async (change) => {
+    const write = deferred<void>();
+    writes.push(write);
+    await write.promise;
+    await setHeldQueue(change);
+  };
+  await answer();
+  app.submitComposer();
+  await settle();
+  assert.equal(writes.length, 1, "the transfer waits for the first write");
+  writes[0].resolve();
+  await settle();
+  assert.equal(writes.length, 2);
+  await delay(320);
+  writes[1].resolve();
+  await settle();
+  await delay(320);
+  assert.deepEqual(await savedQueue(), ["FIRST", "TYPED"]);
+  assert.equal(composer(), "");
+  assert.equal(stored.draft, "");
+});
+
+test("the answer to Stop can arrive at any step of the end of a transfer", async (t) => {
+  await Promise.all(Array.from({ length: 48 }, async (_, index) => {
+    // Below zero, the answer comes first.
+    const steps = index - 24;
+    const { app, stored, savedQueue, settle, answer } = await stoppedWithNewerText(t);
+    const transfer = deferred<void>();
+    const { setHeldQueue } = app.storage;
+    app.storage.setHeldQueue = async (change) => {
+      app.storage.setHeldQueue = () => Promise.reject(new Error("database is locked"));
+      await transfer.promise;
+      await setHeldQueue(change);
+    };
+    app.submitComposer();
+    await settle();
+    const answered = steps < 0 ? answer() : undefined;
+    for (let step = 0; step < Math.abs(steps); step += 1) {
+      if (step === 0 && steps > 0) transfer.resolve();
+      await Promise.resolve();
+    }
+    transfer.resolve();
+    await (answered ?? answer());
+    await settle();
+    await delay(320);
+    const saved = await savedQueue();
+    assert.ok(saved.includes("FIRST") || stored.draft.includes("FIRST"), `FIRST is lost after ${steps} steps`);
+  }));
+});
+
+test("a stopped message that the user removes from the queue leaves the draft", async (t) => {
+  const { app, stored, savedQueue, composer, answer } = await stoppedWithNewerText(t);
+  const { setHeldQueue } = app.storage;
+  app.storage.setHeldQueue = () => Promise.reject(new Error("database is locked"));
+  await answer();
+  app.storage.setHeldQueue = setHeldQueue;
+  app.handleRemoveQueued(app.queuedRef.current[0].id);
+  await delay(320);
+  assert.deepEqual(await savedQueue(), []);
+  assert.equal(composer(), "TYPED");
+  assert.equal(stored.draft, "TYPED");
 });
 
 for (const options of [{ origin: "goal" }, { waitForDelivery: true }]) {
