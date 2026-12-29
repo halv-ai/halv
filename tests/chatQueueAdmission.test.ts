@@ -1838,7 +1838,7 @@ test("Enter while the queue saves the stopped message keeps each message once", 
 
 test("the answer to Stop can arrive at any step of the end of a transfer", async (t) => {
   await Promise.all(Array.from({ length: 48 }, async (_, index) => {
-    // Below zero, the answer comes first.
+    // At zero and below, the answer comes first.
     const steps = index - 24;
     const { app, stored, savedQueue, settle, answer } = await stoppedWithNewerText(t);
     const transfer = deferred<void>();
@@ -1850,7 +1850,7 @@ test("the answer to Stop can arrive at any step of the end of a transfer", async
     };
     app.submitComposer();
     await settle();
-    const answered = steps < 0 ? answer() : undefined;
+    const answered = steps <= 0 ? answer() : undefined;
     for (let step = 0; step < Math.abs(steps); step += 1) {
       if (step === 0 && steps > 0) transfer.resolve();
       await Promise.resolve();
@@ -1863,6 +1863,114 @@ test("the answer to Stop can arrive at any step of the end of a transfer", async
     assert.ok(saved.includes("FIRST") || stored.draft.includes("FIRST"), `FIRST is lost after ${steps} steps`);
   }));
 });
+
+/** Stop while TYPED goes from the composer to the queue. The test ends that write. */
+async function stoppedDuringTransfer(t: test.TestContext) {
+  const stopped = await stoppedWithNewerText(t);
+  const { app, settle } = stopped;
+  const transfer = deferred<void>();
+  const { setHeldQueue } = app.storage;
+  app.storage.setHeldQueue = async (change) => {
+    app.storage.setHeldQueue = setHeldQueue;
+    await transfer.promise;
+    await setHeldQueue(change);
+  };
+  app.submitComposer();
+  await settle();
+  assert.deepEqual(app.queuedRef.current, []);
+  return {
+    ...stopped, transfer,
+    sent: () => app.calls.map((call) => call.text),
+    queued: () => app.queuedRef.current.map((item) => item.text),
+    /** Storage keeps FIRST in the history, because it could not take it back. */
+    refuseTakeBack: () => {
+      app.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date().toISOString() }]);
+      app.calls[0].result.reject(takeBackFailed);
+    },
+    finish: async (index: number) => {
+      app.calls[index].result.resolve({ conversationId: "a" });
+      await settle();
+    },
+  };
+}
+
+for (const end of ["before", "after"]) {
+  test(`a message whose save ends ${end} the failed turn waits behind the message that storage kept`, async (t) => {
+    const { app, savedQueue, settle, composer, transfer, sent, queued, refuseTakeBack, finish } = await stoppedDuringTransfer(t);
+    refuseTakeBack();
+    if (end === "after") {
+      await settle();
+      assert.equal(app.running.has("a"), false, "the turn ended before the save");
+    }
+    transfer.resolve();
+    await settle();
+    assert.deepEqual(sent(), ["FIRST"], "TYPED does not go to the CLI");
+    assert.equal(app.notices.at(-1), TAKE_BACK_FAILED, "the error stays on screen");
+    assert.deepEqual(queued(), ["TYPED"]);
+    assert.deepEqual(await savedQueue(), ["TYPED"]);
+    assert.equal(app.scope.heldQueueStateRef.current.held.has("a"), true);
+
+    app.setDraft("NEXT");
+    app.submitComposer();
+    await settle();
+    assert.deepEqual(sent(), ["FIRST", "NEXT"]);
+    await finish(1);
+    assert.deepEqual(sent(), ["FIRST", "NEXT", "TYPED"]);
+    await finish(2);
+    assert.deepEqual(sent(), ["FIRST", "NEXT", "TYPED"]);
+    assert.deepEqual(queued(), []);
+    assert.equal(composer(), "");
+  });
+
+  test(`a message whose save fails ${end} the failed turn stays in the composer, and the conversation takes new messages`, async (t) => {
+    const { app, savedQueue, settle, composer, transfer, sent, queued, refuseTakeBack, finish } = await stoppedDuringTransfer(t);
+    refuseTakeBack();
+    if (end === "after") await settle();
+    transfer.reject(new Error("database is locked"));
+    await settle();
+    assert.deepEqual(sent(), ["FIRST"]);
+    assert.equal(app.notices.at(-1), TAKE_BACK_FAILED);
+    assert.equal(composer(), "TYPED");
+    assert.deepEqual(queued(), []);
+    assert.deepEqual(await savedQueue(), []);
+
+    app.submitComposer();
+    await settle();
+    assert.deepEqual(sent(), ["FIRST", "TYPED"]);
+    assert.equal(composer(), "");
+    app.setDraft("NEXT");
+    app.submitComposer();
+    await settle();
+    assert.deepEqual(queued(), ["NEXT"]);
+    await finish(1);
+    assert.deepEqual(sent(), ["FIRST", "TYPED", "NEXT"]);
+  });
+}
+
+for (const outcome of ["Stop returned", "storage refused"]) {
+  test(`a message that is still being saved waits behind the message that ${outcome} to an empty composer`, async (t) => {
+    const { app, settle, composer, answer, transfer, sent, queued } = await stoppedDuringTransfer(t);
+    app.scope.navigationIsCurrent = () => true;
+    Object.assign(app, app.rebuild());
+    app.setDraft("");
+    if (outcome === "Stop returned") await answer();
+    else app.calls[0].result.reject(new Error("database is locked"));
+    await settle();
+    assert.equal(composer(), "FIRST");
+    transfer.resolve();
+    await settle();
+    assert.equal(composer(), "FIRST");
+    assert.deepEqual(queued(), ["TYPED"]);
+    // The end of a turn in another conversation looks for any message that can go out.
+    app.dispatchNextQueuedMessage("b");
+    await settle();
+    assert.deepEqual(sent(), ["FIRST"]);
+    app.submitComposer();
+    await settle();
+    assert.deepEqual(sent(), ["FIRST", "FIRST"]);
+    assert.deepEqual(queued(), ["FIRST", "TYPED"]);
+  });
+}
 
 test("a stopped message that the user removes from the queue leaves the draft", async (t) => {
   const { app, stored, savedQueue, composer, answer } = await stoppedWithNewerText(t);
