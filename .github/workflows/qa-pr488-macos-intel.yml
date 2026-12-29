@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - { build: head, control: 0, cli: claude, part: switch, arch: x64, runner: macos-15-intel, sha: 2fce62d87cf9d6b77af46fdc3df316f5e1077794 }
+          - { build: main, control: 1, cli: claude, part: switch, arch: x64, runner: macos-15-intel, sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}

@@ -2,10 +2,16 @@
 """switch.py <out> <Halv.app>: PR #488 on macOS. Two queued messages, then a click on the tab of another conversation right after Enter."""
 import json, os, re, shutil, sys, time, traceback
 import stop as m
-from stop import H, RETURN, ESC, answered, box, check, db, dismiss, events, fill, history, key, log, names, onboard, open_item, press, profile, qax, quit_, seed_conversation, send, snap, start, tab, tabs, ui, wait
+from stop import H, RETURN, ESC, answered, box, check, db, dismiss, events, fill, history, key, log, names, onboard, open_item, press, profile, qax, quit_, seed_conversation, send, snap, start, tree, ui, wait
 sys.path.insert(0, os.path.dirname(m.Q) + "/qa")
 import pairs, switched
 ROWS = []
+
+
+def row_of(tok):
+    """The row of a conversation in the sidebar. The window shows only four tabs."""
+    return next(r for r in tree() if r["cls"] == "project-tree-item" and any(tok in x for x in names(r)))
+def view(tok): r = row_of(tok); qax("click", r["x"] + r["w"] * .5, r["y"] + r["h"] / 2); time.sleep(2)
 
 
 def one(cli, n, kind):
@@ -15,16 +21,16 @@ def one(cli, n, kind):
         seed_conversation(b + "vp"); quit_(); start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4)
     else: open_item("Text conversation"); wait(box, 20, "composer")
     send("Write the report " + first); wait(lambda: sum(e["ev"] == "piece" for e in events(first)) > 1, 30, "first words", .05); ca = db("select conversation_id from messages where content like ?", "%" + first + "%")[0][0]; assert ca != cb
-    p = next(r for r in tabs() if any(re.search(w, x) for x in names(r))); x, y = p["x"] + p["w"] * .3, p["y"] + p["h"] / 2
+    p = row_of(w); x, y = p["x"] + p["w"] * .5, p["y"] + p["h"] / 2
     for q in (q1, q2): qax("text", pairs.text(q)); time.sleep(.15); qax("key", RETURN, ""); time.sleep(.3) if q == q1 else None
     qax("click", x, y); time.sleep(2.5)
     u = ui(); queues = {c: [z["text"] for z in json.loads(q)] for c, q in db("select conversation_id,queue from held_queues")}; drafts = dict(db("select id,draft from conversations")); ended = any(e["ev"] == "completed" for e in events(first))
     row.update(queue=queues.get(ca), draft_A=drafts.get(ca), box_B=u["box"], draft_B=drafts.get(cb)); row["result"], row["problems"] = switched.judge(ca, cb, q1, q2, other, queues, drafts, u["box"], u["queue"]); snap(b + "-view-B")
     if ended: row.update(result="GAP", why="the first answer had ended"); return row
-    if row["result"] == pairs.LATE: tab(first); key(RETURN)
+    if row["result"] == pairs.LATE: view(b + "vp" if kind == "ongoing" else first); key(RETURN)
     answered(q2, 60); time.sleep(1.5); said = [z["content"] for z in history(ca) if z["role"] == "user"]; at = next(i for i, z in enumerate(said) if first in z); row["history"] = said[at + 1:]
     row["problems"] += pairs.delivery(first, (q1, q2), row["history"], [e for e in events() if e["ev"] == "prompt" and first not in e.get("tokens", [])])
-    if row["result"] == pairs.LATE: tab(w)
+    if row["result"] == pairs.LATE: view(w)
     u = ui(); snap(b + "-B-at-the-end")
     if u["box"] != other: row["problems"].append("B at the end: %r" % u["box"])
     fill("", clear=True); time.sleep(1); return row
