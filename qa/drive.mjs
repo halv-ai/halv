@@ -75,12 +75,20 @@ async function conversation(cli, title) {
   await invoke("storage_set_conversation_mode", { conversationId: c.id, mode: "agent" });
   await invoke("storage_set_conversation_agent_backend", { conversationId: c.id, agentBackend, agentSessionModel: model });
   await invoke("storage_set_conversation_title", { conversationId: c.id, title });
+  const now = Date.now();
+  await invoke("workspace_tabs_apply", { ops: [{ type: "insertTab", row: { key: `conversation:${c.id}`, conversationId: c.id, shellWorkspaceId: null, customTitle: null, defaultTitle: null, position: created, createdAt: now, activatedAt: now } }] });
   created++; return c.id;
 }
 async function open(id, title) {
-  const row = page.locator(`.project-tree-root [role=treeitem][data-tree-key*="${id}"]`).first();
-  if (await row.isVisible().catch(() => false)) await row.click({ position: { x: 60, y: 10 } });
-  else await page.getByText(title, { exact: true }).first().click({ timeout: 8000 });
+  const tab = page.locator(".workspace-tab:visible").filter({ hasText: title }).first();
+  const row = page.locator(`.project-tree-root [role=treeitem][data-tree-key="conversation:${id}"]`).first();
+  for (let i = 0; i < 16; i++) {
+    if (await tab.isVisible().catch(() => false)) return await tab.click({ position: { x: 40, y: 10 }, timeout: 8000 });
+    if (await row.isVisible().catch(() => false)) return await row.click({ position: { x: 60, y: 10 }, timeout: 8000 });
+    await sleep(250);
+  }
+  await page.locator('button[title^="Show history"]').first().click({ timeout: 8000, force: true });
+  await row.click({ position: { x: 60, y: 10 }, timeout: 8000 });
 }
 const results = [];
 /** One message in a new conversation. `leave`: the user opens another conversation before the agent ends. */
