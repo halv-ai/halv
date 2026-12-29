@@ -1,0 +1,58 @@
+name: QA continued shell size
+# Temporary QA workflow. Read access only, no secrets, publishes nothing.
+on:
+  push:
+    branches: ["qa/windows-continued-shell-size"]
+    paths: [qa/size.mjs, qa/keys.rs, .github/workflows/qa-continued-shell-size.yml]
+permissions:
+  contents: read
+concurrency:
+  group: qa-windows-continued-shell-size
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: pkg
+          key: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8
+          fail-on-cache-miss: true
+      - run: mv pkg before
+        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: driver
+          persist-credentials: false
+          sparse-checkout: qa
+      - name: Prepare
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          set -euo pipefail
+          cmd //c ver; sha256sum */halv.exe
+          printf '\n0.0.0.0 halv.ai\n0.0.0.0 www.halv.ai\n0.0.0.0 api.halv.ai\n0.0.0.0 relay.halv.ai\n' >> /c/Windows/System32/drivers/etc/hosts
+          mkdir -p bin; rustc --edition 2021 -O -o bin/claude.exe driver/qa/keys.rs
+          (cd driver/qa && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.66.1)
+          if ! ls -d "/c/Program Files (x86)/Microsoft/EdgeWebView/Application/"*/msedgewebview2.exe; then
+            curl -sSLo wv2.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; ./wv2.exe //silent //install; fi
+      # WebView2 150+ ignores WEBVIEW2_* variables in an elevated process
+      # (MicrosoftEdge/WebView2Feedback#5640), and this runner is elevated.
+      - name: Open the debugging port by policy
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name 'halv.exe' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
+          Get-ItemProperty -Path $k | Format-List 'halv.exe'
+      - name: Drive the app
+        shell: bash
+        timeout-minutes: 20
+        run: node driver/qa/size.mjs before
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: out
+          path: out
