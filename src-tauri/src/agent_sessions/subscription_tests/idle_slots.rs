@@ -185,11 +185,13 @@ fn an_idle_codex_chat_gives_its_slot_and_continues_later() {
     assert_idle_chats_give_their_slot(CODEX);
 }
 
+type Work<'a> = (&'static str, &'a dyn Fn(&str));
+
 #[test]
 fn a_chat_with_work_keeps_its_session() {
     let desk = Desk::new(CODEX);
     let chats = desk.fill();
-    let protect: [(&str, &dyn Fn(&str)); 5] = [
+    let protect: [Work; 5] = [
         ("a turn", &|chat| {
             let _ = desk
                 .session(chat)
