@@ -66,10 +66,10 @@ jobs:
       - name: Measure
         working-directory: qa-4100
         run: |
-          for i in 1 2 3; do QA_TIME=1 timeout 3 ./slowfork 1500 x 2>&1 | grep fork_ms | sed 's/^/QA4100 /'; pkill slowfork; done
+          for i in 1 2 3; do QA_TIME=1 ./slowfork 1500 x > fork.log 2>&1 & sleep 4; pkill -9 slowfork; grep fork_ms fork.log | sed 's/^/QA4100 /'; done
           for v in base head; do
-            ./run-$v "$v spawn-4-threads" ./spawner 4 500 20000 0
-            ./run-$v "$v spawn-first-thread" ./spawner 0 250 20000 0
-            ./run-$v "$v slow-fork-1500MB" ./slowfork 1500 40 2000 60
+            timeout 240 ./run-$v "$v spawn-4-threads" ./spawner 4 500 20000 0
+            timeout 240 ./run-$v "$v spawn-first-thread" ./spawner 0 250 20000 0
+            timeout 240 ./run-$v "$v slow-fork-1500MB" ./slowfork 1500 40 2000 60
           done
-          ./run-limit-for-all "limit-for-all slow-fork-1500MB" ./slowfork 1500 40 2000 60
+          timeout 240 ./run-limit-for-all "limit-for-all slow-fork-1500MB" ./slowfork 1500 40 2000 60
