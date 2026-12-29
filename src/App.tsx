@@ -29,6 +29,7 @@ import { dotShortcutVisible } from "./preferences.ts";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -2006,8 +2007,12 @@ function App() {
   const draftSavePromisesRef = useRef(
     new Map<string, Promise<ConversationSummary | null>>(),
   );
-  // The text that storage refused last. The saved draft is older.
-  const unsavedDraftsRef = useRef(new Map<string, string>());
+  // Conversations whose last draft save was refused. The saved draft is older.
+  const unsavedDraftsRef = useRef(new Set<string>());
+  // Conversations whose Send waits for the draft save, with the text still in the composer.
+  const composerSendsRef = useRef(new Set<string>());
+  // Conversations whose message can still clear newer text from the saved draft.
+  const draftClearsRef = useRef(new Set<string>());
   // Draft conversations whose first message is on its way, until the send
   // settles.
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -2371,6 +2376,7 @@ function App() {
       // Messages still queued for this conversation need it, while its first
       // send runs or after that send failed.
       const queueKeepsConversation = () => heldQueueWriter.savingDraft.has(conversationId) ||
+        composerSendsRef.current.has(conversationId) ||
         queuedRef.current.some((item) => item.conversationId === conversationId);
       if (firstSend) {
         if (!queueKeepsConversation() && !draftsByConversationRef.current.get(conversationId)?.trim()) {
@@ -2392,7 +2398,7 @@ function App() {
     });
     operation.then(
       () => unsavedDraftsRef.current.delete(conversationId),
-      () => unsavedDraftsRef.current.set(conversationId, value),
+      () => unsavedDraftsRef.current.add(conversationId),
     );
     return trackDraftSave(conversationId, operation, reportChatError);
   }
@@ -2503,7 +2509,7 @@ function App() {
     }
   }
 
-  async function flushConversationDraft(conversationId: string) {
+  async function flushConversationDraft(conversationId: string, retryRefused = true) {
     const timer = draftSaveTimersRef.current.get(conversationId);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -2517,10 +2523,13 @@ function App() {
     if (pending) {
       return pending;
     }
-    const unsaved = unsavedDraftsRef.current.get(conversationId);
-    if (unsaved !== undefined) {
+    if (retryRefused && unsavedDraftsRef.current.has(conversationId)) {
+      const rewind = activeRewind(conversationRewindsRef.current, conversationId, messages);
       try {
-        return await persistConversationDraft(conversationId, unsaved);
+        return await persistConversationDraft(
+          conversationId,
+          (rewind ? rewind.restoreDraft : draftsByConversationRef.current.get(conversationId)) ?? "",
+        );
       } catch {
         // Storage can refuse a draft that is too long and still accept the message.
       }
@@ -2530,6 +2539,13 @@ function App() {
         (conversation) => conversation.id === conversationId,
       ) ?? null
     );
+  }
+
+  /** Storage clears the saved draft when it gets a message. Text typed after Send is saved again. */
+  function saveDraftAfterMessage(conversationId: string) {
+    if (!draftClearsRef.current.delete(conversationId)) return;
+    const newerText = draftsByConversationRef.current.get(conversationId);
+    if (newerText) scheduleConversationDraftSave(conversationId, newerText);
   }
 
   function clearComposerDraftLocally(conversationId: string | null) {
@@ -9186,6 +9202,12 @@ function App() {
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
     const queueConversationId = queuedAdmission?.queueConversationId ?? startingConversationId;
+    // Read before the first wait: text typed after Send is not part of this message.
+    const submittedDraft = options.clearComposerDraft
+      ? startingConversationId
+        ? draftsByConversationRef.current.get(startingConversationId) ?? ""
+        : draftRef.current
+      : "";
     const lent = startingConversationId && !queuedAdmission
       ? lentAdmissionsRef.current.get(startingConversationId) : undefined;
     if (lent) await acceptStoredMessage(lent);
@@ -9248,7 +9270,7 @@ function App() {
       ? options.pinnedApprovalPolicy
       : draftApprovalPolicy;
     const requestDraftWorkflowMode = options.pinnedWorkflowMode ?? draftWorkflowMode;
-    if (chatSendIsPending(startingConversationId)) {
+    const queueBehindPendingTurn = () => {
       if (options.queueIfPending && !queuedAdmission) {
         enqueueMessage(
           trimmedText,
@@ -9263,6 +9285,9 @@ function App() {
           { approvalPolicy: requestDraftApprovalPolicy, workflowMode: requestDraftWorkflowMode },
         );
       }
+    };
+    if (chatSendIsPending(startingConversationId)) {
+      queueBehindPendingTurn();
       return;
     }
 
@@ -9283,13 +9308,23 @@ function App() {
       if (chatSendIsPending(startingConversationId) || (queuedAdmission && !queuedAdmission.isCurrent())) return;
     }
     let savedDraftSummary: ConversationSummary | null = null;
+    let sentDraftSave: Promise<ConversationSummary | null> | undefined;
     if (startingConversationId && queueConversationId) {
       let saved = false;
+      if (options.clearComposerDraft) composerSendsRef.current.add(startingConversationId);
       try {
         saved = !queuedAdmission?.durable || await heldQueueWriter.flush(queueConversationId);
-        if (saved) savedDraftSummary = await flushConversationDraft(startingConversationId);
+        if (saved) {
+          const flushed = flushConversationDraft(startingConversationId, Boolean(queuedAdmission));
+          sentDraftSave = draftSavePromisesRef.current.get(startingConversationId);
+          savedDraftSummary = await flushed;
+        }
       } catch {
-        saved = false;
+        // Storage clears the draft when it gets the message, so a refused save does not stop an ordinary send.
+        // A conversation that storage could not create has no draft here.
+        saved = !queuedAdmission && draftsByConversationRef.current.has(startingConversationId);
+      } finally {
+        composerSendsRef.current.delete(startingConversationId);
       }
       if (!saved) {
         // No later turn sends an ordinary queue that storage refused.
@@ -9311,8 +9346,14 @@ function App() {
         liveHandoffStopFor(startingConversationId) ||
         reattachedHandoffs.current.has(startingConversationId) ||
         (options.handoff && runningTurnKeyForView(startingConversationId)) ||
-        (queuedAdmission && (replaying.current.has(startingConversationId) || chatSendIsPending(startingConversationId)))
+        deletedConversationIdsRef.current.has(startingConversationId) ||
+        (queuedAdmission && replaying.current.has(startingConversationId))
       ) return;
+      // Another send can start its turn during the wait.
+      if (chatSendIsPending(startingConversationId)) {
+        queueBehindPendingTurn();
+        return;
+      }
     }
 
     // A new request hides the stop card. A continue keeps it, so that a
@@ -9472,11 +9513,6 @@ function App() {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
       firstSubscriptionAttempts.current.set(firstSubscriptionId, attempt);
     }
-    const submittedDraft = options.clearComposerDraft
-      ? startingConversationId
-        ? draftsByConversationRef.current.get(startingConversationId) ?? ""
-        : draftRef.current
-      : "";
     const submittedReferences = options.referenceIds ?? [];
     // References are not in the draft, so a message of references alone has no text.
     const unsentText = (options.editableText ?? submittedDraft) ||
@@ -9531,11 +9567,25 @@ function App() {
     const receipt = holdForSend({
       clear() {
         if (!options.clearComposerDraft) return;
+        const id = startingConversationId;
+        const text = id ? draftsByConversationRef.current.get(id) ?? "" : "";
+        const newerText = text.startsWith(submittedDraft) ? text.slice(submittedDraft.length).trimStart() : text;
+        const newerAttachments = (id ? draftAttachmentsByConversationRef.current.get(id) ?? [] : [])
+          .filter((entry) => !attachments.some((sent) => sent.id === entry.id));
         // The saved draft stays until storage has the message.
-        if (startingConversationId) unsavedDraftsRef.current.delete(startingConversationId);
-        clearComposerDraftLocally(startingConversationId);
-        if (submittedReferences.length > 0 && currentConversationIdRef.current === startingConversationId) {
-          setReferenceIds([]);
+        if (id) {
+          unsavedDraftsRef.current.delete(id);
+          draftClearsRef.current.add(id);
+        }
+        clearComposerDraftLocally(id);
+        if (newerText || newerAttachments.length > 0) restoreComposerDraftLocally(id, newerText, newerAttachments);
+        // A save that started after Send still has the text of this message.
+        const lastSave = id ? draftSavePromisesRef.current.get(id) : undefined;
+        if (id && (draftSaveTimersRef.current.has(id) || (lastSave && lastSave !== sentDraftSave))) {
+          scheduleConversationDraftSave(id, newerText);
+        }
+        if (submittedReferences.length > 0 && currentConversationIdRef.current === id) {
+          setReferenceIds((current) => current.filter((entry) => !submittedReferences.includes(entry)));
         }
       },
       discard() {
@@ -9544,6 +9594,7 @@ function App() {
         }
         // Storage clears the draft of a chat message itself. A terminal message has no row.
         const id = terminalConversationId;
+        if (!id && startingConversationId) saveDraftAfterMessage(startingConversationId);
         if (!id || options.waitForDelivery || queuedAdmission?.durable) return;
         void ipc.storage.consumeConversationDraft({ conversationId: id }).then((summary) => {
           upsertConversationSummary(summary);
@@ -10331,6 +10382,8 @@ function App() {
       guidedTerminalSawSustainedOutputRef.current = false;
     }
     const targetConversationId = conversationTargetForNewInput();
+    // The first Send still waits for the draft save.
+    if (targetConversationId && composerSendsRef.current.has(targetConversationId)) return;
     const pendingTransfer = targetConversationId && heldQueueWriter.savingDraft.get(targetConversationId);
     if (pendingTransfer) {
       pendingTransfer.recheck?.();
@@ -13379,6 +13432,7 @@ function App() {
     todaySavings?.dollarsUsd ?? 0,
     formatMoney,
   );
+  const onMessageStored = useEffectEvent(saveDraftAfterMessage);
   // The typed stop of a GUI agent turn (#126). A later turn of the same
   // conversation hides it. Only the agentChat Labs flag shows the card.
   useEffect(() => {
@@ -13387,6 +13441,8 @@ function App() {
     void ipc.events
       .listen<ChatDeltaPayload>("chat_delta", (payload) => {
         if (disposed) return;
+        // A turn writes its first output after storage has the message.
+        if (payload.kind !== "conversation_updated") onMessageStored(payload.conversationId);
         if ((payload.kind === "done" || payload.kind === "error") &&
             reattachedHandoffs.current.has(payload.conversationId)) {
           // The event is not proof that the native claim has ended.
