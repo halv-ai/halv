@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silent terminal exit fix in the real app on macOS: one message to Claude, one to Kimi, and the preview of the detached terminal. Real keys and pointer."""
+"""Silent terminal exit fix in the real app on macOS (short regression): one message to Claude, one to Kimi, and the preview of the detached terminal. Real keys and pointer."""
 from plan import *
 import plan as B
 CL, KI = P.cid(1), P.cid(2)
