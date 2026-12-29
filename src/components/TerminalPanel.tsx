@@ -88,6 +88,7 @@ import {
 } from "../terminalRestore";
 import {
   applyTerminalContinuations,
+  applyTerminalReplacements,
   bindPaneToSession,
   createTerminalResumeGuard,
   filterRestoredPanesForAutoResume,
@@ -141,6 +142,7 @@ import {
 } from "../terminalLimitContinue";
 import { checkTerminalLimitAccount, useTerminalLimitRunner, type TerminalLimitOutcome } from "../useTerminalLimitRunner";
 import { terminalLimitAccountNote } from "./TerminalLimitCard";
+import { terminalReplacement } from "../terminalReplacement";
 import { terminalStopping } from "../terminalStopping";
 import { cliSessionResume } from "../cliSessionResume";
 import {
@@ -744,6 +746,7 @@ export function TerminalPanel({
   const closeSessionRef = useRef<
     (session: TerminalSession, options?: { prompt?: boolean }) => Promise<void>
   >(async () => undefined);
+  const offerResumeAfterExitRef = useRef<(sessionId: string) => void>(() => undefined);
   const rootDiscoveryActiveRef = useRef(open && diffRailState.ui.open);
   layoutRef.current = layout;
   storageKeyRef.current = storageKey;
@@ -1476,6 +1479,15 @@ export function TerminalPanel({
       }
       setBindingHold({ held: bindingHolds, pending: pendingBindings });
       listedRows = listedRows.filter(({ id }) => !suppressed.has(id));
+      // A send can replace the session of a pane from outside this panel.
+      const replacements = applyTerminalReplacements(
+        paneSessionIdsRef.current,
+        (id) => terminalReplacement.successorOf(id),
+        new Set(agentSessionStore.getSnapshot().entries.map(({ session }) => session.id)),
+        dismissedSessionIdsRef.current,
+      );
+      paneSessionIdsRef.current = replacements.paneSessionIds;
+      for (const id of replacements.replacedSessionIds) dismissedSessionIdsRef.current.add(id);
       // A shell that continues an ended agent takes over the agent's pane.
       // The new binding must exist before the stale-restore cleanup and the
       // row filter below.
@@ -1485,12 +1497,12 @@ export function TerminalPanel({
         new Set(Object.keys(resumeFailuresRef.current)),
         dismissedSessionIdsRef.current,
       );
-      if (continuations.reboundPaneIds.length > 0) {
+      const reboundPaneIds = [...replacements.reboundPaneIds, ...continuations.reboundPaneIds];
+      if (reboundPaneIds.length > 0) {
         paneSessionIdsRef.current = continuations.paneSessionIds;
         setPaneSessionIds(continuations.paneSessionIds);
-        // The pane now shows a plain shell. Saved agent state for the pane
-        // must go, or the next launch resumes the agent over the shell.
-        const reboundPaneIds = continuations.reboundPaneIds;
+        // The pane now shows another session. Saved agent state for the pane
+        // must go, or the next launch resumes the old agent over it.
         restoredPanesRef.current = omitPaneIds(
           restoredPanesRef.current,
           reboundPaneIds,
@@ -1508,6 +1520,7 @@ export function TerminalPanel({
           reboundPaneIds,
         );
         setResumeFailures((current) => omitPaneIds(current, reboundPaneIds));
+        setPinnedResumeErrors((current) => omitPaneIds(current, reboundPaneIds));
       }
       for (const orphanId of continuations.orphanSessionIds) {
         dismissedSessionIdsRef.current.add(orphanId);
@@ -1573,6 +1586,9 @@ export function TerminalPanel({
         if (dismissedSessionIdsRef.current.has(session.id)) return false;
         if (!signInSessionId && isPanelLoginTerminal(session.id)) return false;
         const paneId = paneIdForSession(paneSessionIdsRef.current, session.id);
+        // The new session gets the pane of the old one when the send ends.
+        if (!paneId && terminalReplacement.pendingFor(session).some((id) =>
+          paneIdForSession(paneSessionIdsRef.current, id))) return false;
         return panelListsSession(binding, session, {
           inLayout: Boolean(paneId && storedLeafIds.has(paneId)),
           replaced: continuations.replacedSessionIds,
@@ -2019,9 +2035,10 @@ export function TerminalPanel({
     onSessionAttached(sessionId);
   }
 
-  // A clean agent exit continues the pane in a plain shell. The panel that
-  // shows the ended session rebinds its pane. The refresh passes no
-  // preferred id, so an exit in a background tab keeps the active tab.
+  // A clean agent exit continues the pane in a plain shell, and a send can
+  // replace the session of a pane. The panel that shows the old session
+  // rebinds its pane. The refresh passes no preferred id, so an exit in a
+  // background tab keeps the active tab.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -2057,9 +2074,16 @@ export function TerminalPanel({
       if (disposed) cleanup();
       else unlisten = cleanup;
     });
+    const unsubscribe = terminalReplacement.subscribe((sessionId, successorId) => {
+      if (!paneIdForSession(paneSessionIdsRef.current, sessionId)) return;
+      window.clearTimeout(retryTimer);
+      rebind();
+      if (!successorId) offerResumeAfterExitRef.current(sessionId);
+    });
     return () => {
       disposed = true;
       window.clearTimeout(retryTimer);
+      unsubscribe();
       unlisten?.();
     };
   }, [refreshSessions]);
@@ -2648,6 +2672,16 @@ export function TerminalPanel({
       if (restartExitChecks.get(sessionId) === check) restartExitChecks.delete(sessionId);
     }
   }
+
+  // A send stopped the terminal, but it opened no new one. The process can
+  // still end later, and its pane then offers Resume.
+  offerResumeAfterExitRef.current = (sessionId) => {
+    const entry = agentSessionStore.getSnapshot().entries.find(({ session }) => session.id === sessionId);
+    if (!entry) return;
+    void reconcileLateRestartExit(storageKeyRef.current, agentEntryFallbackPane(entry)).catch((error) =>
+      console.error("Terminal session refresh failed", error),
+    );
+  };
 
   // The pane steps of a restart in this panel. An account switch and a
   // usage limit continuation share them.
@@ -4167,7 +4201,7 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
         restoredScrollback={restoredPane?.scrollback}
         resumeFailure={props.resumeFailures[paneId] ?? null}
         pinnedResumeError={props.pinnedResumeErrors[paneId]}
-        resuming={props.resumingSessionIds.has(session.id)}
+        resuming={props.resumingSessionIds.has(session.id) || terminalReplacement.isPending(session.id)}
         onActivate={() => props.onActivate(paneId)}
         onAttached={props.onSessionAttached}
         onAttachError={props.onSessionAttachError}
