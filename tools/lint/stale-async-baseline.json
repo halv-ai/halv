@@ -1,0 +1,892 @@
+{
+  "version": 1,
+  "entries": {
+    "src/App.tsx": {
+      "halv/stale-async-result": {
+        "006edac255fc5d41": 2,
+        "01926efbff6c0a96": 1,
+        "0549287941eb4d92": 2,
+        "0deed03db7e7ecab": 1,
+        "0e1e5ff007e5ba67": 1,
+        "0f6d84956c19752f": 1,
+        "101c6acb3a44c60a": 1,
+        "117551d704259126": 1,
+        "11c2c39254fb8bd3": 1,
+        "144f76fa5ac83794": 1,
+        "1611e0ffd6f573f3": 1,
+        "165a17f832ccde77": 1,
+        "17e27ab023da3e3c": 1,
+        "17eb8851a133d55d": 1,
+        "181138c108204530": 1,
+        "1a6ef3c90d3e37d3": 2,
+        "1aa082d0453fc34b": 7,
+        "1b2d163ce77bc03d": 1,
+        "1bf57c108c93d7f5": 2,
+        "1c301544b5d0f1a5": 1,
+        "22efb2335cf337b9": 1,
+        "261cdc0e980b478d": 1,
+        "28390a9aba4d74e2": 1,
+        "2a843839a89c6fa1": 4,
+        "2b83df018ed034f6": 1,
+        "2bc2013001a9dc58": 1,
+        "2c90051922ae4def": 2,
+        "307c676708333e0b": 3,
+        "36d2c94edb2b74a5": 1,
+        "37a90c52b4316ef1": 1,
+        "392c007392ceddfe": 1,
+        "3c204ca44ce836ea": 2,
+        "3c61ae6fabe23862": 2,
+        "3f3cf3920f0e6723": 1,
+        "3fd05b2b1cf1fe29": 1,
+        "3fd073d531c71d0f": 2,
+        "444b14a744bbd430": 2,
+        "44d550ee7a3e87df": 1,
+        "457d4c69080293f2": 1,
+        "4a405a431ba240cb": 1,
+        "4ca77088ceca58f2": 1,
+        "4e767301827e0074": 1,
+        "53a84c77968c5220": 1,
+        "585f4064a2a432e8": 1,
+        "5b1eec6636a49f61": 1,
+        "5c166253583d4b7a": 1,
+        "61507374f24cc537": 1,
+        "61ce43c345f8d558": 1,
+        "62c23f61e4707c22": 1,
+        "635c72e8a65466ee": 1,
+        "66e83918af0e4f24": 1,
+        "683d51d4c9542e66": 1,
+        "685777273fd00571": 2,
+        "6b8ae7182f665a8c": 2,
+        "6ee67685530df052": 1,
+        "707437ff398b42d7": 1,
+        "70fd740daef37d23": 1,
+        "7172ed8ed80727ca": 1,
+        "7474eb4c40eb927d": 1,
+        "74f840d64834cff4": 1,
+        "754c853da26baec2": 1,
+        "75774e9c48d8da70": 1,
+        "7acfc351efcb9de0": 2,
+        "7b5d86c80239a889": 3,
+        "7bf181b7f018efa0": 1,
+        "7ff55ed48324d9da": 2,
+        "843d6f5b1d049215": 1,
+        "850b2c1c967b5842": 1,
+        "85b8e268016f698b": 1,
+        "87cc643472997988": 1,
+        "8a34e46d4dbdc7c9": 2,
+        "8b1aa5a4c88810df": 1,
+        "8c3066eba8c19dac": 1,
+        "8ebd7b3a1228d571": 1,
+        "8f4e8bad3f3935a0": 3,
+        "909385af54b63fae": 1,
+        "91551c9c6ef1a3c1": 1,
+        "92e71eef7fa950bf": 1,
+        "976c24eed54fd250": 1,
+        "9951523ec8db41df": 2,
+        "99e2da981998d248": 1,
+        "9ad7eaf1018027c9": 1,
+        "9b48499c45ea2363": 1,
+        "9bdf88660ae854cb": 1,
+        "9ce2ab9361c0d122": 4,
+        "9e4ed6abedf65a41": 1,
+        "9f7537665547c945": 1,
+        "9fd97d72c0e39d0c": 1,
+        "a170fb9bbf1e6b22": 1,
+        "a5610487680fc6d1": 1,
+        "a6fb1eddac558a3d": 7,
+        "aa2c3f3c5b1fd91a": 1,
+        "ac1918953f00c9e5": 1,
+        "ac65e366f08777ea": 1,
+        "af84a5c878fcbb56": 1,
+        "b1bb48ad82127c5a": 1,
+        "b1f21f7bbd1351e0": 1,
+        "b466c33d3bdf449f": 3,
+        "b85aa1879820e86a": 1,
+        "bc04e2d5d524e9b3": 1,
+        "bd06d1aef898840f": 2,
+        "be6052b18d7a14f6": 1,
+        "c07f1ea7580904e8": 1,
+        "c2611fd4261c4ae8": 1,
+        "c4468b0c931b6c41": 1,
+        "c46f112dee22ec6b": 2,
+        "c6707a3f6c51760f": 1,
+        "c80d05da553f3069": 1,
+        "c94649f78192d6a6": 1,
+        "c9a5f90ffaba350b": 1,
+        "ca13a5616acf3a72": 2,
+        "cacf9536e6b319c1": 5,
+        "cc2eba71c3f1000e": 2,
+        "cc8fcea85757d339": 1,
+        "ce34928667d1f2d1": 1,
+        "cf6ca56b336c6ed0": 1,
+        "d1cd213a2b907263": 1,
+        "d43397147b326251": 2,
+        "d44a2e9ac82c8d70": 1,
+        "d4d7ada9a1f930ef": 1,
+        "d915c313a201719a": 1,
+        "da5787d22ae692bf": 1,
+        "dba9868e10b80e8e": 1,
+        "dd899eb500f8b487": 1,
+        "e1d71fe008ec16c5": 3,
+        "e434cb4d61d287a4": 1,
+        "e4fe66a7fe7337a4": 1,
+        "e68e7ac8b48dd9a1": 1,
+        "ee67b1412bd31918": 1,
+        "ee68c69b8866d561": 1,
+        "f1f518e3d5b3531b": 1,
+        "f23355a433298bf0": 1,
+        "f4ceafb470e4d1bf": 1,
+        "f5f376cee2d68fc8": 1,
+        "f6cff60106556da7": 1,
+        "f8d354249afdd106": 6,
+        "f9b889b02b379720": 3,
+        "fc32e441ce4731e1": 1,
+        "fcc148537b0c9797": 1,
+        "fdd199a03e2eb0be": 1,
+        "fe851ba1f81e9010": 6
+      }
+    },
+    "src/agentSessions.ts": {
+      "halv/stale-async-result": {
+        "323b8fa85e546bea": 1
+      }
+    },
+    "src/components/AccountGate.tsx": {
+      "halv/stale-async-result": {
+        "070e8aa298d10ea9": 1,
+        "17396d15ba2ea088": 1,
+        "303c190e434c4609": 2,
+        "6e1a530cd1d76cca": 3,
+        "75b7ff40b0548e31": 1,
+        "8dc6e096c9f71b6c": 1,
+        "96ca13e7bbb54f6f": 1,
+        "9deb651bb02e1782": 1,
+        "a0cf8dc4d479edb2": 1,
+        "d8fda0fefda7c6fa": 1,
+        "e35c79bcb083dc6b": 1
+      }
+    },
+    "src/components/AccountSwapNotice.tsx": {
+      "halv/stale-async-result": {
+        "60e62d10785f0242": 1,
+        "b6d10b8aad38901a": 1,
+        "e2fba6d859a2a5c4": 1,
+        "e4fca8572d0cc612": 1
+      }
+    },
+    "src/components/AccountWallet.tsx": {
+      "halv/stale-async-result": {
+        "1da444aaf9154dfb": 1,
+        "3356671c5ea78989": 1,
+        "35b288f46648cfde": 1,
+        "412cc04bc455a393": 1,
+        "60e62d10785f0242": 1,
+        "740a71c427fbc1b3": 1,
+        "779a935263176dfd": 2,
+        "7fae9c2ba8b05380": 1,
+        "9470afde69ca13dd": 1
+      }
+    },
+    "src/components/AcpModeControl.tsx": {
+      "halv/stale-async-result": {
+        "07f97e651fa23ac5": 1,
+        "824e19569857bf29": 1
+      }
+    },
+    "src/components/AgentSessionView.tsx": {
+      "halv/stale-async-result": {
+        "20b9c997a6100ed1": 1,
+        "236740a7a268af9b": 1,
+        "339577d28b539f34": 1,
+        "57c77b29706f2674": 1,
+        "659781c01d2b84d2": 1,
+        "699da13385913e3c": 1,
+        "6a3d95b3597c4110": 1,
+        "6b7fe552d02a2d75": 1,
+        "83b9b1afa6d1ddb4": 2,
+        "c6374447977f39ae": 1,
+        "c87f8b6b2563139d": 1,
+        "d964a29f6b3f9e7e": 1,
+        "efcaf26d5d065038": 1
+      }
+    },
+    "src/components/AgentSessionsPanel.tsx": {
+      "halv/stale-async-result": {
+        "178f9bcf2f2942bf": 1,
+        "272cf226aaf7af7f": 1,
+        "276d3ca071f7c46d": 1,
+        "31331e7c12ffb306": 2,
+        "3f7146c670f3d452": 1,
+        "632cb80578f0036f": 1,
+        "9ad7eaf1018027c9": 1,
+        "daeaa5f8b3d04dde": 1
+      }
+    },
+    "src/components/AnonymousUsagePreference.tsx": {
+      "halv/stale-async-result": {
+        "d2205da8912dd2c5": 1,
+        "fe802d9f47bc9999": 1
+      }
+    },
+    "src/components/AutomationsPanel.tsx": {
+      "halv/stale-async-result": {
+        "466aa5b4a933ee4a": 1,
+        "8fe8a1d02b8e2275": 2,
+        "9fc7f6913869fe1e": 1,
+        "a6a40e76416c5a28": 1,
+        "bfbaa022dfa8d628": 1,
+        "f3878602dc71cc84": 1
+      }
+    },
+    "src/components/BrowserPanel.tsx": {
+      "halv/stale-async-result": {
+        "0ce03a7b8c81cd0d": 1,
+        "44fc652309e0a6b6": 1,
+        "466aa5b4a933ee4a": 3,
+        "51a9d00eac59889e": 1,
+        "64cc0a55f3e09093": 2,
+        "7794f4165ae260a1": 1,
+        "7a76f2582a527d96": 1,
+        "7af93551cc01f261": 1,
+        "822114e298168e4b": 1,
+        "8fe8a1d02b8e2275": 5,
+        "9d7ff8556caa46ff": 1,
+        "b0c56006fb550ff6": 1,
+        "bacdf06586a6ed93": 3,
+        "bdc7d34367843a67": 1,
+        "c97cba812c527a75": 1,
+        "cd4be0a3041036d2": 1,
+        "efcaf26d5d065038": 1,
+        "f1bcd31ba3d72ba1": 1,
+        "f2c754a503ad4f1d": 1,
+        "f3515f13f2c37d1f": 3
+      }
+    },
+    "src/components/ChatComposer.tsx": {
+      "halv/stale-async-result": {
+        "1bf8f028cc9bfd28": 1,
+        "1e76c955592bebde": 1,
+        "23b99f4136f753ed": 1,
+        "2d5d961e63f22a12": 1,
+        "346a875fa1f1dda5": 1,
+        "748c2cf2879db853": 1,
+        "7a69936e258f13fe": 1,
+        "8cf411353dbc72f7": 1,
+        "8d0089ccd2f8693f": 2,
+        "915113fc22ccbdb3": 1,
+        "9be3e214d084a377": 1,
+        "a2f794752040cbfc": 1,
+        "a8ea9764c89a821c": 1,
+        "ad6beb10251d24c5": 1,
+        "b067e5afdb04d3db": 1,
+        "f41890223114fa70": 1
+      }
+    },
+    "src/components/CodeBlock.tsx": {
+      "halv/stale-async-result": {
+        "1c706ce89d0847f8": 1
+      }
+    },
+    "src/components/CommandDetails.tsx": {
+      "halv/stale-async-result": {
+        "1c706ce89d0847f8": 1
+      }
+    },
+    "src/components/CommandPaletteDialog.tsx": {
+      "halv/stale-async-result": {
+        "4e4e1fa74a150632": 1,
+        "e17d89551f7c3bdb": 1
+      }
+    },
+    "src/components/ConnectGate.tsx": {
+      "halv/stale-async-result": {
+        "0121d3d7d0c07968": 1,
+        "02ed1e8d49b81611": 1,
+        "041be8f6ff089e7e": 1,
+        "15f6424657873c01": 1,
+        "295a8218f8b1ae12": 1,
+        "3356671c5ea78989": 3,
+        "4b91f94c9d6d3ce0": 1,
+        "50e5be933fb0ffaf": 1,
+        "64b9ab8762d2a934": 1,
+        "670b4c0ce03d1f6e": 1,
+        "847e511266815f2c": 1,
+        "863470ab32515290": 1,
+        "8e6b1f3af23f533c": 1,
+        "95b82c4dafcad90a": 1,
+        "96fdf1fd8947426b": 1,
+        "c0c0740d765e9840": 1,
+        "d002d02549cb3249": 2,
+        "f0532ad701229e66": 1,
+        "f495cc7ebcacc2c4": 2
+      }
+    },
+    "src/components/CustomThemes.tsx": {
+      "halv/stale-async-result": {
+        "0648d9204b428eee": 1
+      }
+    },
+    "src/components/DiffRail.tsx": {
+      "halv/stale-async-result": {
+        "015e4e95aa145429": 1,
+        "07964a6341bdb54e": 1,
+        "14482c38440c8117": 2,
+        "14db3c15d5ef53fe": 3,
+        "3ae6bf9e6c181960": 1,
+        "548628f91faff45c": 1,
+        "61b9d36fc41c2e5e": 1,
+        "6b336090b34bcd55": 2,
+        "6ed7a00003a193ab": 3,
+        "74d01ab6f151f17e": 2,
+        "78bae8b0c741146e": 2,
+        "79ddfd0e1be4de63": 3,
+        "8914019bc2aea17a": 1,
+        "8b5b49d8d0f46c0b": 1,
+        "8b714e2b67f6c723": 1,
+        "982ef8af1a9529d8": 2,
+        "9f0d0f00b0991c2f": 1,
+        "ab1fa209cfe1f2d6": 1,
+        "ab5b2f8ff95cada0": 1,
+        "acec553da2eeed1d": 2,
+        "b1e72a29578d331d": 1,
+        "b724eb9188636ed5": 1,
+        "cba3dc93ea3fb9bd": 1,
+        "cd837284137dfb30": 1,
+        "d846147cc64a6970": 1,
+        "ded9e6dd1cd508e3": 2
+      }
+    },
+    "src/components/DotPanel.tsx": {
+      "halv/stale-async-result": {
+        "80bfdd5ca3774bd6": 1,
+        "d174f3fe1edfe45b": 1
+      }
+    },
+    "src/components/ExtensionsPanel.tsx": {
+      "halv/stale-async-result": {
+        "13a8e2fabaeebe91": 1,
+        "184b00d266631df2": 1,
+        "2785148a0b85f694": 1,
+        "3c3f7f0f0ec4ed00": 1,
+        "44c9e870086a6337": 1,
+        "466aa5b4a933ee4a": 3,
+        "8fe8a1d02b8e2275": 4,
+        "917c6a640170e6a6": 1,
+        "975dc081679b924d": 1,
+        "9d56bb66f13cfc7d": 1,
+        "a8d937bbf25ef0a2": 1,
+        "a96529e9f7c76b51": 1,
+        "bcb986cfc67beada": 1,
+        "c58f9b2f1280d280": 1,
+        "d964a29f6b3f9e7e": 1
+      }
+    },
+    "src/components/FirstRunCard.tsx": {
+      "halv/stale-async-result": {
+        "1e58221d0e13a348": 1,
+        "4ddc9248aa02d99e": 1
+      }
+    },
+    "src/components/HalvCloudCard.tsx": {
+      "halv/stale-async-result": {
+        "0274e7b36472102f": 1,
+        "6522fa077c13a91b": 1,
+        "6ad13706406278db": 1,
+        "845c15f04dcd4e16": 1,
+        "c968b2f48b16ca8d": 1
+      }
+    },
+    "src/components/ImportSessionsDialog.tsx": {
+      "halv/stale-async-result": {
+        "40c0d06632528609": 1,
+        "7279ab13e0930e2c": 1
+      }
+    },
+    "src/components/KeyboardShortcutsPanel.tsx": {
+      "halv/stale-async-result": {
+        "5e520abbc113b50d": 1,
+        "83d7c55961bd7953": 1,
+        "8fe8a1d02b8e2275": 1,
+        "b7804ba8a78aff97": 1
+      }
+    },
+    "src/components/LifetimeOffer.tsx": {
+      "halv/stale-async-result": {
+        "36c5ec8eadb8bcba": 1,
+        "6b357b6a6001df66": 1
+      }
+    },
+    "src/components/LocalEnvironmentsPanel.tsx": {
+      "halv/stale-async-result": {
+        "44fc652309e0a6b6": 1,
+        "466aa5b4a933ee4a": 2,
+        "5e69ba4c0b45ac10": 1,
+        "659fbc8c565e6109": 1,
+        "8fe8a1d02b8e2275": 2,
+        "9470afde69ca13dd": 1,
+        "dd7419dadf04d870": 1
+      }
+    },
+    "src/components/MessageBubble.tsx": {
+      "halv/stale-async-result": {
+        "0cede9649871d928": 1,
+        "1c706ce89d0847f8": 1
+      }
+    },
+    "src/components/MessageList.tsx": {
+      "halv/stale-async-result": {
+        "1c706ce89d0847f8": 1,
+        "6fb492dfa189a814": 2,
+        "efcaf26d5d065038": 1
+      }
+    },
+    "src/components/MobileConnect.tsx": {
+      "halv/stale-async-result": {
+        "17f27abcd459015d": 1,
+        "1c706ce89d0847f8": 1,
+        "65681d5aa3645b43": 1,
+        "a92b435d3ebb3428": 1,
+        "f87a2cfe87153d86": 1
+      }
+    },
+    "src/components/NotificationPermissionNotice.tsx": {
+      "halv/stale-async-result": {
+        "665916e97df8587c": 1,
+        "6d560b1ca2e50a8d": 1,
+        "e6cd1c3f858dd0a7": 1,
+        "e8696ab4e2a1c881": 1,
+        "ef71c2fc3ba5218a": 2
+      }
+    },
+    "src/components/Paywall.tsx": {
+      "halv/stale-async-result": {
+        "5409d97a5e9555ce": 1,
+        "6c29909df6e937d2": 1,
+        "6e1a530cd1d76cca": 3,
+        "95e928565c60737d": 1
+      }
+    },
+    "src/components/ProjectTree.tsx": {
+      "halv/stale-async-result": {
+        "5d03091befe122f3": 1
+      }
+    },
+    "src/components/ProjectTreeDialogs.tsx": {
+      "halv/stale-async-result": {
+        "83556f0f71d505ec": 1,
+        "90bb0fb3f7f2853a": 1,
+        "e30511c655c8fb21": 1,
+        "fda0c1cc06e2c7ac": 1
+      }
+    },
+    "src/components/ReceiptShareDialog.tsx": {
+      "halv/stale-async-result": {
+        "131f95f849f2502c": 1,
+        "2281f34edcbd3362": 1,
+        "649bad13f27112ed": 1,
+        "6e1a530cd1d76cca": 2,
+        "8c5ba8ac027215bd": 1,
+        "c7b8e50dd001d052": 1
+      }
+    },
+    "src/components/ResourceUsageSegment.tsx": {
+      "halv/stale-async-result": {
+        "6fb492dfa189a814": 1,
+        "9d9a69c3cc099fa3": 1,
+        "aa494122d0db1e18": 1
+      }
+    },
+    "src/components/SettingsConnections.tsx": {
+      "halv/stale-async-result": {
+        "1ba5584ef792fe92": 1,
+        "421ea5fb00707f40": 1,
+        "57e2658be736c6dc": 1,
+        "5b3af4cde4b7d610": 1,
+        "653b5507dd9becc5": 1,
+        "6e1a530cd1d76cca": 1,
+        "944878ad8eb9a5fb": 1,
+        "9470afde69ca13dd": 2,
+        "9bd9683626e1894f": 1,
+        "d964a29f6b3f9e7e": 1
+      }
+    },
+    "src/components/SettingsMobile.tsx": {
+      "halv/stale-async-result": {
+        "17f27abcd459015d": 2,
+        "1c706ce89d0847f8": 1,
+        "21ff9903b5ef65b9": 1,
+        "25e4001e09828744": 1,
+        "4d7b95de4c1636bd": 1,
+        "4e4e1fa74a150632": 1,
+        "65681d5aa3645b43": 2,
+        "6ad13706406278db": 2,
+        "70293de7b7291685": 1,
+        "876b4097572b7e3d": 1,
+        "971c82c1c16afe30": 1,
+        "a92b435d3ebb3428": 1,
+        "f7d91112d816dda0": 1,
+        "f87a2cfe87153d86": 1
+      }
+    },
+    "src/components/SettingsPanel.tsx": {
+      "halv/stale-async-result": {
+        "00d3df5c7349ca5b": 1,
+        "03486513a9a554c7": 1,
+        "05dee4813f6f4c35": 1,
+        "0a01d291007ec20c": 1,
+        "0c570691a885f37c": 1,
+        "0d27551acc1d3a34": 2,
+        "0e812d52e4f973fc": 1,
+        "0ec4425d538ad1d9": 1,
+        "108345f722c6aa54": 1,
+        "11a55f4531426855": 1,
+        "14eee66f83b3867c": 1,
+        "156cbe87cc9bbb95": 1,
+        "1a03aebdd313848e": 1,
+        "1a38b87dc66f7f8e": 1,
+        "1c3fba17ac9a53b2": 1,
+        "2361f9dbe30b7685": 1,
+        "23dc72ee36c5d3b0": 2,
+        "240aeed087703228": 1,
+        "26d5184d9ed2dc11": 1,
+        "27cdcfc8c2f7ad14": 1,
+        "289e874fe4811c36": 1,
+        "293ef66145c7aea7": 1,
+        "2a08bdb3196e4564": 1,
+        "2b71c8da4018e73e": 1,
+        "2ca8a6f045148538": 1,
+        "2deeae86e5d97c35": 1,
+        "307b79f86cdb486d": 1,
+        "31093ce35ae1e716": 1,
+        "32c27207e8f00281": 1,
+        "34e2177aa163960a": 1,
+        "35217c2c2546319f": 1,
+        "3594f394cd26edf4": 1,
+        "35edc41236cc7235": 1,
+        "37accc533a91953c": 1,
+        "38658567c2b9a1c9": 1,
+        "395027de71675459": 1,
+        "3a339d61a8d604a3": 1,
+        "3a4efbb11c4a20eb": 1,
+        "3ac444e0cfb782b4": 2,
+        "3bfb86f69be7748a": 1,
+        "3ce61f793a9dcbdd": 1,
+        "3ee97e25ace132d9": 1,
+        "3f1d2b02f39782e2": 1,
+        "4166024d6cf76d89": 1,
+        "431cbf15f25a1f8a": 1,
+        "441b48b90b4d060e": 1,
+        "497629764f9042fb": 1,
+        "4db9079635a72826": 1,
+        "5077abc5579e6cb7": 1,
+        "50e5be933fb0ffaf": 1,
+        "52480c2b27e52f1b": 1,
+        "5364bd4b66509dd1": 1,
+        "5376e294a88b199b": 1,
+        "53e2e5a9a055a39d": 1,
+        "554b999b5e0e5cf7": 1,
+        "563866f614df9407": 1,
+        "57f3bc2ca6f05dbd": 1,
+        "59e5f4c0b20e596a": 1,
+        "5add8d47df7abd29": 1,
+        "5b5fdc27904ce59f": 1,
+        "5bb4a7c095f96bc1": 1,
+        "5c60ba3fc63c3f96": 1,
+        "60c64aabb42f83d7": 1,
+        "61bebb7b61592206": 1,
+        "628cc2439e8af0fd": 1,
+        "6333e6d7db0b418a": 1,
+        "638260bd950a1a4a": 1,
+        "6418afb875131dac": 1,
+        "641daf6b6821f9d8": 5,
+        "673dde6a3f3406b3": 1,
+        "684e957912f0fef1": 1,
+        "6875fa17d8ca8423": 1,
+        "6a76711d43946132": 4,
+        "6ad13706406278db": 1,
+        "6ddcb976f772081c": 1,
+        "6f5d89d149ed8cb5": 1,
+        "70f57d4dc391081d": 1,
+        "73a3f6430de33499": 1,
+        "76c139cd3ab32d38": 1,
+        "77b23be072bad7de": 1,
+        "797cdec13ad6a317": 1,
+        "79d7cca0a4db2635": 1,
+        "7f3971a5e7d8d91f": 1,
+        "86461a5f7d251f29": 2,
+        "86f756b3489bb271": 2,
+        "86fcdc38fc564ee9": 1,
+        "879be6b4638aab9f": 1,
+        "89129f769b831bc0": 1,
+        "8d176b67ffdcad6c": 2,
+        "8f940aeec5fbbd67": 2,
+        "8fad74b670698cda": 1,
+        "921a1c9abb9f42aa": 1,
+        "92bad20ee4c12430": 1,
+        "93f6cf601d66a36c": 2,
+        "95b82c4dafcad90a": 1,
+        "960fa33567656bc5": 1,
+        "96f2ec2c0da21128": 1,
+        "991c8e00fc4e5760": 2,
+        "9bd9683626e1894f": 1,
+        "9ccd0a20f00dd6c1": 1,
+        "a2597573de8cda13": 2,
+        "a6f05a59f4e59a50": 1,
+        "a7cbef6b6d00a592": 6,
+        "a8078acb3edc5925": 1,
+        "a8b7689f87092cc3": 1,
+        "ac344cba8a7fa3f0": 1,
+        "b043b303e8acafab": 1,
+        "b102729328fe9b40": 1,
+        "b39f364d18f2e76c": 1,
+        "b537c8e54d80897e": 1,
+        "b6a99082222f915a": 1,
+        "b7b20211b48586ae": 1,
+        "b8d7a8d81ca91784": 1,
+        "baf5d4b151cb6952": 1,
+        "bcb08b8cff9e94a8": 1,
+        "c2229f9a05ab6759": 1,
+        "c3c839dc5acca3bb": 1,
+        "c3de931cdcb18a13": 1,
+        "c575e9f4edaa66a4": 1,
+        "c5e5ce6cb914f74d": 1,
+        "c8947193e2eccad2": 1,
+        "cef83c89610a56d2": 1,
+        "d10febae44dd6736": 2,
+        "d174567e2786b03a": 1,
+        "d469f008135a517b": 1,
+        "d4e3babe1f38151d": 1,
+        "d604a2938645e05e": 3,
+        "d7da5a67eaf36618": 1,
+        "d8aeefc65018c1cf": 1,
+        "d8e3cc448265a283": 2,
+        "d97f051031580958": 1,
+        "da503f16f1286d2b": 1,
+        "dbc7fa07b8225ec4": 1,
+        "dc2f118dda32ae83": 1,
+        "dca4508362ab04a9": 1,
+        "dcb5b244e17eab4e": 1,
+        "dea6ab411183e61f": 1,
+        "e3a94b71361d143d": 1,
+        "e66192dedc7575b0": 1,
+        "e949b41109d0b6c0": 2,
+        "ec166b8ac1cfe1df": 2,
+        "f5dd84ecda08f0e5": 1,
+        "f863e5746462db4a": 1,
+        "f864b82765541c8f": 1,
+        "fbf2e827a6dfae98": 1,
+        "fd1993bf0dc00571": 2,
+        "fda538d17f98b60c": 1,
+        "feb0d39b542e2f8f": 1
+      }
+    },
+    "src/components/StatusBar.tsx": {
+      "halv/stale-async-result": {
+        "60e62d10785f0242": 1,
+        "cff1743fa3bd673e": 1,
+        "e4fca8572d0cc612": 1
+      }
+    },
+    "src/components/SubagentActivityPanel.tsx": {
+      "halv/stale-async-result": {
+        "21f2a8e1dd0443d6": 1,
+        "24e664216ede5346": 1
+      }
+    },
+    "src/components/SubscriptionPlans.tsx": {
+      "halv/stale-async-result": {
+        "343dfc73900c188d": 1,
+        "54c47ddc7937a0ff": 1
+      }
+    },
+    "src/components/TaskBoard.tsx": {
+      "halv/stale-async-result": {
+        "1820b9ef71a6374c": 1
+      }
+    },
+    "src/components/TerminalPane.tsx": {
+      "halv/stale-async-result": {
+        "506264b03abaf105": 2,
+        "6768fde44bb5a25b": 1
+      }
+    },
+    "src/components/TerminalPanel.tsx": {
+      "halv/stale-async-result": {
+        "03e5963d62aaad22": 3,
+        "0692cd9384723623": 1,
+        "06f29365eb1c0fd6": 1,
+        "14882524f103a9ea": 3,
+        "155a91b12a914551": 1,
+        "195274b919a5fa58": 1,
+        "1b2b350686cf27fd": 1,
+        "1bad63ca70749a35": 1,
+        "1c334ce9a01f36e4": 1,
+        "2bdc9d418171b0ef": 1,
+        "2f96d46a9c198acf": 1,
+        "3720c44bceadb123": 1,
+        "3b9b8bf8bb1b73cf": 1,
+        "3bae6fb07b72b010": 1,
+        "400925f160536adf": 1,
+        "4146459838540f42": 1,
+        "4548a2c6ba250772": 1,
+        "629b29d834296f2d": 1,
+        "6406e04208e607a7": 1,
+        "680b624af97562b4": 2,
+        "7163062299abd473": 1,
+        "71a47a241fbe892e": 2,
+        "737fa3c72080779e": 4,
+        "740e98bc13265adf": 1,
+        "7814da4a3de4bc0d": 1,
+        "78a92ffe94293d23": 1,
+        "7a7a1185118a68e1": 1,
+        "7b7151dc088b395b": 1,
+        "81310b0fc52573ed": 2,
+        "83ec6024dfcb606d": 1,
+        "852edf3dbc5d7047": 1,
+        "8eb2b8ec88ce0b5b": 1,
+        "8fe8a1d02b8e2275": 9,
+        "90d9b36d593ba278": 1,
+        "92539274701f95fb": 1,
+        "92f1a98d7cc0356a": 1,
+        "946b38e45ff58c4d": 1,
+        "9470afde69ca13dd": 1,
+        "9df8d3f6f2459f6a": 1,
+        "a038f605621bb1f2": 1,
+        "a1ae94070a65e8d6": 1,
+        "a1cad15f6f03f3af": 1,
+        "a7959819245d492a": 1,
+        "ab20df3cac2f2e46": 1,
+        "b65af21afe632cca": 1,
+        "b73f1d07d4f9f051": 1,
+        "bc668f793a4512dc": 1,
+        "c0645a08dd59d285": 1,
+        "c0e8b4cedbaa0aff": 2,
+        "c2a1d3ed731a6e7b": 1,
+        "c6df517921a00b98": 3,
+        "c900363bf9303a34": 4,
+        "cc2eba71c3f1000e": 1,
+        "dc42a7cdb6ea3d56": 1,
+        "e7e0ec44039bb30a": 2,
+        "eaab85d01ea71d11": 1,
+        "eb4a6433ad05ae29": 1,
+        "f66886cba686c9bc": 1,
+        "f7b4c13b2c8729c3": 1,
+        "fa4412b11a62656f": 1,
+        "fd874878e2c71a77": 6
+      }
+    },
+    "src/components/ThreadSidebar.tsx": {
+      "halv/stale-async-result": {
+        "1045291a8507bb4c": 1,
+        "1f44350c2745e982": 1,
+        "803a19e60b9811a3": 1,
+        "848c6f97b71f34d2": 1,
+        "f38a111cdda7cf2a": 1
+      }
+    },
+    "src/components/VerificationGate.tsx": {
+      "halv/stale-async-result": {
+        "622c5a745ac7476c": 1,
+        "6c29909df6e937d2": 1,
+        "6e1a530cd1d76cca": 2,
+        "95e928565c60737d": 1
+      }
+    },
+    "src/components/WalletSignIn.tsx": {
+      "halv/stale-async-result": {
+        "135fb64ff3cd4c68": 1,
+        "59e68fa0f39e502e": 1,
+        "5fd16f219a9b2b62": 1,
+        "6ad79da0ea52b9cd": 1,
+        "754e5511d8a6ffb7": 1,
+        "7f0435486f132d85": 1,
+        "834ee4aa806e65e1": 1,
+        "aaa3b7ec826b0e66": 1,
+        "b6c165fc69fa64f0": 1,
+        "ebdbce19376941c1": 1
+      }
+    },
+    "src/harness/entry.ts": {
+      "halv/stale-async-result": {
+        "a5a2faadb2f43ebd": 1
+      }
+    },
+    "src/preferences.ts": {
+      "halv/stale-async-result": {
+        "4c43c011fab37c99": 1
+      }
+    },
+    "src/tray/main.tsx": {
+      "halv/stale-async-result": {
+        "6368f90ee0144070": 1,
+        "a809d48ba1df9977": 1,
+        "c2e11ce1c05d8cf9": 1,
+        "edafdbc56de89e46": 1
+      }
+    },
+    "src/useAccountAutoRotation.ts": {
+      "halv/stale-async-result": {
+        "435192bd6716ad69": 1,
+        "60e62d10785f0242": 1,
+        "6e141d2a88811693": 1,
+        "907051f50f2add8b": 1,
+        "e4cca50f462bd91e": 1
+      }
+    },
+    "src/useAccountRestartRunner.ts": {
+      "halv/stale-async-result": {
+        "2f96d46a9c198acf": 1,
+        "58ca80dc5f2e66ef": 1,
+        "90148e1a57e60a0c": 1
+      }
+    },
+    "src/useAgentCliInstall.ts": {
+      "halv/stale-async-result": {
+        "b18e101f93d69b72": 2,
+        "db4b2fb77ee5aeae": 1
+      }
+    },
+    "src/useBillingCheckout.ts": {
+      "halv/stale-async-result": {
+        "4b05986e247f1c06": 1,
+        "8d39cd348afe84bd": 2,
+        "91316c64f47afe43": 3,
+        "96def4ee9492d238": 1,
+        "b78b68ca7c899087": 1
+      }
+    },
+    "src/usePlanWindowGroups.ts": {
+      "halv/stale-async-result": {
+        "07656ca5d9b6ee12": 1,
+        "11bf58adc822175b": 1,
+        "2c3cc9c6cef1c645": 1,
+        "3146029536dad24e": 1,
+        "31cc9c0689cddefe": 1,
+        "50edc609121c0cfa": 1,
+        "5eaff66c363f3a72": 1,
+        "627d1862f7bc274b": 1,
+        "a7f9bfa8c6fe6d4a": 1,
+        "cb7c1b122ab0a6ba": 1,
+        "d33a28aee0b50188": 1
+      }
+    },
+    "src/useRoutingSavings.ts": {
+      "halv/stale-async-result": {
+        "13e561f912ac07a8": 1
+      }
+    },
+    "src/useTerminalLimitRunner.ts": {
+      "halv/stale-async-result": {
+        "038374b62a753cc6": 1,
+        "328d4ce8aa6593e9": 2,
+        "43bd5b26f6948634": 1,
+        "8e9e304c106c7913": 1,
+        "a297f382957e935e": 1,
+        "bdf7f769beec77c1": 1,
+        "dab542423672fb2d": 1,
+        "dedbcad83545626b": 1,
+        "eed82715dfb82c95": 1
+      }
+    }
+  }
+}

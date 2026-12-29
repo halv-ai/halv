@@ -7,8 +7,9 @@ import halvRules from "./halv-rules.mjs";
 // Type-aware lint for the Halv frontend. Run it with `pnpm lint`.
 // - Every rule is an error. A warning fails the run too.
 // - Inline `eslint-disable` comments are off. The only exceptions are the
-//   violations recorded in tools/lint/baseline.json, and CI refuses a
-//   baseline entry that the base branch does not have.
+//   violations recorded in tools/lint/baseline.json and in the baselines of
+//   single rules (see lint.mjs), and CI refuses a baseline entry that the
+//   base branch does not have.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -65,6 +66,7 @@ export default tseslint.config(
       "halv/dialog-key-guard": "error",
       "halv/held-activation-key": "error",
       "halv/send-keeps-text": "error",
+      "halv/stale-async-result": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
     },

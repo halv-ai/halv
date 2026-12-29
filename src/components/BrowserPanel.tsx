@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ipc } from "../ipc.ts";
 import { confirmDialog } from "../dialogs";
 import { useT, type Translate } from "../i18n/runtime";
+import { useOperationScope } from "../operationScope.ts";
 import type {
   BrowserAnnotationTarget,
   BrowserSettings,
@@ -184,7 +185,7 @@ export function BrowserPanel({
   const refreshingRef = useRef(false);
   const busyRef = useRef(false);
   const addressFocusedRef = useRef(false);
-  const navigationRequestRef = useRef(0);
+  const operations = useOperationScope("browser", open);
 
   busyRef.current = busy;
 
@@ -227,7 +228,6 @@ export function BrowserPanel({
 
   useEffect(() => {
     if (open) return;
-    navigationRequestRef.current += 1;
     setBusy(false);
     busyRef.current = false;
     setNavigationInFlight(false);
@@ -259,8 +259,7 @@ export function BrowserPanel({
   }
 
   async function runNavigation(request: BrowserNavigation) {
-    const requestId = navigationRequestRef.current + 1;
-    navigationRequestRef.current = requestId;
+    const operation = operations.begin("navigation");
     setBusy(true);
     busyRef.current = true;
     setError(null);
@@ -276,18 +275,18 @@ export function BrowserPanel({
           : request.kind === "history"
             ? await ipc.browser.uiHistory({ direction: request.direction })
             : await ipc.browser.uiClick(request.point);
-      if (navigationRequestRef.current !== requestId) return;
+      if (!operation.isCurrent()) return;
       setState(next);
       setUrl(next.url === "about:blank" ? "" : next.url);
     } catch (cause) {
-      if (navigationRequestRef.current !== requestId) return;
+      if (!operation.isCurrent()) return;
       setNavigationError({
         message: errorMessage(cause),
         request,
         url: request.url,
       });
     } finally {
-      if (navigationRequestRef.current === requestId) {
+      if (operation.isCurrent()) {
         setBusy(false);
         busyRef.current = false;
         setNavigationInFlight(false);

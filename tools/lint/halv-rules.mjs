@@ -4,6 +4,7 @@ import { sendKeepsText } from "./send-keeps-text-rule.mjs";
 // more than once into an error that names the fix.
 
 import { shortcutResolver } from "./shortcut-resolver-rule.mjs";
+import { staleAsyncResult } from "./stale-async-result-rule.mjs";
 
 const ACTIVATION_KEYS = new Set(["Enter", " ", "Spacebar"]);
 const GUARDS = new Set(["ignoreHeldActivation", "handleDialogKey"]);
@@ -241,5 +242,6 @@ export default {
     "dialog-key-guard": dialogKeyGuard,
     "shortcut-resolver": shortcutResolver,
     "send-keeps-text": sendKeepsText,
+    "stale-async-result": staleAsyncResult,
   },
 };
