@@ -13,8 +13,20 @@ import type {
   AgentSessionTitleState,
 } from "./agentSessions.ts";
 import { cliSessionResume } from "./cliSessionResume.ts";
+import { isTerminalExitTimeout } from "./terminalClose.ts";
+import { terminalReplacement } from "./terminalReplacement.ts";
 
 const LIVE_STATUSES = ["starting", "running", "waiting_input"];
+
+const forgetting = new Map<string, Promise<unknown>>();
+
+/** Shares one forget between the sends that wait for it, so their texts keep their order. */
+function forgetOnce(sessionId: string, forget: PlanTerminalSteps["forget"]) {
+  const running = forgetting.get(sessionId) ??
+    forget(sessionId).catch(() => undefined).finally(() => forgetting.delete(sessionId));
+  forgetting.set(sessionId, running);
+  return running;
+}
 
 /** How the new process resumes. Without `accountId` it uses the active account. */
 type ResumePlan = {
@@ -106,6 +118,7 @@ export type PlanTerminalSteps = {
   /** The error for an account that cannot resume the terminal. */
   blockedMessage: (blocker: WalletRestartBlocker) => string;
   stop: (sessionId: string) => Promise<unknown>;
+  /** Waits until the terminal and its agent session ended. The stop can fail before that. */
   waitForExit: (sessionId: string) => Promise<unknown>;
   create: (input: AgentSessionCreateInput) => Promise<AgentSession>;
   forget: (sessionId: string) => Promise<unknown>;
@@ -208,6 +221,25 @@ export async function restartPlanTerminal(
   // The permission can change again after a restart that did not finish.
   if (!live) refuseOtherPermission(steps.unfinished.get(session.id)?.pinnedPermission);
   if (!resumedByPanel) refuseBusy();
+  const open = (plan: ResumePlan | undefined) => steps.create({
+    agentKind: session.agentKind,
+    lane: launch.lane,
+    cwd: session.cwd,
+    projectId: session.projectId ?? undefined,
+    conversationId: launch.conversationId,
+    conversationTitle: launch.conversationTitle,
+    model: launch.model,
+    effort: launch.effort,
+    mode: "terminal_embedded",
+    cols: 100,
+    rows: 24,
+    permissionMode: launch.permissionMode,
+    resumeCliSessionId: cliSessionId,
+    resumeMissing: plan?.resumeMissing,
+    accountId: plan?.accountId,
+    previousSessionId: session.id,
+    titleState: restartTitleState(session, launch.fallbackTitle),
+  });
   const replace = () => cliSessionResume.run(
     session.agentKind,
     cliSessionId,
@@ -219,28 +251,31 @@ export async function restartPlanTerminal(
         // A turn can start while the check runs.
         refuseBusy();
         steps.unfinished.set(session.id, plan);
-        await steps.stop(session.id);
       }
-      await steps.waitForExit(session.id);
-      return steps.create({
+      terminalReplacement.begin(session.id, {
         agentKind: session.agentKind,
-        lane: launch.lane,
-        cwd: session.cwd,
-        projectId: session.projectId ?? undefined,
         conversationId: launch.conversationId,
-        conversationTitle: launch.conversationTitle,
-        model: launch.model,
-        effort: launch.effort,
-        mode: "terminal_embedded",
-        cols: 100,
-        rows: 24,
-        permissionMode: launch.permissionMode,
-        resumeCliSessionId: cliSessionId,
-        resumeMissing: plan?.resumeMissing,
-        accountId: plan?.accountId,
-        previousSessionId: session.id,
-        titleState: restartTitleState(session, launch.fallbackTitle),
       });
+      if (live) {
+        try {
+          await steps.stop(session.id);
+        } catch (cause) {
+          // The process has the signal and can still save its work.
+          if (!isTerminalExitTimeout(cause)) {
+            terminalReplacement.cancel(session.id);
+            throw cause;
+          }
+        }
+      }
+      try {
+        await steps.waitForExit(session.id);
+        const opened = await open(plan);
+        terminalReplacement.finish(session.id, opened.id);
+        return opened;
+      } catch (cause) {
+        terminalReplacement.fail(session.id);
+        throw cause;
+      }
     },
   );
   const created = resumedByPanel?.planReadOnly
@@ -248,6 +283,6 @@ export async function restartPlanTerminal(
     : resumedByPanel ?? await replace();
   steps.unfinished.delete(session.id);
   // The new terminal is open. A leftover row must not fail the send.
-  await steps.forget(session.id).catch(() => undefined);
+  await forgetOnce(session.id, steps.forget);
   return created;
 }
