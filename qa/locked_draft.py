@@ -80,7 +80,8 @@ def deliver(h, row, cid, sent, expect=None, press=True):
 
 def in_queue_and_box(bad, when, w, u, s, n, late):
     if not (w[s]["queue_db"] == w[s]["queue_ui"] == 1) or w[s]["composer"] or w[s]["cli"] or w[s]["history"]: bad("%s: the first message is not once in the queue: %s" % (when, w[s]))
-    if u["box"] != late or w[n]["queue_db"] or w[n]["cli"] or w[n]["history"]: bad("%s: the later text: composer %r, %s" % (when, u["box"], w[n]))
+    # The space before the later text is a typed character: it stays if the composer was already empty.
+    if (u["box"] or "").lstrip() != late or w[n]["queue_db"] or w[n]["cli"] or w[n]["history"]: bad("%s: the later text: composer %r, %s" % (when, u["box"], w[n]))
 
 
 def step1(h, kind, hold):
@@ -250,7 +251,7 @@ def step7(h, kind):
     if w[n]["draft_db"] != 1: bad("the later text is not saved: %s" % w[n])
     row["reopened_by"] = reopen(h, cid); w, u = look(h, s, n); a.shot(s + "-reopened"); row["reopened"] = [w, u]; in_queue_and_box(bad, "reopened", w, u, s, n, late)
     if not cid: note("storage has no row for it")
-    if u["box"] == late: deliver(h, row, cid, (s, n))
+    if (u["box"] or "").lstrip() == late: deliver(h, row, cid, (s, n))
     else: h.fill("", clear=True); time.sleep(.8)
     done(h, row)
 
