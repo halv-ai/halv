@@ -228,11 +228,10 @@ fn activity_of(signaled: &[Identity], table: &HashMap<i32, Process>) -> Activity
         else {
             continue;
         };
-        most = most.max(process.activity());
-        if most == Activity::Running
-            || most == Activity::Blocked && !process.has_stopped_child(table)
-        {
-            return Activity::Running;
+        match process.activity() {
+            Activity::Halted => {}
+            Activity::Blocked if process.has_stopped_child(table) => most = Activity::Blocked,
+            Activity::Blocked | Activity::Running => return Activity::Running,
         }
     }
     most

@@ -30,7 +30,7 @@ jobs:
           git -C .. show f67dbd7c:$file > base.rs
           cp ../$file head.rs
           sed 's/from_millis(20)/from_millis(20_000)/' head.rs > no-limit.rs
-          sed 's/most == Activity::Blocked \&\& !process.has_stopped_child(table)/false/' head.rs > no-child-check.rs
+          sed 's/Activity::Blocked if process.has_stopped_child(table)/Activity::Blocked if true/' head.rs > no-child-check.rs
           python3 - <<'P'
           s = open('head.rs').read()
           old = "Activity::Running => blocked_since = None,"
