@@ -998,7 +998,10 @@ export class FixtureTransport implements Transport {
       ? undefined
       : (window as HarnessTerminalRestartWindow).__harnessTerminalRestart;
     if (terminalRestart) {
-      state.conversations.push(clone(terminalRestart.conversation));
+      state.conversations = [
+        ...state.conversations.filter(({ id }) => id !== terminalRestart.conversation.id),
+        clone(terminalRestart.conversation),
+      ];
       const restored = /^audit-live-(\d+)$/.exec(terminalRestart.conversation.id);
       if (restored) state.nextConversation = Math.max(state.nextConversation, Number(restored[1]) + 1);
       if (terminalRestart.live) {

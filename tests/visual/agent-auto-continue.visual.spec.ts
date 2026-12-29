@@ -111,6 +111,11 @@ function scriptTurns(page: Page, ...failures: Array<Rejection | null>) {
   }, failures);
 }
 
+/** The texts of the queue under the composer, from the first to the last. */
+function queuedTexts(page: Page) {
+  return page.getByText("Queued", { exact: true }).locator("+ span");
+}
+
 function storedSetting(page: Page) {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), SETTING);
 }
@@ -432,7 +437,7 @@ test("a new agent chat skips a limited default account before its first send", a
 });
 
 for (const navigate of [true, false]) {
-  test(`a blocked queued send ${navigate ? "leaves B and reopened A clean" : "shows the subscription notice in A"}`, async ({ page }) => {
+  test(`a blocked queued send ${navigate ? "leaves B clean and waits in reopened A" : "waits and shows the subscription notice in A"}`, async ({ page }) => {
     await page.clock.setFixedTime(RESETS_AT - 60_000);
     const wallet = {
       ...WALLET,
@@ -472,8 +477,7 @@ for (const navigate of [true, false]) {
     const composer = page.getByRole("textbox", { name: "Message" });
     await composer.fill(FOLLOW_UP);
     await composer.press("Alt+Enter");
-    const queuedPrompt = page.getByText(FOLLOW_UP, { exact: true });
-    await expect(queuedPrompt).toBeVisible();
+    await expect(queuedTexts(page)).toHaveText([FOLLOW_UP]);
     await page.getByRole("button", { name: "Stop response", exact: true }).first().click();
     await expect.poll(() => turn.evaluate((state) => state.cancels)).toMatchObject([{ conversationId }]);
 
@@ -484,7 +488,7 @@ for (const navigate of [true, false]) {
       const isLimited = usageLimitMemory.isLimited.bind(usageLimitMemory);
       usageLimitMemory.isLimited = (...args) => {
         const limited = isLimited(...args);
-        // Wait for the queued send to check the limit and for React to render.
+        // Wait for a send to check the limit and for React to render.
         if (limited && args[0] === "claude" && args[1] === stop.accountId) {
           requestAnimationFrame(() => requestAnimationFrame(() => { state.checkedLimit = true; }));
         }
@@ -502,18 +506,36 @@ for (const navigate of [true, false]) {
     }
     await expect(banner).toHaveCount(0);
     await turn.evaluate((state) => state.release());
-    await expect.poll(() => turn.evaluate((state) => state.checkedLimit)).toBe(true);
+    // The refused first message waits for the user, so the queue behind it does not go out.
+    const waiting = navigate ? [PROMPT, FOLLOW_UP] : [FOLLOW_UP];
+    await expect.poll(async () => {
+      const queues = await invoke<Array<{ conversationId: string; queue: string }>>(page, "storage_list_held_queues");
+      return queues.map((row) => [row.conversationId, (JSON.parse(row.queue) as Array<{ text: string }>).map((item) => item.text)]);
+    }).toEqual([[conversationId, waiting]]);
     if (navigate) {
       await expect(bPrompt).toBeVisible();
       await expect(banner).toHaveCount(0);
+      await expect(queuedTexts(page)).toHaveCount(0);
+      await expect(composer).toHaveValue("");
       await treeRow(page, `workspace:${WORKSPACE_ID}`).click();
       await aTab.click();
       await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${conversationId}`);
-      await expect(banner).toHaveCount(0);
-    } else {
-      await expect(banner).toBeVisible();
     }
-    await expect(queuedPrompt).toHaveCount(0);
+    await expect(queuedTexts(page)).toHaveText(waiting);
+    await expect(page.getByText("The first message did not send. The queue waits until you send again.")).toBeVisible();
+    await expect(composer).toHaveValue(navigate ? "" : PROMPT);
+    await expect(banner).toHaveCount(0);
+    expect(await turn.evaluate((state) => state.checkedLimit)).toBe(false);
+
+    // The next Send tries the first message again and meets the limit. It shows the notice and
+    // keeps each message once, with the new text behind the first message.
+    await page.clock.setFixedTime(RESETS_AT - 59_000);
+    if (navigate) await composer.fill(NEXT_PROMPT);
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect.poll(() => turn.evaluate((state) => state.checkedLimit)).toBe(true);
+    await expect(banner).toBeVisible();
+    await expect(queuedTexts(page)).toHaveText(navigate ? [PROMPT, NEXT_PROMPT, FOLLOW_UP] : [PROMPT, FOLLOW_UP]);
+    await expect(composer).toHaveValue("");
     expect(await turn.evaluate((state) => state.sends.map((request) => request.text))).toEqual([PROMPT]);
     expect(await storedUserTexts(page, conversationId)).toEqual([]);
   });
@@ -1881,8 +1903,7 @@ test("first subscription route: another turn drains eligible input without consu
 
   await heldTab.click();
   await expect(composer).toHaveValue(heldDraft);
-  await expect(page.getByRole("button", { name: "Remove queued message" })).toHaveCount(1);
-  await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+  await expect(queuedTexts(page)).toHaveText([PROMPT, FOLLOW_UP]);
   expect(await turns.evaluate((state) => state.calls.map((call) => call.text))).toEqual([PROMPT, otherPrompt, otherQueued]);
   expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
 });

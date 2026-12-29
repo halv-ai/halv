@@ -28,6 +28,7 @@ import {
   partitionDroppedPaths,
 } from "../composerDrop";
 import type { QueueWait } from "../heldQueue";
+import { holdForSend } from "../sendReceipt";
 import { nativeDropPoint } from "../nativeDropPoint";
 import { terminalDropBridge } from "../terminalDrop";
 import {
@@ -1707,15 +1708,20 @@ export function ChatComposer({
       const submittedDraft = draft;
       setSteerError(null);
       setSteerPending(true);
+      const receipt = holdForSend({
+        discard() {
+          const latestDraft = latestDraftRef.current;
+          if (latestDraft === submittedDraft) {
+            onDraftChange("");
+          } else if (latestDraft.startsWith(submittedDraft)) {
+            onDraftChange(latestDraft.slice(submittedDraft.length));
+          }
+          setFileMentions([]);
+        },
+      });
       try {
         await onSteer(trimmed, currentMentionPaths());
-        const latestDraft = latestDraftRef.current;
-        if (latestDraft === submittedDraft) {
-          onDraftChange("");
-        } else if (latestDraft.startsWith(submittedDraft)) {
-          onDraftChange(latestDraft.slice(submittedDraft.length));
-        }
-        setFileMentions([]);
+        receipt.stored();
       } catch (error) {
         setSteerError(errorMessage(error));
       } finally {

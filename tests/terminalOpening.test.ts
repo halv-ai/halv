@@ -11,6 +11,8 @@ import {
   TERMINAL_OPENING_DEADLINE_MS,
   terminalOpeningNotice,
   terminalOpeningSessionIsCurrent,
+  terminalLeftMessage,
+  terminalTookMessage,
 } from "../src/terminalOpening.ts";
 import type { TerminalSession } from "../src/types.ts";
 
@@ -233,4 +235,43 @@ test("settled openings stay as they are", () => {
       null,
     );
   }
+});
+
+test("an undelivered message fails an opening that its pane already attached", () => {
+  const undelivered = { type: "undelivered" as const, message: EXITED };
+  for (const state of [{ phase: "opening" as const }, { phase: "attached" as const }]) {
+    assert.deepEqual(reduceTerminalOpening(state, undelivered), { phase: "error", message: EXITED });
+  }
+  assert.equal(reduceTerminalOpening(IDLE_TERMINAL_OPENING, undelivered), IDLE_TERMINAL_OPENING);
+  const failed = { phase: "error" as const, message: "first" };
+  assert.equal(reduceTerminalOpening(failed, undelivered), failed);
+});
+
+test("a returned message keeps the composer until the next opening starts", () => {
+  const returned = { type: "returned" as const };
+  const kept = reduceTerminalOpening(IDLE_TERMINAL_OPENING, returned);
+  assert.deepEqual(kept, { phase: "returned" });
+  assert.equal(terminalLeftMessage(kept), true);
+  assert.equal(terminalOpeningNotice(kept), null, "the terminal can work again");
+  assert.equal(reduceTerminalOpening(kept, { type: "attach" }), kept);
+  assert.equal(terminalLeftMessage(reduceTerminalOpening(kept, { type: "start" })), false);
+  for (const state of [{ phase: "opening" as const }, { phase: "error" as const, message: EXITED }]) {
+    assert.equal(reduceTerminalOpening(state, returned), state);
+  }
+  assert.equal(terminalLeftMessage(undefined), false);
+  assert.equal(terminalLeftMessage({ phase: "attached" }), false);
+});
+
+test("an agent that ended took its message only with output and a clean exit", () => {
+  const took = (status: "running" | "exited" | "failed", exitCode: number | undefined, sequence: number, scrollback = "") =>
+    terminalTookMessage({ session: { status, exitCode }, sequence, scrollback });
+  assert.equal(took("running", undefined, 0), null);
+  assert.equal(took("running", undefined, 1), true);
+  assert.equal(took("running", undefined, 0, "$ "), true);
+  assert.equal(took("exited", 0, 2, "Done"), true);
+  assert.equal(took("exited", 0, 0), false);
+  assert.equal(took("exited", 0, 1), false, "the exit event alone raises the sequence");
+  assert.equal(took("exited", 1, 2, "Not logged in"), false);
+  assert.equal(took("exited", undefined, 2, "Done"), false);
+  assert.equal(took("failed", undefined, 0), false);
 });

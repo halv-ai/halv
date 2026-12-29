@@ -615,3 +615,67 @@ test("dialog-key-guard leaves portals, parents and hooks without a dialog alone"
     assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
   }
 });
+
+test("send-keeps-text reports a draft or a queue dropped by its sender", async () => {
+  for (const code of [
+    `async function handleSend() { setDraft(""); await sendMessage(draft); }`,
+    `async function handleSend() { await sendMessage(draft); setDraft(""); }`,
+    `const handleSend = () => { void ipc.chat.send(request).then(() => setDraftAttachments([])); };`,
+    `function Composer() { return <form onSubmit={() => { onSteer(draft); onDraftChange(""); }} />; }`,
+    `function clearLater() { clearComposerDraftLocally(key); }`,
+    `const drop = () => ipc.chat.consumeConversationDraft(id);`,
+    `const sendReview = async () => { await onSendReview(text); reviewCommentStore.clearSent(sent); };`,
+    `async function dispatch(item) {
+      replaceQueuedMessages(queue.filter((other) => other !== item));
+      await sendMessageRef.current(item.content);
+    }`,
+    `function queueDraft() { replaceQueuedMessages([...queue, item]); setReferenceIds([]); }`,
+    `async function send() {
+      const receipt = holdForSend({ clear: () => setDraft("") });
+      await sendMessage(draft);
+      receipt.stored();
+      setDraftAttachments([]);
+    }`,
+    `async function send() { other({ clear: () => setDraft("") }); await sendMessage(draft); }`,
+  ]) {
+    const messages = await ruleMessages(code, "send-keeps-text");
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /holdForSend\(\{ clear, discard, giveBack \}\).*src\/sendReceipt\.ts/);
+  }
+});
+
+test("send-keeps-text accepts a receipt and a clear that is not a send", async () => {
+  for (const code of [
+    `async function send() {
+      const receipt = holdForSend({
+        clear() { setDraft(""); setDraftAttachments([]); },
+        discard: () => clearComposerDraftLocally(key),
+        giveBack: () => setDraft(text),
+      });
+      await sendMessage(text).then(receipt.stored, receipt.refused);
+    }`,
+    `async function send() {
+      const drop = () => { void ipc.chat.consumeConversationDraft(id); };
+      const receipt = holdForSend({ discard: drop });
+      await sendMessage(text);
+      receipt.stored();
+    }`,
+    `async function dispatch(item) {
+      const consume = () => replaceQueuedMessages(queue.filter((other) => other !== item));
+      const admission = createQueuedAdmission(state, consume);
+      await sendMessageRef.current(item.content, { admission });
+    }`,
+    `function startNewConversation() { setDraft(""); setDraftAttachments([]); setReferenceIds([]); }`,
+    `function useSession() { useEffect(() => { setDraft(""); }, [sessionId]); const send = () => sendMessage(draft); }`,
+    `function handleRemoveQueued(id) { replaceQueuedMessages(queue.filter((item) => item.id !== id)); }`,
+    `async function handleSend() { await sendMessage(draft); setDraft(nextDraft); }`,
+    `function Panel() {
+      return agents.map((agent) => <>
+        <button onClick={() => setMessageDraft("")} />
+        <button onClick={() => onSendMessage(agent.id)} />
+      </>);
+    }`,
+  ]) {
+    assert.deepEqual(await ruleMessages(code, "send-keeps-text"), [], code);
+  }
+});

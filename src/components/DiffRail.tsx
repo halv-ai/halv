@@ -44,6 +44,7 @@ import {
   formatReviewMessage, pendingInTargetOrder, reviewCommentKey as commentKey, reviewCommentStore, reviewFeedback, reviewLineNumber,
 } from "../reviewComments";
 import { useT } from "../i18n/runtime";
+import { holdForSend } from "../sendReceipt";
 import { submitToAgentTerminal } from "../terminalPaste";
 import { agentPaneNeedsUser } from "../agentPaneStatus";
 import { agentPaneViewFor, terminalActivityStore } from "../terminalActivityStore";
@@ -670,13 +671,18 @@ export function DiffRail({
     });
     setSending("comments");
     setFooterMessage(null);
+    const receipt = holdForSend({
+      discard() {
+        reviewCommentStore.clearSent(Object.fromEntries(activeComments));
+        setSelectedLineId((current) => current?.startsWith(commentKey(activeRoot, "")) ? null : current);
+      },
+    });
     try {
       await sendToPane(
         pane,
         formatReviewMessage(t("snapshot {id}", { id: snapshot.id.slice(0, 12) }), feedback, t),
       );
-      reviewCommentStore.clearSent(Object.fromEntries(activeComments));
-      setSelectedLineId((current) => current?.startsWith(commentKey(activeRoot, "")) ? null : current);
+      receipt.stored();
       setFooterMessage({ root: activeRoot, text: t("Review feedback sent to {pane}.", { pane: pane.title }) });
     } catch (error) {
       setFooterMessage({ root: activeRoot, text: errorMessage(error) });

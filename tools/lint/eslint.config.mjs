@@ -64,6 +64,7 @@ export default tseslint.config(
     rules: {
       "halv/dialog-key-guard": "error",
       "halv/held-activation-key": "error",
+      "halv/send-keeps-text": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
     },

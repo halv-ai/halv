@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
@@ -15,7 +15,12 @@ import {
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
+import { holdForSend } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
+import {
+  IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
+  type TerminalOpeningEvent, type TerminalOpeningMap,
+} from "../src/terminalOpening.ts";
 import { NEW_THREAD, type QueuedMessage } from "../src/types.ts";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -75,7 +80,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     listHeldQueues() {
       if (database) return Promise.resolve(database().rows);
       if (!profile) return Promise.resolve([]);
-      return Promise.resolve([{ conversationId: "a", queue: readFileSync(`${profile}/a`, "utf8") }]);
+      const path = `${profile}/a`;
+      return Promise.resolve(existsSync(path) ? [{ conversationId: "a", queue: readFileSync(path, "utf8") }] : []);
     },
     setHeldQueue: async (change: HeldQueueWrite) => {
       if (database) {
@@ -125,7 +131,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     setReferenceIds: noOp as (change: string[] | ((current: string[]) => string[])) => void,
     persistConversationDraft: (_id: string, _text: string) => Promise.resolve(null), setComposerFocusSignal: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
-    createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
+    createQueuedAdmission, holdForSend, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
     markFailedHead, parseHeldQueue, queuedMessageIsSaved, restoredQueueAppends, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
     setHeldQueueConversationIds: noOp, createChatDispatch,
     ipc: { storage, chat: { send({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
@@ -214,6 +220,15 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     walletStore: { getSnapshot: () => ({ state: null }) }, usageLimitMemory: { isLimited: () => true },
     automaticTargets: (): object[] => [], handoffLaunch: (): object | null => null, SYSTEM_ACCOUNT_ID: "system",
     t: (text: string) => text,
+    agentTerminalMode: () => "terminal_embedded", agentTerminalAppStore: { getSnapshot: () => "built-in" },
+    probeForGhostty: () => null, connectGateProbe: null, effectivePolicy: () => "read_only",
+    composerProject: { id: 1 }, projects: [{ id: 1 }],
+    agentKindForBackend: () => "claude", agentSupportsInitialPrompt: () => true, agentLaunchCwd: () => "/fixture",
+    resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
+    terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
+    terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
+    setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
+    signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
       started.push(args);
       return delivery.result;
@@ -226,6 +241,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
+    "sendIntoConversationTerminal", "watchTerminalOpening", "followTerminalOpening", "terminalAttachWithin", "deliverTextToTerminal",
+    "keepReturnedMessage", "forgetReturnedMessage", "restoreReturnedMessages",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
     if (queuedAdmission?.durable && delivered !== false) queuedAdmission.accept();
@@ -236,7 +253,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope)) as (...args: unknown[]) => {
     submitComposer: () => void;
     handleQueueMessage: (text: string, mentions: string[], attachments: [], id: string, waitForDelivery: boolean) => Promise<unknown>;
@@ -248,6 +265,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     handleCancel: () => Promise<void>;
     handleRunInNewWorktree: () => Promise<void>;
     restoreHeldQueues: (rows: { conversationId: string; queue: string }[], ids: Set<string>) => void;
+    restoreReturnedMessages: (rows: { id: string; draft: string }[]) => void;
     setQueueHeld: (id: string, held: boolean) => void;
     sendMessage: (text: string, id: string | null, options?: object) => Promise<unknown>;
     dispatchNextQueuedMessage: (id: string | null) => boolean;
@@ -742,7 +760,8 @@ function busyWorkspace(t: test.TestContext, messageCount: number, items: QueuedM
     if (database) { database({ commit: call }); return; }
     const [head, ...rest] = JSON.parse(await readFile(`${profile}/a`, "utf8")) as QueuedMessage[];
     assert.equal(head.id, call.heldQueueId);
-    await writeFile(`${profile}/a`, JSON.stringify(rest));
+    if (rest.length > 0) await writeFile(`${profile}/a`, JSON.stringify(rest));
+    else await rm(`${profile}/a`);
   };
   return { app, handlers, flush, saved, queued, commit, rows };
 }
@@ -1027,9 +1046,9 @@ async function leftRetry(t: test.TestContext, { typed, attachments = [], items =
   drafts.set("a", "FIRST");
   void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true, attachments });
   await flush();
-  if (typed) drafts.set("a", typed);
   app.calls[0].result.reject(new Error("workspace is busy"));
   await flush();
+  if (typed) drafts.set("a", typed);
   const retry = async () => {
     void app.rebuild().handleRunInNewWorktree();
     await flush();
@@ -1354,6 +1373,27 @@ test("a stopped message returns to its conversation after the user leaves", asyn
   assert.equal(composer().text, "FIRST");
   assert.equal(drafts.get("b") ?? "", "");
 });
+
+for (const place of ["a", "b"]) {
+  for (const stopped of [true, false]) {
+    test(`messages queued behind a refused message wait: "${place}" on screen, ${stopped ? "after" : "without"} Stop`, async (t) => {
+      const { app, handlers, send, composer, queued, saved, flush } = stoppedChat(t, 2, ordinary("TAIL"));
+      void send("FIRST");
+      await setImmediate();
+      app.scope.currentConversationIdRef.current = place;
+      if (stopped) await handlers.handleCancel();
+      app.calls[0].result.reject(new Error("storage refused the message"));
+      await flush();
+      assert.deepEqual(app.calls.map((call) => call.text), ["FIRST"]);
+      assert.equal(composer().text, place === "a" ? "FIRST" : "");
+      const waiting = place === "a" ? ["TAIL"] : ["FIRST", "TAIL"];
+      assert.deepEqual(queued(), waiting);
+      assert.deepEqual(await saved(), waiting);
+      assert.equal(app.heldQueues.has("a"), true);
+      assert.equal(handlers.dispatchNextQueuedMessage("a"), false);
+    });
+  }
+}
 
 test("Stop and revert before the CLI has the message returns it to the composer", async (t) => {
   const { app, send, stop, composer, queued } = stoppedChat(t, 2);
@@ -1814,6 +1854,8 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
   const savedTexts = (database: ReturnType<typeof sqliteProfile>) =>
     database().rows.flatMap((row) => parseHeldQueue("a", row.queue).map((item) => item.text));
   const image = (id: string) => ({ id, name: id, mediaType: "image/png", sizeBytes: 1, data: "AA==" });
+  const storeFirst = (live: ReturnType<typeof queueFixture>) =>
+    live.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date(Date.now() + 1000).toISOString() }]);
 
   test("messages queued during FIRST come back held after a restart, and the next send releases them in order", async (t) => {
     const { database, live } = await ordinaryQueue(t);
@@ -1905,25 +1947,29 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     });
   }
 
-  test("FIRST fails while LATER is saved after NEXT, and nothing goes out when that save ends", async (t) => {
-    const { database, live, sent } = await ordinaryQueue(t, ["NEXT"]);
-    const gate = deferred<void>();
-    const write = live.storage.setHeldQueue;
-    live.storage.setHeldQueue = async (change) => {
-      await gate.promise;
-      return write(change);
-    };
-    live.setDraft("LATER");
-    live.submitComposer();
-    await setImmediate();
-    live.calls[0].result.reject(new Error("connection dropped"));
-    await setImmediate();
-    gate.resolve();
-    await live.heldQueueWriter.flush("a");
-    await setImmediate();
-    assert.deepEqual(sent(), ["FIRST"]);
-    assert.deepEqual(savedTexts(database), ["NEXT", "LATER"]);
-  });
+  for (const stored of [true, false]) {
+    test(`FIRST fails ${stored ? "after" : "before"} storage has it while LATER is saved after NEXT, and nothing goes out when that save ends`, async (t) => {
+      const { database, live, sent } = await ordinaryQueue(t, ["NEXT"]);
+      const gate = deferred<void>();
+      const write = live.storage.setHeldQueue;
+      live.storage.setHeldQueue = async (change) => {
+        await gate.promise;
+        return write(change);
+      };
+      live.setDraft("LATER");
+      live.submitComposer();
+      await setImmediate();
+      if (stored) storeFirst(live);
+      live.calls[0].result.reject(new Error("connection dropped"));
+      await setImmediate();
+      gate.resolve();
+      await live.heldQueueWriter.flush("a");
+      await setImmediate();
+      assert.deepEqual(sent(), ["FIRST"]);
+      assert.deepEqual(savedTexts(database), stored ? ["NEXT", "LATER"] : ["FIRST", "NEXT", "LATER"]);
+      assert.equal(live.heldQueues.has("a"), !stored);
+    });
+  }
 
   test("a message that storage refuses to confirm holds its queue, and the next send releases it in order", async (t) => {
     const { live, finish, send, sent } = await ordinaryQueue(t);
@@ -2069,16 +2115,19 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     assert.equal(live.scope.draftRef.current, "LATER");
   });
 
-  test("an ordinary queue behind a failed turn does not go out when the user chooses a model", async (t) => {
-    const { live, sent } = await ordinaryQueue(t);
-    live.calls[0].result.reject(new Error("connection dropped"));
-    await setImmediate();
-    live.applyModelChoice("fixture");
-    await setImmediate();
-    await setImmediate();
-    assert.deepEqual(sent(), ["FIRST"]);
-    assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["NEXT", "LATER"]);
-  });
+  for (const stored of [true, false]) {
+    test(`an ordinary queue behind a turn that failed ${stored ? "after" : "before"} storage had its message does not go out when the user chooses a model`, async (t) => {
+      const { live, sent } = await ordinaryQueue(t);
+      if (stored) storeFirst(live);
+      live.calls[0].result.reject(new Error("connection dropped"));
+      await setImmediate();
+      live.applyModelChoice("fixture");
+      await setImmediate();
+      await setImmediate();
+      assert.deepEqual(sent(), ["FIRST"]);
+      assert.deepEqual(live.queuedRef.current.map((item) => item.text), stored ? ["NEXT", "LATER"] : ["FIRST", "NEXT", "LATER"]);
+    });
+  }
 
   test("a turn that fails after the route was free keeps its queue when the user chooses a model", async (t) => {
     const { live, finish, send, sent } = await ordinaryQueue(t, []);
@@ -2334,3 +2383,434 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     assert.deepEqual(sent(), ["FIRST", "RETRY"]);
   });
 }
+
+type RefusalMoment = "before" | "during" | "after";
+type SendPoint = {
+  name: string;
+  messageCount: number;
+  current?: string | null;
+  items?: (referenceIds?: string[]) => QueuedMessage[];
+  terminal?: "new" | "live";
+  /** Text and references of the message are in the composer at the start. */
+  typed?: boolean;
+  /** Storage keeps the queue entry until it has the message. */
+  durable?: boolean;
+  /** Where a refused message waits when the composer is empty. */
+  returnsTo: "composer" | "queue";
+  start: (table: ReturnType<typeof sendTable>) => void | Promise<void>;
+};
+
+const queuedMessage = (conversationId: string, extra: Partial<QueuedMessage> = {}) => (referenceIds?: string[]): QueuedMessage[] =>
+  [{ id: "MESSAGE", text: "MESSAGE", conversationId, origin: "user", editableText: "MESSAGE", referenceIds, ...extra }];
+
+/** One composer, its queue and a terminal, with a record of each drop of the saved draft. */
+function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment | "none") {
+  const refused = moment === "before" ? ["missing"] : undefined;
+  const { messageCount, current = "a", terminal } = point;
+  const busy = busyWorkspace(t, messageCount, point.items?.(refused) ?? []);
+  const { app, flush, rows } = busy;
+  const { scope } = app;
+  const drafts = scope.draftsByConversationRef.current;
+  const draftRef = scope.draftRef;
+  const draftDrops: string[] = [];
+  const draftSaves: string[] = [];
+  const written: string[] = [];
+  const spawn = deferred<{ id: string }>();
+  const attach = deferred<object>();
+  const consume = deferred<object>();
+  let spawns = 0;
+  drafts.clear();
+  scope.currentConversationIdRef.current = current;
+  const noteDraft = (_id: string, text: string) => {
+    draftSaves.push(text);
+    if (!text) draftDrops.push(text);
+  };
+  Object.assign(scope, {
+    clearComposerDraftLocally: (id: string | null) => { if (id) drafts.set(id, ""); else draftRef.current = ""; },
+    restoreComposerDraftLocally: (id: string | null, text: string) => { if (id) drafts.set(id, text); else draftRef.current = text; },
+    scheduleConversationDraftSave: noteDraft,
+    persistConversationDraft: (id: string, text: string) => { noteDraft(id, text); return Promise.resolve(null); },
+  });
+  if (terminal) {
+    const entry = { session: { id: "session", conversationId: "a", mode: "terminal_embedded", status: "running" } };
+    Object.assign(scope, {
+      isSessionBackend: () => true, modeForConversationSelection: () => "agent",
+      agentSessionStore: {
+        getSnapshot: () => ({ entries: terminal === "live" ? [entry] : [], laneOptions: [] }),
+        create: () => { spawns += 1; return spawn.promise; },
+      },
+    });
+    Object.assign(scope.ipc, { terminal: {
+      attach: () => attach.promise,
+      write: ({ data }: { data: string }) => { written.push(data); return Promise.resolve(); },
+    } });
+    Object.assign(scope.ipc.storage, {
+      consumeConversationDraft: () => { draftDrops.push("consumed"); return consume.promise; },
+    });
+  }
+  const handlers = app.rebuild();
+  /** The places where the user can still find the message. */
+  const copies = () => [
+    ...[...drafts.values(), draftRef.current].map((text) => ["composer", text]),
+    ...app.queuedRef.current.map((item) => ["queue", item.text]),
+  ].filter(([, text]) => text === "MESSAGE").map(([where]) => where);
+  const errors = () => app.notices.filter(Boolean);
+  /** The delivery to a terminal waits on real timers. */
+  const settle = async (done: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!done() && Date.now() < deadline) await flush();
+    await flush();
+  };
+  const attached = { session: { status: "running" }, sequence: 1, scrollback: "" };
+  return {
+    ...busy, app, rows, handlers, drafts, draftRef, draftDrops, draftSaves, written, copies, errors, settle, spawn, attach, consume, attached, refused,
+    get spawns() { return spawns; },
+  };
+}
+
+const compose = (id: string | null): SendPoint["start"] => ({ handlers, drafts, draftRef, refused }) => {
+  if (id) drafts.set(id, "MESSAGE");
+  else draftRef.current = "MESSAGE";
+  void handlers.sendMessage("MESSAGE", id, { clearComposerDraft: true, referenceIds: refused });
+};
+
+const SEND_POINTS: SendPoint[] = [
+  { name: "the first message of a saved draft", messageCount: 0, typed: true, returnsTo: "composer", start: compose("a") },
+  { name: "a message in an ongoing conversation", messageCount: 2, typed: true, returnsTo: "composer", start: compose("a") },
+  { name: "the first message of a new conversation", messageCount: 2, current: null, typed: true, returnsTo: "composer", start: compose(null) },
+  {
+    name: "a message in the queue of a conversation", messageCount: 2, durable: true, returnsTo: "queue",
+    items: (referenceIds) => [...queuedMessage("a")(referenceIds), ...ordinary("REMOVED")],
+    start: async ({ handlers, flush }) => {
+      // A change of the queue saves it.
+      handlers.handleRemoveQueued("REMOVED");
+      await flush();
+      handlers.dispatchNextQueuedMessage("a");
+    },
+  },
+  {
+    name: "a queued message for a new conversation", messageCount: 2, current: null, returnsTo: "composer",
+    items: queuedMessage(NEW_THREAD, { pinnedProjectId: 1 }),
+    start: ({ handlers }) => { handlers.dispatchQueuedNewThreadMessage(); },
+  },
+  {
+    name: "a retry of a held queue", messageCount: 2, durable: true, returnsTo: "queue",
+    items: queuedMessage("a", { failedFirstSend: true }),
+    start: async ({ handlers, flush }) => {
+      handlers.setQueueHeld("a", true);
+      await flush();
+      handlers.setQueueHeld("a", false);
+      handlers.dispatchNextQueuedMessage("a");
+    },
+  },
+  { name: "a message that opens a terminal", messageCount: 2, terminal: "new", typed: true, returnsTo: "composer", start: compose("a") },
+  { name: "a message to an open terminal", messageCount: 2, terminal: "live", typed: true, returnsTo: "composer", start: compose("a") },
+];
+
+for (const point of SEND_POINTS) {
+  /** Starts the send and checks that nothing dropped the message before storage or the terminal had it. */
+  const startSend = async (table: ReturnType<typeof sendTable>) => {
+    await point.start(table);
+    await table.flush();
+    assert.deepEqual(table.draftDrops, [], "the saved draft stays until the message is stored");
+    if (point.durable) assert.deepEqual(await table.saved(), ["MESSAGE"], "the saved queue has the message until storage does");
+  };
+
+  test(`${point.name}: a refusal before the send leaves the message in its place`, async (t) => {
+    const table = sendTable(t, point, "before");
+    await startSend(table);
+    assert.equal(table.app.calls.length + table.spawns + table.written.length, 0);
+    assert.deepEqual(table.copies(), [point.typed ? "composer" : "queue"]);
+    assert.notDeepEqual(table.errors(), [], "the user sees an error");
+  });
+
+  test(`${point.name}: a refusal during the send gives the message back once`, async (t) => {
+    const table = sendTable(t, point, "during");
+    await startSend(table);
+    if (point.typed) assert.deepEqual(table.copies(), [], "the field empties at send time");
+    if (point.terminal === "new") table.spawn.reject(new Error("no terminal"));
+    else if (point.terminal) table.attach.resolve({ ...table.attached, session: { status: "exited" } });
+    else table.app.calls[0].result.reject(new Error("storage refused the message"));
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.copies(), [point.returnsTo]);
+    assert.deepEqual(table.draftDrops, []);
+    assert.notDeepEqual(table.errors(), [], "the user sees an error");
+  });
+
+  if (point.typed) {
+    test(`${point.name}: a refused message waits in the queue when the composer has newer text`, async (t) => {
+      const table = sendTable(t, point, "during");
+      await startSend(table);
+      const id = point.current === null ? null : "a";
+      if (id) table.drafts.set(id, "NEWER");
+      else table.draftRef.current = "NEWER";
+      if (point.terminal === "new") table.spawn.reject(new Error("no terminal"));
+      else if (point.terminal) table.attach.resolve({ ...table.attached, session: { status: "exited" } });
+      else table.app.calls[0].result.reject(new Error("storage refused the message"));
+      await table.settle(() => table.copies().length > 0);
+      assert.deepEqual(table.copies(), ["queue"]);
+      assert.equal(id ? table.drafts.get(id) : table.draftRef.current, "NEWER");
+      assert.deepEqual(table.draftSaves, [], "typing already saved the newer text");
+      assert.equal(table.handlers.dispatchNextQueuedMessage(id), false, "the message waits for the user");
+      assert.equal(table.handlers.dispatchQueuedNewThreadMessage(), false);
+    });
+  }
+
+  test(`${point.name}: an error after storage has the message does not queue it again`, async (t) => {
+    const table = sendTable(t, point, "after");
+    const { app } = table;
+    await startSend(table);
+    if (point.terminal) {
+      table.spawn.resolve({ id: "session" });
+      table.attach.resolve(table.attached);
+      await table.settle(() => table.draftDrops.length > 0);
+      table.consume.reject(new Error("the draft is locked"));
+      await table.settle(() => table.errors().length > 0);
+      assert.deepEqual(table.copies(), []);
+      return;
+    }
+    const stored = [{ role: "user", content: "MESSAGE", createdAt: new Date(Date.now() + 1000).toISOString() }];
+    if (point.current === null) {
+      const rows = [...table.rows, { id: "n", projectId: 1, messageCount: 1, workflowMode: "build" }];
+      app.storage.listConversations = () => Promise.resolve(rows);
+      app.transcripts.set("n", stored);
+    } else {
+      app.transcripts.set("a", stored);
+      if (point.durable) await table.commit(0);
+    }
+    app.calls[0].result.reject(new Error("the provider failed"));
+    await table.flush();
+    // The composer offers the failed message of an ongoing conversation again. The queue would send it twice.
+    assert.deepEqual(table.copies(), point.typed && point.current !== null && point.messageCount > 0 ? ["composer"] : []);
+    assert.deepEqual(table.queued(), []);
+  });
+
+  test(`${point.name}: a normal send goes out once and leaves a clean field`, async (t) => {
+    const table = sendTable(t, point, "none");
+    const { app } = table;
+    await startSend(table);
+    if (point.terminal) {
+      table.spawn.resolve({ id: "session" });
+      table.attach.resolve(table.attached);
+      await table.settle(() => table.draftDrops.length > 0);
+      assert.deepEqual(table.draftDrops, ["consumed"]);
+      assert.equal(table.spawns, point.terminal === "new" ? 1 : 0);
+      assert.deepEqual(table.written, point.terminal === "new" ? [] : ["MESSAGE", "\r"]);
+      assert.equal(app.calls.length, 0);
+    } else {
+      if (point.durable) await table.commit(0);
+      app.calls[0].result.resolve({ conversationId: point.current === null ? "n" : "a" });
+      await table.flush();
+      assert.deepEqual(app.calls.map((call) => call.text), ["MESSAGE"]);
+    }
+    assert.deepEqual(table.copies(), []);
+    assert.deepEqual(table.errors(), []);
+  });
+}
+
+/** A message that opens a terminal. By default, its pane attaches while the agent is still silent. */
+async function silentTerminal(t: test.TestContext, paneAttached = true) {
+  const table = sendTable(t, { name: "", messageCount: 2, terminal: "new", start: compose("a") }, "during");
+  const { scope } = table.app;
+  const opening: { current: TerminalOpeningMap } = { current: {} };
+  const silent = { session: { status: "running" }, sequence: 0, scrollback: "" };
+  let references = ["b"];
+  const terminal = { read: () => Promise.resolve<object>(silent) };
+  const storage = memoryStorage();
+  Object.assign(scope, {
+    browserStorage: () => storage,
+    terminalOpeningRef: opening,
+    updateTerminalOpening: (id: string, event: TerminalOpeningEvent) => {
+      opening.current[id] = reduceTerminalOpening(opening.current[id] ?? IDLE_TERMINAL_OPENING, event);
+    },
+    setReferenceIds: (change: string[] | ((current: string[]) => string[])) => {
+      references = typeof change === "function" ? change(references) : change;
+    },
+  });
+  Object.assign(scope.ipc, { terminal: { attach: () => terminal.read() } });
+  table.drafts.set("a", "MESSAGE");
+  void table.app.rebuild().sendMessage("MESSAGE", "a", { clearComposerDraft: true, referenceIds: ["b"] });
+  await table.flush();
+  table.spawn.resolve({ id: "session" });
+  await table.flush();
+  if (paneAttached) scope.updateTerminalOpening("a", { type: "attach" });
+  assert.equal(opening.current.a.phase, paneAttached ? "attached" : "opening");
+  assert.deepEqual(table.copies(), []);
+  assert.deepEqual(references, []);
+  return { table, opening, terminal, silent, references: () => references };
+}
+
+// The exit event raises the sequence of a terminal that wrote nothing.
+const failedStarts: [string, () => Promise<object>][] = [
+  ["exits with an error and no output", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 1, scrollback: "" })],
+  ["exits cleanly and with no output", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 1, scrollback: "" })],
+  ["prints a start error and exits", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 2, scrollback: "Not logged in" })],
+  ["is closed while silent", () => Promise.reject(new Error("terminal session `session` was not found"))],
+];
+for (const [end, read] of failedStarts) {
+  test(`an agent that ${end} before its pane attaches gives the message back once`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t, false);
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.copies(), ["composer"]);
+    assert.deepEqual(references(), ["b"]);
+    assert.deepEqual(table.draftDrops, []);
+    assert.equal(opening.current.a.phase, "error");
+    assert.notDeepEqual(table.errors(), []);
+  });
+
+  test(`an agent that ${end} after its pane attached gives the message back once`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.copies(), ["composer"]);
+    assert.deepEqual(references(), ["b"]);
+    assert.deepEqual(table.draftDrops, []);
+    assert.equal(opening.current.a.phase, "error", "the terminal surface shows the error");
+    assert.notDeepEqual(table.errors(), []);
+  });
+
+  test(`an agent that ${end} while another conversation is open leaves the message in its own queue`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    table.app.scope.currentConversationIdRef.current = "b";
+    table.drafts.set("b", "OTHER");
+    terminal.read = read;
+    await table.settle(() => table.copies().length > 0);
+    assert.deepEqual(table.app.queuedRef.current.map((item) => [item.conversationId, item.text, item.referenceIds]), [["a", "MESSAGE", ["b"]]]);
+    assert.deepEqual(table.copies(), ["queue"]);
+    assert.equal(table.drafts.get("b"), "OTHER");
+    assert.deepEqual(references(), [], "the open conversation gets no reference");
+    assert.equal(table.handlers.dispatchNextQueuedMessage("a"), false, "the message waits for the user");
+    assert.deepEqual(await table.saved(), ["MESSAGE"], "a restart keeps the message");
+    assert.equal(opening.current.a.phase, "error");
+  });
+}
+
+test("a message comes back when the exit of its agent failed the opening before the last read", async (t) => {
+  const { table, opening, terminal } = await silentTerminal(t);
+  opening.current.a = { phase: "error", message: "The agent terminal exited while opening." };
+  terminal.read = () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 2, scrollback: "Run /login" });
+  await table.settle(() => table.copies().length > 0);
+  assert.deepEqual(table.copies(), ["composer"]);
+  assert.deepEqual(table.draftDrops, []);
+  assert.equal(opening.current.a.phase, "error");
+});
+
+function memoryStorage() {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => { items.set(key, value); },
+    removeItem: (key: string) => { items.delete(key); },
+  } as unknown as Storage;
+}
+
+/** A silent agent that exits with an error, in an app that can restart. */
+async function returnedMessage(t: test.TestContext) {
+  const sent = await silentTerminal(t);
+  sent.terminal.read = failedStarts[0][1];
+  await sent.table.settle(() => sent.table.copies().length > 0);
+  /** The next launch knows only the saved draft and the browser storage. */
+  const restart = (draft: string) => {
+    delete sent.opening.current.a;
+    sent.table.app.rebuild().restoreReturnedMessages([{ id: "a", draft }, { id: "b", draft: "ORDINARY" }]);
+    return sent.opening.current;
+  };
+  return { ...sent, restart };
+}
+
+test("a restart knows which saved draft a terminal gave back", async (t) => {
+  const { restart } = await returnedMessage(t);
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } });
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } }, "until the message goes out");
+  assert.deepEqual(restart(""), {}, "the user deleted the text");
+  assert.deepEqual(restart("ORDINARY"), {});
+});
+
+for (const end of ["answers", "fails again"] as const) {
+  test(`a returned message sent after a restart to an agent that ${end}`, async (t) => {
+    const { table, terminal, silent, opening, restart } = await returnedMessage(t);
+    restart("MESSAGE");
+    terminal.read = () => Promise.resolve(silent);
+    void table.app.rebuild().sendMessage("MESSAGE", "a", { clearComposerDraft: true });
+    await table.flush();
+    assert.equal(opening.current.a.phase, "opening");
+    assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } }, "the app quits before the agent answers");
+    opening.current.a = { phase: "opening" };
+    terminal.read = end === "answers" ? deliveries[0][1] : failedStarts[0][1];
+    await table.settle(() => end === "answers" ? table.draftDrops.length > 0 : table.copies().length > 0);
+    assert.deepEqual(table.copies(), end === "answers" ? [] : ["composer"]);
+    assert.equal(table.spawns, 2);
+    assert.deepEqual(restart("MESSAGE"), end === "answers" ? {} : { a: { phase: "returned" } });
+  });
+}
+
+test("a returned message edited from the queue under its terminal survives a restart", async (t) => {
+  const { table, restart } = await returnedMessage(t);
+  restart("");
+  const { scope } = table.app;
+  table.app.queuedRef.current = ordinary("MESSAGE");
+  scope.showProTerminalSurface = true;
+  table.app.rebuild().handleEditQueued("MESSAGE");
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } });
+});
+
+const deliveries: [string, () => Promise<object>][] = [
+  ["answers", () => Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "" })],
+  ["answers and exits cleanly between two reads", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 2, scrollback: "Done" })],
+  ["is alive but slow to read", () => Promise.reject(new TerminalAttachTimeout("no answer in time"))],
+];
+for (const [end, read] of deliveries) {
+  test(`an agent that ${end} after its pane attached keeps the message`, async (t) => {
+    const { table, opening, terminal, references } = await silentTerminal(t);
+    terminal.read = read;
+    await table.settle(() => table.draftDrops.length > 0);
+    assert.deepEqual(table.draftDrops, ["consumed"]);
+    assert.deepEqual(table.copies(), []);
+    assert.equal(table.spawns, 1);
+    assert.deepEqual(references(), []);
+    assert.equal(opening.current.a.phase, "attached");
+    assert.deepEqual(table.errors(), []);
+  });
+}
+
+test("a refused message in the queue of a conversation the user left is no longer its saved draft", async (t) => {
+  const table = sendTable(t, { name: "", messageCount: 2, start: compose("a") }, "during");
+  void table.handlers.sendMessage("MESSAGE", "a", { clearComposerDraft: true });
+  await table.flush();
+  table.app.scope.currentConversationIdRef.current = "b";
+  table.app.calls[0].result.reject(new Error("storage refused the message"));
+  await table.settle(() => table.draftSaves.length > 0);
+  assert.deepEqual(table.copies(), ["queue"]);
+  assert.deepEqual(table.draftSaves, [""]);
+});
+
+test("a refused retry in a new worktree gives back its own text, not the text typed after the failure", async (t) => {
+  const { app, flush } = busyWorkspace(t, 2, []);
+  const { scope } = app;
+  const drafts = scope.draftsByConversationRef.current;
+  const restored: [string | null, string][] = [];
+  Object.assign(scope, {
+    clearComposerDraftLocally: (id: string | null) => { if (id) drafts.set(id, ""); else scope.draftRef.current = ""; },
+    restoreComposerDraftLocally: (id: string | null, text: string) => {
+      restored.push([id, text]);
+      if (id) drafts.set(id, text);
+      scope.draftRef.current = text;
+    },
+  });
+  drafts.set("a", "FIRST");
+  void app.rebuild().sendMessage("FIRST", "a", { clearComposerDraft: true });
+  await flush();
+  app.calls[0].result.reject(new Error("workspace is busy"));
+  await flush();
+  // React has not rendered the empty composer yet, so its ref still has the text of conversation "a".
+  drafts.set("a", "NEWER");
+  scope.draftRef.current = "NEWER";
+  void app.rebuild().handleRunInNewWorktree();
+  await flush();
+  assert.deepEqual([app.calls[1].text, app.calls[1].conversationId], ["FIRST", null]);
+  app.calls[1].result.reject(new Error("storage refused the message"));
+  await flush();
+  assert.deepEqual(restored, [["a", "FIRST"], [null, "FIRST"]]);
+  assert.equal(drafts.get("a"), "NEWER");
+});

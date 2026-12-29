@@ -170,7 +170,7 @@ test("a fresh agent starts in the root of the conversation workspace", () => {
 test("the Pro send path starts a fresh agent in the workspace root", () => {
   const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const send = source.indexOf("async function sendIntoConversationTerminal(");
-  const end = source.indexOf("async function watchTerminalOpening(", send);
+  const end = source.indexOf("function watchTerminalOpening(", send);
   assert.notEqual(send, -1);
   assert.notEqual(end, -1);
   const body = source.slice(send, end);

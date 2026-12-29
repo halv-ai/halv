@@ -15,6 +15,7 @@ import {
   type ConversationRewind,
 } from "../src/conversationRewind.ts";
 import type { Locale } from "../src/i18n/config.ts";
+import { writeReturnedMessage } from "../src/terminalOpening.ts";
 
 type MessageListModule = typeof import("../src/components/MessageList.tsx");
 type MessageListProps = Parameters<MessageListModule["MessageList"]>[0];
@@ -89,6 +90,7 @@ test("restarting during rewind recovers even a draft typed just before the click
   const source = [
     "setDraft", "scheduleConversationDraftSave", "flushConversationDraft",
     "handleRewindMessage", "loadTurnIntoComposer", "handleUndoRewind", "endConversationRewind",
+    "forgetReturnedMessage",
   ].map((name) => {
     const start = app.search(new RegExp(String.raw`\n  (?:async )?function ${name}\(`));
     assert.notEqual(start, -1, `App defines ${name}`);
@@ -114,6 +116,7 @@ test("restarting during rewind recovers even a draft typed just before the click
     historyChangeIsBlocked: () => false, captureChatError: noop, setDraftState: noop,
     setConversationRewinds: noop, setDraftAttachments: noop, draftAttachments: [],
     setComposerMentionSeed: noop, setComposerFocusSignal: noop,
+    showProTerminalSurface: false, writeReturnedMessage, browserStorage: () => null, terminalOpeningRef: { current: {} },
     referenceIds: references.ids,
     setReferenceIds: (ids: string[]) => { references.ids = ids; },
   };
