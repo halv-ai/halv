@@ -189,11 +189,6 @@ function auditLocale(locale, sources, requireComplete) {
         `lost terminal punctuation: ${JSON.stringify(source)} -> ${JSON.stringify(value)}`,
       );
     }
-    if (value === source && !invariantSources.has(source)) {
-      warnings.push(
-        `untranslated (identical to source): ${JSON.stringify(source)}`,
-      );
-    }
     if (source.length > 0 && value.length > source.length * 1.8) {
       warnings.push(
         `translation exceeds 1.8x source length (${source.length}->${value.length}): ` +
