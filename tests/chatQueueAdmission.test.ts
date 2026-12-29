@@ -18,7 +18,7 @@ import {
 import { holdForSend } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
-  IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
+  IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalAnswered, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
   type TerminalOpeningEvent, type TerminalOpeningMap,
 } from "../src/terminalOpening.ts";
 import { NEW_THREAD, type QueuedMessage } from "../src/types.ts";
@@ -226,7 +226,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     agentKindForBackend: () => "claude", agentSupportsInitialPrompt: () => true, agentLaunchCwd: () => "/fixture",
     resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
-    terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
+    terminalAnswered, terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
     signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
@@ -2609,7 +2609,7 @@ for (const point of SEND_POINTS) {
 }
 
 /** A message that opens a terminal. By default, its pane attaches while the agent is still silent. */
-async function silentTerminal(t: test.TestContext, paneAttached = true) {
+async function silentTerminal(t: test.TestContext, paneAttached = true, promptAtSpawn = true) {
   const table = sendTable(t, { name: "", messageCount: 2, terminal: "new", start: compose("a") }, "during");
   const { scope } = table.app;
   const opening: { current: TerminalOpeningMap } = { current: {} };
@@ -2618,6 +2618,7 @@ async function silentTerminal(t: test.TestContext, paneAttached = true) {
   const terminal = { read: () => Promise.resolve<object>(silent) };
   const storage = memoryStorage();
   Object.assign(scope, {
+    agentSupportsInitialPrompt: () => promptAtSpawn,
     browserStorage: () => storage,
     terminalOpeningRef: opening,
     updateTerminalOpening: (id: string, event: TerminalOpeningEvent) => {
@@ -2627,7 +2628,7 @@ async function silentTerminal(t: test.TestContext, paneAttached = true) {
       references = typeof change === "function" ? change(references) : change;
     },
   });
-  Object.assign(scope.ipc, { terminal: { attach: () => terminal.read() } });
+  Object.assign(scope.ipc.terminal, { attach: () => terminal.read() });
   table.drafts.set("a", "MESSAGE");
   void table.app.rebuild().sendMessage("MESSAGE", "a", { clearComposerDraft: true, referenceIds: ["b"] });
   await table.flush();
@@ -2640,10 +2641,14 @@ async function silentTerminal(t: test.TestContext, paneAttached = true) {
   return { table, opening, terminal, silent, references: () => references };
 }
 
+const CONPTY_SILENT_EXIT = "\x1b[6n\x1b[?9001h\x1b[?1004h\x1b[m\x1b]0;D:\\a\\halv\\halv\\silent.exe\x07\x1b[?25h\x1b[?9001l\x1b[?1004l";
+
 // The exit event raises the sequence of a terminal that wrote nothing.
 const failedStarts: [string, () => Promise<object>][] = [
   ["exits with an error and no output", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 1, scrollback: "" })],
   ["exits cleanly and with no output", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 1, scrollback: "" })],
+  // ConPTY writes these sequences by itself on Windows.
+  ["exits cleanly after only control sequences", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 5, scrollback: CONPTY_SILENT_EXIT })],
   ["prints a start error and exits", () => Promise.resolve({ session: { status: "exited", exitCode: 1 }, sequence: 2, scrollback: "Not logged in" })],
   ["is closed while silent", () => Promise.reject(new Error("terminal session `session` was not found"))],
 ];
@@ -2685,6 +2690,36 @@ for (const [end, read] of failedStarts) {
     assert.equal(opening.current.a.phase, "error");
   });
 }
+
+test("control sequences alone neither deliver a message nor stop its return", async (t) => {
+  const { table, terminal, references } = await silentTerminal(t);
+  let reads = 0;
+  terminal.read = () => {
+    reads += 1;
+    return Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "\x1b[6n" });
+  };
+  await table.settle(() => reads > 1);
+  assert.deepEqual(table.draftDrops, [], "the agent has not started yet");
+  terminal.read = failedStarts[2][1];
+  await table.settle(() => table.copies().length > 0);
+  assert.deepEqual(table.copies(), ["composer"]);
+  assert.deepEqual(references(), ["b"]);
+});
+
+test("a message typed into a new terminal waits for text, not for control sequences", async (t) => {
+  const { table, terminal } = await silentTerminal(t, true, false);
+  let reads = 0;
+  terminal.read = () => {
+    reads += 1;
+    return Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "\x1b[6n" });
+  };
+  // The app types 400 ms after the read that finds the agent ready.
+  await table.settle(() => reads > 3);
+  assert.deepEqual(table.written, []);
+  terminal.read = () => Promise.resolve({ session: { status: "running" }, sequence: 2, scrollback: "\x1b[6nReady" });
+  await table.settle(() => table.written.length > 1);
+  assert.deepEqual(table.written, ["MESSAGE\n\nFixture context", "\r"]);
+});
 
 test("a message comes back when the exit of its agent failed the opening before the last read", async (t) => {
   const { table, opening, terminal } = await silentTerminal(t);
@@ -2757,6 +2792,7 @@ test("a returned message edited from the queue under its terminal survives a res
 
 const deliveries: [string, () => Promise<object>][] = [
   ["answers", () => Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "" })],
+  ["answers with text between control sequences", () => Promise.resolve({ session: { status: "running" }, sequence: 5, scrollback: `${CONPTY_SILENT_EXIT}visible\r\n` })],
   ["answers and exits cleanly between two reads", () => Promise.resolve({ session: { status: "exited", exitCode: 0 }, sequence: 2, scrollback: "Done" })],
   ["is alive but slow to read", () => Promise.reject(new TerminalAttachTimeout("no answer in time"))],
 ];

@@ -1,3 +1,4 @@
+import { terminalPlainText } from "./terminalSurface.ts";
 import type { TerminalAttach, TerminalSession } from "./types.ts";
 
 export type PlainTerminalOpenRequest = {
@@ -203,9 +204,23 @@ export function settleTerminalOpening(
 /** The terminal service did not answer. The session can still be alive. */
 export class TerminalAttachTimeout extends Error {}
 
+/** Tells whether the scrollback has text that a person can read. On Windows,
+ *  ConPTY writes control sequences by itself, some of them before the program
+ *  starts. They do not show that the agent wrote something. */
+function terminalWroteText(scrollback: string): boolean {
+  return terminalPlainText(scrollback).trim().length > 0;
+}
+
+/** Tells whether a live agent wrote something. */
+export function terminalAnswered(
+  { sequence, scrollback }: Pick<TerminalAttach, "sequence" | "scrollback">,
+): boolean {
+  return scrollback.length > 0 ? terminalWroteText(scrollback) : sequence > 0;
+}
+
 /** Tells whether the agent took the message it started with, or null while
  *  a live agent is still silent. An agent that ended took it only if it
- *  wrote something and exited cleanly. An error right after the first output
+ *  wrote text and exited cleanly. An error right after the first output
  *  is a failed start, such as an expired login. If that agent did read the
  *  message, the user can send it twice, but nothing sends it again by itself.
  *  The exit also raises the sequence, so only the scrollback shows what an
@@ -215,7 +230,8 @@ export function terminalTookMessage(
     session: Pick<TerminalSession, "status" | "exitCode">;
   },
 ): boolean | null {
-  const wrote = scrollback.length > 0;
-  if (session.status !== "running") return wrote && session.exitCode === 0;
-  return wrote || sequence > 0 || null;
+  if (session.status !== "running") {
+    return session.exitCode === 0 && terminalWroteText(scrollback);
+  }
+  return terminalAnswered({ sequence, scrollback }) || null;
 }

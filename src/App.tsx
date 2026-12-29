@@ -345,6 +345,7 @@ import {
   readReturnedMessage,
   reduceTerminalOpening,
   settleTerminalOpening,
+  terminalAnswered,
   terminalLeftMessage,
   terminalOpeningNotice,
   terminalOpeningSessionIsCurrent,
@@ -8446,7 +8447,7 @@ function App() {
             t("The agent terminal exited before the message could be delivered."),
           );
         }
-        if (attached.sequence > 0 || attached.scrollback.length > 0) {
+        if (terminalAnswered(attached)) {
           break;
         }
         if (Date.now() > deadline) {

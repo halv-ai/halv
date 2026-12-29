@@ -8,6 +8,7 @@ import {
   deriveTerminalPalette,
   eventsAfterTerminalSnapshot,
   resolveTerminalMinimumContrastRatio,
+  terminalPlainText,
   type TerminalCssTokens,
 } from "../src/terminalSurface.ts";
 
@@ -123,4 +124,17 @@ test("detached terminal reset hides the read-only cursor", () => {
     TERMINAL_DETACHED_MODE_RESET,
     `${TERMINAL_EXIT_MODE_RESET}\x1b[?25l`,
   );
+});
+
+test("plain text keeps the text and drops every control sequence", () => {
+  assert.equal(terminalPlainText("\x1b[1;36mClaude\x1b[0m \x1b(B\x1b7ok\x1b8\r\n\tdone\x07"), "Claude ok\n\tdone");
+  assert.equal(terminalPlainText("\x1b]0;title\x07a\x1b]8;;https://example.com\x1b\\b\x1bP+q544e\x1b\\c"), "abc");
+  assert.equal(terminalPlainText("\x1b[>4;1m\x1b[<u\x1b[4:3m\x1b[2 qtext"), "text");
+  assert.equal(terminalPlainText("\x1b]0;stopped\x1b[mtext"), "text", "an escape ends an open title");
+});
+
+test("a sequence cut at the end of a chunk is not text", () => {
+  for (const cut of ["\x1b", "\x1b[", "\x1b[?90", "\x1b(", "\x1b]0;D:\\a\\silent", "\x1bP+q54"]) {
+    assert.equal(terminalPlainText(`text${cut}`), "text", JSON.stringify(cut));
+  }
 });

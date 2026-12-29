@@ -11,6 +11,7 @@ import {
   TERMINAL_OPENING_DEADLINE_MS,
   terminalOpeningNotice,
   terminalOpeningSessionIsCurrent,
+  terminalAnswered,
   terminalLeftMessage,
   terminalTookMessage,
 } from "../src/terminalOpening.ts";
@@ -274,4 +275,24 @@ test("an agent that ended took its message only with output and a clean exit", (
   assert.equal(took("exited", 1, 2, "Not logged in"), false);
   assert.equal(took("exited", undefined, 2, "Done"), false);
   assert.equal(took("failed", undefined, 0), false);
+});
+
+test("control sequences are not output of the agent", () => {
+  // Read from ConPTY on Windows Server 2025, with a program that writes nothing.
+  const request = "\x1b[6n";
+  const start = `${request}\x1b[?9001h\x1b[?1004h\x1b[m\x1b]0;D:\\a\\halv\\halv\\silent.exe\x07\x1b[?25h`;
+  const end = `${start}\x1b[?9001l\x1b[?1004l`;
+  const ended = (exitCode: number, scrollback: string) =>
+    terminalTookMessage({ session: { status: "exited", exitCode }, sequence: 5, scrollback });
+  const live = (scrollback: string) =>
+    terminalTookMessage({ session: { status: "running" }, sequence: 3, scrollback });
+  for (const scrollback of [request, start]) {
+    assert.equal(terminalAnswered({ sequence: 1, scrollback }), false);
+    assert.equal(live(scrollback), null);
+  }
+  assert.equal(ended(0, end), false);
+  assert.equal(ended(1, end), false);
+  assert.equal(live(`${start}visible\r\n`), true);
+  assert.equal(ended(0, `${end}visible\r\n`), true);
+  assert.equal(ended(1, `${end}visible\r\n`), false);
 });
