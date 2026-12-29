@@ -1942,6 +1942,17 @@ impl ConversationAgentBackend {
         }
     }
 
+    fn agent_kind(self) -> AgentKind {
+        match self {
+            Self::Acp => AgentKind::Acp,
+            Self::Claude => AgentKind::Claude,
+            Self::Codex => AgentKind::Codex,
+            Self::Kimi => AgentKind::Kimi,
+            Self::Zai => AgentKind::Zai,
+            Self::Grok => AgentKind::Grok,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
@@ -2265,15 +2276,12 @@ pub async fn chat_send(
             return Err(SUBSCRIPTION_ROUTE_CHANGED.to_string().into());
         }
     }
-    let session_permission = if pinned_read_only {
-        exec::ApprovalPolicy::ReadOnly
-    } else {
-        runtime.effective_policy
-    };
     match backend_route {
         ConversationBackendRoute::ClaudeSession {
             model: claude_model,
         } => {
+            let session_permission =
+                agent_session_permission(&runtime, pinned_read_only, AgentKind::Claude)?;
             if !launch.fresh_session {
                 storage
                     .set_conversation_agent_route(
@@ -2312,6 +2320,8 @@ pub async fn chat_send(
             .await;
         }
         ConversationBackendRoute::AgentSession { backend, model } => {
+            let session_permission =
+                agent_session_permission(&runtime, pinned_read_only, backend.agent_kind())?;
             let (agent_kind, lane) =
                 conversation_agent_lane(storage.inner(), &conversation_id, backend)?;
             if !launch.fresh_session {
@@ -2571,7 +2581,7 @@ async fn send_agent_session_chat_turn(
     model: &str,
     handoff_backend: Option<&'static str>,
     effort: Option<&str>,
-    permission_mode: exec::ApprovalPolicy,
+    permission_mode: &str,
     mentions: &[String],
     conversation_context: Option<&str>,
     has_attachments: bool,
@@ -2666,7 +2676,7 @@ async fn run_agent_session_chat_turn(
     model: &str,
     handoff_backend: Option<&'static str>,
     effort: Option<&str>,
-    permission_mode: exec::ApprovalPolicy,
+    permission_mode: &str,
     conversation_context: Option<&str>,
     inputs: AgentTurnInputs<'_>,
     launch: &agent_sessions::ConversationLaunch,
@@ -2686,7 +2696,7 @@ async fn run_agent_session_chat_turn(
             effort,
             &inputs.project.root_path,
             Some(inputs.project.id),
-            approval_policy_storage_name(permission_mode),
+            permission_mode,
             inputs.ponytail_mode,
             &agent_prompt(text, conversation_context),
             launch,
@@ -3183,21 +3193,30 @@ struct AgentRegenerateTurn<'a> {
     replaced: storage::ReplacedReply,
     agent_kind: AgentKind,
     lane: SessionLane,
+    permission: &'static str,
     inputs: AgentTurnInputs<'a>,
 }
 
 /// Resolves the lane and reads the inputs of an agent session Retry, then
-/// deletes the reply. After a failed read, the user can still retry.
+/// deletes the reply. After a failed read or a refusal, the user can still
+/// retry.
 fn prepare_agent_regenerate<'a>(
     storage: &Storage,
     agent_sessions: &AgentSessionManager,
     preferences: &PreferencesManager,
-    project: Option<&'a storage::Project>,
+    runtime: &'a ConversationRuntimeContext,
+    pinned_read_only: bool,
     conversation_id: &str,
     backend: ConversationAgentBackend,
 ) -> Result<AgentRegenerateTurn<'a>, String> {
+    let permission = agent_session_permission(runtime, pinned_read_only, backend.agent_kind())?;
     let (agent_kind, lane) = conversation_agent_lane(storage, conversation_id, backend)?;
-    let inputs = read_agent_turn_inputs(storage, preferences, project, conversation_id)?;
+    let inputs = read_agent_turn_inputs(
+        storage,
+        preferences,
+        runtime.project.as_ref(),
+        conversation_id,
+    )?;
     let (user_message, replaced) =
         begin_agent_regenerate(storage, agent_sessions, conversation_id)?;
     Ok(AgentRegenerateTurn {
@@ -3205,6 +3224,7 @@ fn prepare_agent_regenerate<'a>(
         replaced,
         agent_kind,
         lane,
+        permission,
         inputs,
     })
 }
@@ -3261,12 +3281,14 @@ pub async fn chat_regenerate(
             replaced,
             agent_kind,
             lane,
+            permission,
             inputs,
         } = prepare_agent_regenerate(
             storage.inner(),
             agent_sessions.inner(),
             app.state::<PreferencesManager>().inner(),
-            runtime.project.as_ref(),
+            &runtime,
+            pinned_read_only,
             &conversation_id,
             backend,
         )?;
@@ -3292,11 +3314,7 @@ pub async fn chat_regenerate(
                 | AgentKind::Kimi
                 | AgentKind::Zai => None,
             },
-            if pinned_read_only {
-                exec::ApprovalPolicy::ReadOnly
-            } else {
-                runtime.effective_policy
-            },
+            permission,
             None,
             inputs,
             &launch,
@@ -3514,6 +3532,21 @@ fn begin_native_regenerate<'a>(
             messages,
             inputs,
         },
+    ))
+}
+
+/// The launch permission of an agent session turn. A send and a Retry both
+/// use it, before they write to the conversation.
+fn agent_session_permission(
+    runtime: &ConversationRuntimeContext,
+    pinned_read_only: bool,
+    agent_kind: AgentKind,
+) -> Result<&'static str, String> {
+    agent_sessions::plan_mode::ensure_headless_plan(agent_kind, runtime.plan_mode)?;
+    Ok(agent_sessions::plan_mode::session_permission(
+        approval_policy_storage_name(runtime.effective_policy),
+        runtime.plan_mode,
+        pinned_read_only,
     ))
 }
 
@@ -5068,10 +5101,15 @@ pub async fn chat_steer(
         }
         _ => return Err("This conversation does not support steering".to_string()),
     }
+    let plan_mode = storage
+        .conversation_workflow_mode(&conversation_id)
+        .map_err(|error| error.to_string())?
+        == "plan";
 
     agent_sessions.steer_conversation_message(
         &conversation_id,
         &agent_prompt(&text, conversation_context.as_deref()),
+        plan_mode,
     )?;
     storage
         .insert_message(NewMessage {
@@ -19941,13 +19979,14 @@ mod tests {
                 agent_retry_fixture("halv-agent-retry-profile");
             let preferences = TestPreferences::new("agent-retry-profile");
             let sessions = AgentSessionManager::default();
-            let project = storage.project_for_conversation(&conversation).unwrap();
+            let runtime = load_conversation_runtime(&storage, &preferences, &conversation).unwrap();
             let retry = || {
                 prepare_agent_regenerate(
                     &storage,
                     &sessions,
                     &preferences,
-                    project.as_ref(),
+                    &runtime,
+                    false,
                     &conversation,
                     backend,
                 )
@@ -19981,6 +20020,175 @@ mod tests {
         }
     }
 
+    const SAVED_POLICIES: [&str; 6] = [
+        "skip_all",
+        "never",
+        "on_failure",
+        "on_request",
+        "ask",
+        "read_only",
+    ];
+
+    fn agent_policy_override(storage: &Storage, conversation: &str) -> Option<String> {
+        storage
+            .conversation_approval_policy_override(conversation)
+            .unwrap()
+    }
+
+    /// The runtime of a send or a Retry, with the mode that the user saved.
+    fn saved_runtime(
+        storage: &Storage,
+        preferences: &PreferencesManager,
+        conversation: &str,
+        saved: &str,
+        workflow: &str,
+    ) -> ConversationRuntimeContext {
+        storage
+            .set_conversation_approval_policy(conversation, Some(saved))
+            .unwrap();
+        storage
+            .set_conversation_workflow_mode(conversation, workflow)
+            .unwrap();
+        load_conversation_runtime(storage, preferences, conversation).unwrap()
+    }
+
+    #[test]
+    fn plan_mode_makes_each_agent_send_read_only_and_keeps_the_saved_mode() {
+        let (fixture, _db_path, storage, conversation) =
+            agent_retry_fixture("halv-agent-plan-send");
+        let preferences = TestPreferences::new("agent-plan-send");
+        for backend in [
+            ConversationAgentBackend::Claude,
+            ConversationAgentBackend::Codex,
+            ConversationAgentBackend::Grok,
+            ConversationAgentBackend::Zai,
+        ] {
+            for saved in SAVED_POLICIES {
+                for (workflow, pinned, expected) in [
+                    ("plan", false, "read_only"),
+                    ("default", true, "read_only"),
+                    ("default", false, saved),
+                ] {
+                    let runtime =
+                        saved_runtime(&storage, &preferences, &conversation, saved, workflow);
+                    assert_eq!(
+                        agent_session_permission(&runtime, pinned, backend.agent_kind()),
+                        Ok(expected),
+                        "{backend:?}/{saved}/{workflow}/{pinned}"
+                    );
+                    assert_eq!(
+                        agent_policy_override(&storage, &conversation).as_deref(),
+                        Some(saved)
+                    );
+                }
+            }
+        }
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn plan_mode_makes_each_agent_retry_read_only() {
+        for (backend, provider) in [
+            (ConversationAgentBackend::Claude, None),
+            (ConversationAgentBackend::Codex, None),
+            (ConversationAgentBackend::Grok, Some("xai")),
+            (ConversationAgentBackend::Zai, Some("zai")),
+        ] {
+            let (fixture, _db_path, storage, conversation) =
+                agent_retry_fixture("halv-agent-plan-retry");
+            let preferences = TestPreferences::new("agent-plan-retry");
+            let sessions = AgentSessionManager::default();
+            if let Some(provider) = provider {
+                storage
+                    .insert_credential_profile(&storage::CredentialProfile {
+                        id: "plan-profile".to_string(),
+                        provider: provider.to_string(),
+                        name: "Plan profile".to_string(),
+                        kind: "api_key".to_string(),
+                        priority: 0,
+                        status: "active".to_string(),
+                        last_validated_at: None,
+                        metadata_json: None,
+                        created_at: "2026-12-28T12:00:00Z".to_string(),
+                        updated_at: "2026-12-28T12:00:00Z".to_string(),
+                    })
+                    .unwrap();
+            }
+            for (workflow, expected) in [("plan", "read_only"), ("default", "skip_all")] {
+                let runtime =
+                    saved_runtime(&storage, &preferences, &conversation, "skip_all", workflow);
+                let turn = prepare_agent_regenerate(
+                    &storage,
+                    &sessions,
+                    &preferences,
+                    &runtime,
+                    false,
+                    &conversation,
+                    backend,
+                )
+                .unwrap();
+                assert_eq!(turn.permission, expected, "{backend:?}/{workflow}");
+                storage
+                    .insert_message(NewMessage {
+                        conversation_id: &conversation,
+                        role: "assistant",
+                        content: "New reply",
+                        model: Some(DEFAULT_MODEL),
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    })
+                    .unwrap();
+            }
+            drop(storage);
+            let _ = std::fs::remove_dir_all(fixture);
+        }
+    }
+
+    #[test]
+    fn plan_mode_refuses_an_agent_without_a_read_mode_and_keeps_the_reply() {
+        for backend in [
+            ConversationAgentBackend::Kimi,
+            ConversationAgentBackend::Acp,
+        ] {
+            let (fixture, _db_path, storage, conversation) =
+                agent_retry_fixture("halv-agent-plan-refusal");
+            let preferences = TestPreferences::new("agent-plan-refusal");
+            let sessions = AgentSessionManager::default();
+            let runtime = saved_runtime(&storage, &preferences, &conversation, "skip_all", "plan");
+
+            let send = agent_session_permission(&runtime, false, backend.agent_kind()).unwrap_err();
+            let retry = prepare_agent_regenerate(
+                &storage,
+                &sessions,
+                &preferences,
+                &runtime,
+                false,
+                &conversation,
+                backend,
+            )
+            .unwrap_err();
+            for error in [send, retry] {
+                assert!(
+                    error.contains("cannot run read-only in chat. Turn off Plan mode"),
+                    "{error}"
+                );
+            }
+            assert_eq!(
+                contents(&storage, &conversation),
+                ["Fix the probe", "Old reply"]
+            );
+            assert_eq!(
+                agent_policy_override(&storage, &conversation).as_deref(),
+                Some("skip_all")
+            );
+            drop(storage);
+            let _ = std::fs::remove_dir_all(fixture);
+        }
+    }
+
     #[test]
     fn an_agent_retry_that_cannot_read_its_inputs_keeps_the_reply() {
         let (fixture, db_path, storage, conversation) =
@@ -19989,13 +20197,21 @@ mod tests {
         let poisoned = TestPreferences::new("agent-retry-inputs-poisoned");
         poisoned.poison();
         let sessions = AgentSessionManager::default();
-        let project = storage.project_for_conversation(&conversation).unwrap();
-        let retry = |preferences: &PreferencesManager, project| {
+        let runtime = load_conversation_runtime(&storage, &preferences, &conversation).unwrap();
+        let without_project = ConversationRuntimeContext {
+            goal: None,
+            project: None,
+            agent_mode_enabled: false,
+            plan_mode: false,
+            effective_policy: exec::ApprovalPolicy::ReadOnly,
+        };
+        let retry = |preferences: &PreferencesManager, runtime| {
             prepare_agent_regenerate(
                 &storage,
                 &sessions,
                 preferences,
-                project,
+                runtime,
+                false,
                 &conversation,
                 ConversationAgentBackend::Claude,
             )
@@ -20011,21 +20227,21 @@ mod tests {
         };
         let before = ["Fix the probe", "Old reply"];
 
-        let error = retry(&preferences, None).unwrap_err();
+        let error = retry(&preferences, &without_project).unwrap_err();
         assert!(error.contains("Choose a project"), "{error}");
         assert_eq!(contents(&storage, &conversation), before);
 
-        let error = retry(&poisoned, project.as_ref()).unwrap_err();
+        let error = retry(&poisoned, &runtime).unwrap_err();
         assert!(error.contains("poisoned"), "{error}");
         assert_eq!(contents(&storage, &conversation), before);
 
         // A title that is not text makes the read of the summary fail.
         set_title(&vec![0xff_u8]);
-        retry(&preferences, project.as_ref()).unwrap_err();
+        retry(&preferences, &runtime).unwrap_err();
         assert_eq!(contents(&storage, &conversation), before);
         set_title(&"Retry title");
 
-        let turn = retry(&preferences, project.as_ref()).unwrap();
+        let turn = retry(&preferences, &runtime).unwrap();
         assert_eq!(turn.inputs.title, "Retry title");
         assert_eq!(contents(&storage, &conversation), ["Fix the probe"]);
 
@@ -20035,7 +20251,7 @@ mod tests {
             contents(&storage, &conversation),
             ["Fix the probe", "Agent failed"]
         );
-        retry(&preferences, project.as_ref()).unwrap();
+        retry(&preferences, &runtime).unwrap();
 
         drop(storage);
         let _ = std::fs::remove_dir_all(fixture);

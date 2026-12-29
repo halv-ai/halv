@@ -15,6 +15,7 @@ mod kimi;
 pub(crate) mod managed_root;
 pub(crate) mod memories;
 pub(crate) mod model_catalog;
+pub(crate) mod plan_mode;
 mod probe_cache;
 pub(crate) mod session_files;
 pub(crate) mod session_import;
@@ -2149,6 +2150,9 @@ struct GuiChatStartup<'a> {
     title: &'a str,
     restore: bool,
     handoff: bool,
+    /// The native session of a launch that this send replaces only to change
+    /// the permission.
+    replaced_native_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -2182,6 +2186,9 @@ fn persisted_gui_native_session(
     subscription_only: bool,
     ponytail: PonytailMode,
 ) -> AgentSessionResult<GuiChatResume> {
+    if let Some(id) = &chat.replaced_native_id {
+        return Ok(GuiChatResume::Resume(id.clone()));
+    }
     // An ACP agent gets the saved session and loads it only if it can.
     if !chat.restore || !matches!(kind, AgentKind::Claude | AgentKind::Codex | AgentKind::Acp) {
         return Ok(GuiChatResume::None);
@@ -2974,6 +2981,8 @@ struct ManagedAgentSession {
     claude_token_fingerprint: Option<[u8; 32]>,
     codex_launch_home: Option<PathBuf>,
     permission_mode: String,
+    /// The mode that the user saved. Plan mode can launch another one.
+    saved_permission_mode: String,
     writer: Mutex<Option<ProtocolWriter>>,
     process: Mutex<Option<adapter::AdapterChild>>,
     stderr_output: Arc<Mutex<StderrTail>>,
@@ -4522,6 +4531,17 @@ impl ManagedAgentSession {
         Ok(())
     }
 
+    /// A turn from before Plan mode can still change files.
+    fn ensure_steer_in_plan(&self, plan_mode: bool) -> AgentSessionResult<()> {
+        if plan_mode && self.permission_mode != plan_mode::READ_ONLY {
+            return Err(
+                "The active turn started before Plan mode and can change files. Stop it or wait for it to end, then send again."
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
     fn steer_conversation_message(
         &self,
         conversation_id: &str,
@@ -5224,6 +5244,7 @@ fn build_rehydrated_managed_session(
         claude_restart_resume: Mutex::default(),
         codex_launch_home,
         permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
+        saved_permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
         writer: Mutex::new(None),
         process: Mutex::new(None),
         stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
@@ -5954,13 +5975,14 @@ impl AgentSessionManager {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let startup = GuiChatStartup {
+        let mut startup = GuiChatStartup {
             id: conversation_id,
             title: conversation_title,
             handoff: handoff_claim.is_some(),
             restore: conversation_sessions.is_empty()
                 && !launch.fresh_session
                 && handoff_backend.is_none(),
+            replaced_native_id: None,
         };
         let automatic_source = if launch.automatic_continuation {
             if conversation_sessions
@@ -6031,6 +6053,23 @@ impl AgentSessionManager {
                             && snapshot.cli_session_id.is_some())),
                 ..facts
             };
+            // The history belongs to the conversation, not to the permission.
+            // Without it, a build after Plan mode does not know the plan.
+            if session.permission_mode != permission_mode
+                && latest_session_id.as_ref() == Some(&snapshot.id)
+                && !launch.restricts_billing()
+                && !session.restricted_billing
+                && launch.reuses(session.conversation_facts(
+                    &snapshot,
+                    agent_kind,
+                    &lane,
+                    &session.permission_mode,
+                    ponytail_mode,
+                    model,
+                ))
+            {
+                startup.replaced_native_id = snapshot.cli_session_id.clone();
+            }
             // Only sessions of this conversation end here. Sessions of
             // other conversations keep their account.
             if launch.displaces(facts) {
@@ -6454,12 +6493,14 @@ impl AgentSessionManager {
         &self,
         conversation_id: &str,
         text: &str,
+        plan_mode: bool,
     ) -> AgentSessionResult<()> {
         // A steer would dispatch and store another prompt outside the handoff commit.
         self.ensure_no_active_handoff(conversation_id)?;
         let session = self
             .active_gui_turn(conversation_id)
             .ok_or_else(|| "the conversation has no active steerable turn".to_string())?;
+        session.ensure_steer_in_plan(plan_mode)?;
         session.steer_conversation_message(conversation_id, text)
     }
 
@@ -6802,6 +6843,7 @@ impl AgentSessionManager {
                 .as_ref()
                 .and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode: permission_mode.to_string(),
+            saved_permission_mode: permission_mode.to_string(),
             writer: Mutex::new(stdin.map(ProtocolWriter::spawn)),
             process: Mutex::new(child),
             stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
@@ -6894,6 +6936,7 @@ impl AgentSessionManager {
         project_id: Option<i64>,
         pid: u32,
         permission_mode: String,
+        saved_permission_mode: String,
         session_proxy: Option<SessionProxyContext>,
         previous_session_id: Option<&str>,
         launch_account: Option<&crate::wallet::SessionAccount>,
@@ -6966,6 +7009,7 @@ impl AgentSessionManager {
             claude_restart_resume: Mutex::default(),
             codex_launch_home: launch_account.and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode,
+            saved_permission_mode,
             writer: Mutex::new(None),
             process: Mutex::new(None),
             stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
@@ -6999,7 +7043,7 @@ impl AgentSessionManager {
             let snapshot = managed.snapshot();
             let pin = TerminalClaudePin {
                 account_id,
-                permission_mode: managed.permission_mode.clone(),
+                permission_mode: managed.saved_permission_mode.clone(),
                 subscription_only,
             };
             let index = storage
@@ -8464,6 +8508,15 @@ pub async fn agent_session_create(
     crate::wallet::check_launch_account(agent_kind, lane.kind(), account_id.as_deref())?;
     let lane = resolve_lane_credentials(&storage, lane)?;
     let ponytail_mode = preferences.ponytail()?;
+    let permission_mode = Some(plan_mode::launch_permission(
+        &storage,
+        conversation_id.as_deref(),
+        agent_kind,
+        SessionMode::Gui,
+        permission_mode
+            .as_deref()
+            .unwrap_or(DEFAULT_PERMISSION_MODE),
+    )?);
     let session_proxy = session_proxy_context(agent_kind, &lane, sidecar.inner()).await?;
     let session = match resume_cli_session_id.clone() {
         Some(cli_session_id) => manager.resume(
@@ -8553,6 +8606,15 @@ pub async fn agent_session_saved_totals(
 enum LaunchSurfaceMode {
     Embedded { cols: u16, rows: u16 },
     Ghostty,
+}
+
+impl LaunchSurfaceMode {
+    fn session_mode(self) -> SessionMode {
+        match self {
+            Self::Embedded { .. } => SessionMode::TerminalEmbedded,
+            Self::Ghostty => SessionMode::TerminalGhostty,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -8666,6 +8728,7 @@ struct PreparedLaunch {
     agent_kind: AgentKind,
     lane: SessionLane,
     permission_mode: String,
+    saved_permission_mode: String,
     ponytail_mode: PonytailMode,
     claude_subscription_proxy: bool,
     cwd: String,
@@ -8976,7 +9039,7 @@ impl SessionLauncher<'_> {
         let ask_brief_sharing = !subscription_only
             && brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
         let claude_ultracode = self.preferences.claude_ultracode()?;
-        let permission_mode = match req.permission_mode_source {
+        let saved_permission_mode = match req.permission_mode_source {
             PermissionModeSource::Requested(permission_mode) => canonical_permission_mode(
                 permission_mode
                     .as_deref()
@@ -8985,6 +9048,13 @@ impl SessionLauncher<'_> {
             .to_string(),
             PermissionModeSource::Inherited(permission_mode) => permission_mode,
         };
+        let permission_mode = plan_mode::launch_permission(
+            self.storage,
+            req.conversation.id.as_deref(),
+            req.agent_kind,
+            req.surface_mode.session_mode(),
+            &saved_permission_mode,
+        )?;
         let session_proxy = if subscription_only {
             None
         } else {
@@ -9137,6 +9207,7 @@ impl SessionLauncher<'_> {
             agent_kind: req.agent_kind,
             lane: req.lane,
             permission_mode,
+            saved_permission_mode,
             ponytail_mode,
             claude_subscription_proxy,
             cwd: req.cwd,
@@ -9279,7 +9350,7 @@ impl SessionLauncher<'_> {
                                 source,
                                 &TerminalClaudePin {
                                     account_id: account.id.clone().ok_or(PINNED_CLAUDE_UNSAFE)?,
-                                    permission_mode: prepared.permission_mode.clone(),
+                                    permission_mode: prepared.saved_permission_mode.clone(),
                                     subscription_only: prepared.clean_environment,
                                 },
                             )
@@ -9375,10 +9446,7 @@ impl SessionLauncher<'_> {
                 }
             }
         };
-        let session_mode = match surface_mode {
-            LaunchSurfaceMode::Embedded { .. } => SessionMode::TerminalEmbedded,
-            LaunchSurfaceMode::Ghostty => SessionMode::TerminalGhostty,
-        };
+        let session_mode = surface_mode.session_mode();
         let session = match self.manager.register_reserved_external(
             self.app.clone(),
             self.storage,
@@ -9392,6 +9460,7 @@ impl SessionLauncher<'_> {
             prepared.project_id,
             spawned_surface.pid,
             prepared.permission_mode,
+            prepared.saved_permission_mode,
             prepared.session_proxy.take(),
             prepared.previous_session_id.as_deref(),
             prepared.launch_account.as_ref(),
@@ -9826,7 +9895,9 @@ pub async fn agent_terminal_duplicate(
             lane_credential_mode: LaneCredentialMode::Rehydrate {
                 required: source.credentials_rehydrated,
             },
-            permission_mode_source: PermissionModeSource::Inherited(source.permission_mode.clone()),
+            permission_mode_source: PermissionModeSource::Inherited(
+                source.saved_permission_mode.clone(),
+            ),
             cwd: snapshot.cwd,
             project_id: snapshot.project_id,
             conversation: ConversationTag {
@@ -13271,7 +13342,11 @@ mod tests {
             "skip_all",
         ];
         let claude_args = [
-            vec!["--permission-mode", "plan"],
+            vec![
+                "--permission-mode",
+                "plan",
+                "--disallowedTools=ExitPlanMode",
+            ],
             vec!["--permission-mode", "default"],
             vec!["--permission-mode", "auto"],
             vec!["--permission-mode", "acceptEdits"],
@@ -13279,7 +13354,11 @@ mod tests {
             vec!["--dangerously-skip-permissions"],
         ];
         let claude_compatible_args = [
-            vec!["--permission-mode", "plan"],
+            vec![
+                "--permission-mode",
+                "plan",
+                "--disallowedTools=ExitPlanMode",
+            ],
             vec!["--permission-mode", "default"],
             vec!["--permission-mode", "default"],
             vec!["--permission-mode", "acceptEdits"],

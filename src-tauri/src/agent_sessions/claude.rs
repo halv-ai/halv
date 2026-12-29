@@ -711,7 +711,13 @@ impl AgentAdapter for ClaudeAdapter {
 
     fn permission_flags(&self, mode: CanonicalMode) -> Result<PermissionFlags, String> {
         let args = match (self.kind, mode) {
-            (_, CanonicalMode::ReadOnly) => vec!["--permission-mode", "plan"],
+            // An approved plan ends the plan mode of the CLI, while Halv still
+            // shows it. The user leaves Plan mode in Halv.
+            (_, CanonicalMode::ReadOnly) => vec![
+                "--permission-mode",
+                "plan",
+                "--disallowedTools=ExitPlanMode",
+            ],
             (AgentKind::Claude, CanonicalMode::Ask) => vec!["--permission-mode", "default"],
             (AgentKind::Claude, CanonicalMode::OnRequest) => vec!["--permission-mode", "auto"],
             (AgentKind::Grok | AgentKind::Zai, CanonicalMode::Ask | CanonicalMode::OnRequest) => {
@@ -3188,7 +3194,14 @@ mod tests {
     #[test]
     fn gui_and_terminal_use_the_same_permission_arguments() {
         for (mode, expected) in [
-            ("read_only", vec!["--permission-mode", "plan"]),
+            (
+                "read_only",
+                vec![
+                    "--permission-mode",
+                    "plan",
+                    "--disallowedTools=ExitPlanMode",
+                ],
+            ),
             ("ask", vec!["--permission-mode", "default"]),
             ("on_request", vec!["--permission-mode", "auto"]),
             ("on_failure", vec!["--permission-mode", "acceptEdits"]),
@@ -4951,7 +4964,14 @@ mod tests {
             env: vec![("CLAUDE_GOLDEN".to_string(), "fixed".to_string())],
         };
         let permission_modes = [
-            ("read_only", vec!["--permission-mode", "plan"]),
+            (
+                "read_only",
+                vec![
+                    "--permission-mode",
+                    "plan",
+                    "--disallowedTools=ExitPlanMode",
+                ],
+            ),
             ("ask", vec!["--permission-mode", "default"]),
             ("on_request", vec!["--permission-mode", "auto"]),
             ("on_failure", vec!["--permission-mode", "acceptEdits"]),

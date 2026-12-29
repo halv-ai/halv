@@ -449,6 +449,10 @@ fn interactive_launch_spec_with_mcp_args(
 ) -> Result<LaunchSpec, String> {
     // Kimi does not support Ponytail instructions.
     args.extend(permission_flags(AgentKind::Kimi, permission_mode)?.cli_args());
+    // `--prompt` rejects `--plan`, so only the terminal can use it.
+    if canonical_permission_mode(permission_mode)? == CanonicalMode::ReadOnly {
+        args.push(OsString::from("--plan"));
+    }
     if let Some(cli_session_id) = resume_cli_session_id {
         args.push(OsString::from("--resume"));
         args.push(OsString::from(cli_session_id));
@@ -861,6 +865,10 @@ mod tests {
             .expect("Kimi terminal specification should build");
 
             assert!(gui_args.starts_with(&expected));
+            let mut expected = expected;
+            if mode == "read_only" {
+                expected.push(OsString::from("--plan"));
+            }
             let mut terminal_args = terminal.args;
             let agent_index = terminal_args
                 .iter()
@@ -1420,6 +1428,9 @@ mod tests {
                     OsString::from("/golden/agent.md"),
                 ];
                 expected_terminal.extend(expected_flags.clone());
+                if mode == "read_only" {
+                    expected_terminal.push(OsString::from("--plan"));
+                }
                 if let Some(session_id) = resume {
                     expected_terminal
                         .extend([OsString::from("--resume"), OsString::from(session_id)]);

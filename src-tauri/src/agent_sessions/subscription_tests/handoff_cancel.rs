@@ -343,7 +343,7 @@ fn a_stop_reaches_only_its_own_conversation() {
     ));
     assert_claude_interrupt(&transport, 0);
     assert!(manager
-        .steer_conversation_message(&conversation, "Must not reach the destination")
+        .steer_conversation_message(&conversation, "Must not reach the destination", false)
         .is_err());
     transport.connections.lock().unwrap()[0].empty();
     transport.cancel_grace.notify_one();
