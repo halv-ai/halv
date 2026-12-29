@@ -34,6 +34,8 @@ use std::{
 use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 
+#[cfg(any(windows, test))]
+mod cursor_request;
 mod input;
 mod restore_list;
 pub(crate) use restore_list::TerminalRestoreSource;
@@ -3533,6 +3535,16 @@ fn spawn_output_reader(
     mut reader: Box<dyn Read + Send>,
 ) {
     thread::spawn(move || {
+        #[cfg(windows)]
+        let mut reader = {
+            let after_prelude = session.prelude.is_some().then(|| session.snapshot().rows);
+            let start =
+                cursor_request::answer_cursor_request(&mut reader, after_prelude, |answer| {
+                    // This write fails only when the terminal is already closed.
+                    let _ = write_in_process_input(&session, answer);
+                });
+            std::io::Cursor::new(start).chain(reader)
+        };
         let mut buffer = [0_u8; 8192];
         loop {
             match reader.read(&mut buffer) {
@@ -5560,6 +5572,7 @@ mod tests {
         }
     }
 
+    mod cursor_request_tests;
     mod restore_list_tests;
 
     #[cfg(unix)]
