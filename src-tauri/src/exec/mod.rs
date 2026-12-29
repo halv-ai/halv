@@ -4,7 +4,7 @@ mod appimage;
 pub mod apply_patch;
 mod bwrap;
 #[cfg(all(test, windows))]
-mod held_process;
+pub(crate) mod held_process;
 #[cfg(target_os = "linux")]
 mod linux_tree;
 #[cfg(target_os = "macos")]
@@ -3122,18 +3122,24 @@ pub(crate) fn spawn_sandboxed_shell(
     bwrap::harden_command_environment(&mut command);
     crate::process::hide_console(&mut command);
     configure_process_group(&mut command);
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|error| format!("failed to spawn {description}: {error}"))?;
-    match ProcessFamily::attach(&child, Some(tag)) {
-        Ok(family) => Ok((child, family)),
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(format!(
-                "failed to protect the shell process family: {error}"
-            ))
-        }
+    ProcessFamily::attach_or_kill(child, Some(tag))
+        .map_err(|error| format!("failed to protect the shell process family: {error}"))
+}
+
+/// Reaps a command that something killed, and does not wait for its end. The
+/// caller can hold a lock that Stop needs.
+pub(crate) fn reap_killed(child: Child) {
+    let child = Arc::new(Mutex::new(child));
+    let killed = child.clone();
+    let reaper = thread::Builder::new().spawn(move || {
+        let _ = killed.lock().unwrap().wait();
+    });
+    // A system without threads to give can also be why the attach failed.
+    if reaper.is_err() {
+        let _ = wait_after_kill(&mut child.lock().unwrap(), CHILD_KILL_GRACE);
     }
 }
 
@@ -3517,9 +3523,52 @@ fn job_processes(
         .collect()
 }
 
+#[cfg(test)]
+type AttachHook = Box<dyn FnOnce(&Child)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once in the next attach on this thread, which then fails.
+    static FAIL_ATTACH: std::cell::RefCell<Option<AttachHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl ProcessFamily {
     pub(crate) fn for_agent(child: &Child) -> io::Result<Self> {
         Self::attach(child, None)
+    }
+
+    /// Attaches cleanup to a command that has its own process group. If that
+    /// fails, the command dies, and the caller does not wait for its end.
+    pub(crate) fn for_command(child: Child) -> io::Result<(Child, Self)> {
+        Self::attach_or_kill(child, None)
+    }
+
+    fn attach_or_kill(
+        mut child: Child,
+        sandbox_tag: Option<SandboxTag>,
+    ) -> io::Result<(Child, Self)> {
+        match Self::attach(&child, sandbox_tag) {
+            Ok(family) => Ok((child, family)),
+            Err(error) => {
+                // The command can already have children.
+                #[cfg(unix)]
+                // SAFETY: the call takes no pointers. The child is not
+                // reaped, so no other group has its ID.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                reap_killed(child);
+                Err(error)
+            }
+        }
+    }
+
+    /// Makes the next attach on this thread fail after `hook`.
+    #[cfg(test)]
+    pub(crate) fn fail_next_attach(hook: impl FnOnce(&Child) + 'static) {
+        FAIL_ATTACH.set(Some(Box::new(hook)));
     }
 
     /// Attaches cleanup to a spawned child. A `sandbox_tag` marks a
@@ -3528,6 +3577,12 @@ impl ProcessFamily {
     fn attach(child: &Child, sandbox_tag: Option<SandboxTag>) -> io::Result<Self> {
         #[cfg(not(target_os = "macos"))]
         let _ = sandbox_tag;
+
+        #[cfg(test)]
+        if let Some(hook) = FAIL_ATTACH.take() {
+            hook(child);
+            return Err(io::Error::other("the test refused the attach"));
+        }
 
         #[cfg(windows)]
         {
