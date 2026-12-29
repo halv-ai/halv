@@ -2006,6 +2006,8 @@ function App() {
   const draftSavePromisesRef = useRef(
     new Map<string, Promise<ConversationSummary | null>>(),
   );
+  // The text that storage refused last. The saved draft is older.
+  const unsavedDraftsRef = useRef(new Map<string, string>());
   // Draft conversations whose first message is on its way, until the send
   // settles.
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -2388,6 +2390,10 @@ function App() {
         ...(keepConversation ? { keepConversation } : {}),
       });
     });
+    operation.then(
+      () => unsavedDraftsRef.current.delete(conversationId),
+      () => unsavedDraftsRef.current.set(conversationId, value),
+    );
     return trackDraftSave(conversationId, operation, reportChatError);
   }
 
@@ -2511,6 +2517,14 @@ function App() {
     if (pending) {
       return pending;
     }
+    const unsaved = unsavedDraftsRef.current.get(conversationId);
+    if (unsaved !== undefined) {
+      try {
+        return await persistConversationDraft(conversationId, unsaved);
+      } catch {
+        // Storage can refuse a draft that is too long and still accept the message.
+      }
+    }
     return (
       conversationsRef.current.find(
         (conversation) => conversation.id === conversationId,
@@ -2522,6 +2536,7 @@ function App() {
     if (conversationId) {
       draftsByConversationRef.current.set(conversationId, "");
       draftAttachmentsByConversationRef.current.set(conversationId, []);
+      if (unsavedDraftsRef.current.has(conversationId)) scheduleConversationDraftSave(conversationId, "");
     }
     if (currentConversationIdRef.current !== conversationId) {
       return;
@@ -9516,6 +9531,8 @@ function App() {
     const receipt = holdForSend({
       clear() {
         if (!options.clearComposerDraft) return;
+        // The saved draft stays until storage has the message.
+        if (startingConversationId) unsavedDraftsRef.current.delete(startingConversationId);
         clearComposerDraftLocally(startingConversationId);
         if (submittedReferences.length > 0 && currentConversationIdRef.current === startingConversationId) {
           setReferenceIds([]);
@@ -9559,12 +9576,17 @@ function App() {
         queueUnsentMessage(id, conversationId);
         if (!options.clearComposerDraft) return;
         // With the message in the saved queue, a restart must not show it as a draft too.
-        void heldQueueWriter.flush(conversationId).then((saved) => {
-          // Newer text has its own save. The next Send would wait for a second one.
-          if (!saved || deletedConversationIdsRef.current.has(conversationId) ||
-              draftsByConversationRef.current.get(conversationId)) return;
-          scheduleConversationDraftSave(conversationId, "");
-        });
+        void heldQueueWriter.flush(conversationId).then(async (saved) => {
+          if (!saved || deletedConversationIdsRef.current.has(conversationId)) return;
+          if (!draftsByConversationRef.current.get(conversationId)) {
+            scheduleConversationDraftSave(conversationId, "");
+            return;
+          }
+          // Newer text has its own save. The next Send would wait for a second one, so repeat only a refused save.
+          await draftSavePromisesRef.current.get(conversationId)?.catch(() => undefined);
+          if (!unsavedDraftsRef.current.has(conversationId) || deletedConversationIdsRef.current.has(conversationId)) return;
+          await flushConversationDraft(conversationId);
+        }).catch(() => undefined);
       },
     });
     const requestSessionMode = handoff || subscriptionOnly

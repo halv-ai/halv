@@ -116,7 +116,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const workspace = { result: Promise.resolve(null) };
   const scope = {
     window: { setTimeout, clearTimeout, crypto }, draftRef: { current: "" },
-    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() },
+    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Map() },
     chatRoutePublications: { current: new Map() }, captureChatError: () => noOp,
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
     activeRewind: () => false, conversationRewindsRef: { current: new Map() },
@@ -1871,6 +1871,100 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     assert.deepEqual(sent(), ["NEXT", "LATER", "AFTER"]);
     assert.deepEqual(database().rows, []);
   });
+
+  /** Another program holds the database until storage refuses FIRST. The user types NEXT while FIRST waits. */
+  async function refusedByLock(t: test.TestContext, messageCount: number) {
+    const database = sqliteProfile(t);
+    const { app: live, flush } = busyWorkspace(t, messageCount, [], database);
+    const lock = { draft: true, endsWithQueueSave: false, queue: deferred<void>() };
+    const draftSaves: string[] = [];
+    const { setConversationDraft, setHeldQueue } = live.storage;
+    live.setDraft("FIRST");
+    await live.flushConversationDraft("a");
+    assert.equal(database().draft, "FIRST");
+    live.storage.setConversationDraft = (change) => {
+      draftSaves.push(change.draft);
+      return lock.draft ? Promise.reject(new Error("database is locked")) : setConversationDraft(change);
+    };
+    live.storage.setHeldQueue = async (change) => {
+      await lock.queue.promise;
+      await setHeldQueue(change);
+      if (lock.endsWithQueueSave) lock.draft = false;
+    };
+    live.submitComposer();
+    await setImmediate();
+    live.setDraft("NEXT");
+    /** The typing timer saves the text. */
+    const typed = () => delay(320);
+    const refuse = async () => {
+      live.calls[0].result.reject(new Error("database is locked"));
+      await setImmediate();
+    };
+    const release = async () => {
+      lock.queue.resolve();
+      await flush();
+    };
+    const sendAll = async () => {
+      live.submitComposer();
+      await flush();
+      for (const index of [1, 2]) {
+        assert.equal(live.calls.length, index + 1);
+        database({ commit: live.calls[index] });
+        live.calls[index].result.resolve({ conversationId: "a" });
+        await flush();
+      }
+      assert.deepEqual(live.calls.map((call) => call.text), ["FIRST", "FIRST", "NEXT"], "each message goes out once, in order");
+      assert.deepEqual(database().rows, []);
+      assert.equal(database().draft, "");
+      const fresh = await restartQueue(database);
+      assert.equal(fresh.scope.draftRef.current, "");
+      assert.deepEqual(fresh.queuedRef.current, []);
+    };
+    return { database, live, lock, draftSaves, typed, refuse, release, sendAll };
+  }
+
+  for (const [conversation, messageCount] of [["a new", 0], ["an ongoing", 2]] as const) {
+    for (const { end, saves } of [
+      { end: "before", saves: ["NEXT", "NEXT", "NEXT"] },
+      { end: "during", saves: ["NEXT", "NEXT", "NEXT", ""] },
+    ]) {
+      test(`a lock that ends ${end} the next Send does not bring a delivered message back in ${conversation} conversation`, async (t) => {
+        const { database, lock, draftSaves, typed, refuse, release, sendAll } = await refusedByLock(t, messageCount);
+        await typed();
+        await refuse();
+        assert.equal(database().draft, "FIRST");
+        await release();
+        assert.deepEqual(savedTexts(database), ["FIRST"]);
+        if (end === "before") lock.draft = false;
+        else lock.endsWithQueueSave = true;
+        await sendAll();
+        assert.deepEqual(draftSaves, saves, "typing, the refusal and Send each save once");
+      });
+    }
+
+    test(`the text typed in ${conversation} conversation while the database is locked is there after a restart`, async (t) => {
+      const { database, live, lock, typed, refuse, release, sendAll } = await refusedByLock(t, messageCount);
+      await typed();
+      await refuse();
+      lock.draft = false;
+      await release();
+      const fresh = await restartQueue(database);
+      assert.equal(fresh.scope.draftRef.current, "NEXT");
+      assert.deepEqual(fresh.queuedRef.current.map((item) => item.text), ["FIRST"]);
+      assert.equal(live.scope.draftRef.current, "NEXT");
+      await sendAll();
+    });
+
+    test(`the next Send in ${conversation} conversation does not save again the text that typing saved`, async (t) => {
+      const { lock, draftSaves, typed, refuse, release, sendAll } = await refusedByLock(t, messageCount);
+      lock.draft = false;
+      await typed();
+      await refuse();
+      await release();
+      await sendAll();
+      assert.deepEqual(draftSaves, ["NEXT"]);
+    });
+  }
 
   for (const committed of [false, true]) {
     test(`SQLite keeps an ordinary NEXT ${committed ? "out of" : "in"} the queue when the app restarts ${committed ? "after" : "before"} it commits`, async (t) => {

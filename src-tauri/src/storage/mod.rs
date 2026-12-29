@@ -2589,7 +2589,9 @@ impl Storage {
         let title = title_from_message(draft);
         let now = now_string();
         let mut connection = self.connection.lock().expect("storage lock poisoned");
-        let transaction = connection.transaction()?;
+        // A transaction that reads first does not wait for the lock when it starts to write.
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let (stored_draft_only, message_count, goal): (i64, i64, Option<String>) = transaction
             .query_row(
                 "SELECT draft_only,
@@ -14915,6 +14917,26 @@ mod tests {
         assert!(send("next").is_err());
         assert_eq!(storage.get_messages(&worktree).unwrap().len(), 1);
         assert!(storage.get_messages(&first).unwrap().is_empty());
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_draft_save_waits_for_another_writer() {
+        let path = test_db_path("draft-lock");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            writer.execute_batch("COMMIT").unwrap();
+        });
+        let saved = storage.set_conversation_draft(&id, "NEXT", false);
+        release.join().unwrap();
+        assert_eq!(saved.unwrap().unwrap().draft, "NEXT");
         drop(storage);
         let _ = fs::remove_file(path);
     }

@@ -106,7 +106,7 @@ test("restarting during rewind recovers even a draft typed just before the click
     currentConversationIdRef: { current: stored.id }, draftRef,
     draftsByConversationRef: { current: new Map() }, conversationRewindsRef: { current: new Map() },
     heldQueueWriter: { savingDraft: new Map() },
-    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() },
+    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Map() },
     conversationsRef: { current: [stored] }, window: { setTimeout, clearTimeout },
     persistConversationDraft: async (id: string, value: string) => {
       assert.equal(id, stored.id);
