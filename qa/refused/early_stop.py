@@ -220,6 +220,47 @@ def matrix(h):
             for ms in (0, 60, 150): guard(h, one, kind, ms)
 
 
+def live(h):
+    """The CLI processes that run now. The app refuses a new session when 32 are active."""
+    out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines()[1:]
+    return [l.strip()[:160] for l in out if h.a.home + "/.qa/bin/" + CLI in l and "--version" not in l and " status" not in l]
+
+
+def matrix_rest(h):
+    """The cases that the matrix lost to the limit of 32 sessions. The app opens again first, so each group starts from no session."""
+    for kind, times in (("new", (60, 150)), ("ongoing", (0, 60, 150))):
+        h.a.quit(); h.start(); h.a.until(lambda: h.js("return !!q.box()"), 20, "composer"); time.sleep(2)
+        rows = h.a.db("select count(*) from conversations")[0][0]
+        for n in range(2):
+            for ms in times: guard(h, one, kind, ms)
+        made = h.a.db("select count(*) from conversations")[0][0] - rows; procs = live(h); refused = "agent sessions can run at once" in h.a.text()
+        check("%s: far from the limit of 32 sessions" % kind, 0 < len(procs) < 32 and made < 20 and not refused, {"conversations_since_start": made, "cli_processes": len(procs), "sample": procs[:2]})
+
+
+def stop_waiting(h):
+    """SQLite is busy: Send, then a second message to the queue, then Escape. The app shows a queue row only after it is saved, so the second one is still on its way."""
+    a = h.a
+    for kind in ("new", "ongoing"):
+        m, q, n = tok("g", "s"), tok("i", "s"), tok("j", "p"); name = "Stop before the prompt with a second message on its way, " + kind
+        restarted(h) if kind == "ongoing" else h.new()
+        h.fill("first " + m, clear=True); time.sleep(.5); x11_focus(h); armed = h.arm("l!=='Send message'"); c = lock_db(a); t0 = time.time()
+        try:
+            x11.key(RETURN); h.seen(armed); x11.type("queued " + q); time.sleep(.2); x11.key(RETURN); time.sleep(.5); x11.key(ESCAPE)
+            a.until(lambda: h.js("return q.log.some(e=>e.ev==='keydown'&&e.key==='Escape')"), 1.5, "Escape in the page"); time.sleep(.3)
+        finally: held = time.time() - t0; c.execute("rollback"); c.close()
+        time.sleep(7); wm, u = h.where(m); wq, _ = h.where(q); a.shot(m); d = {"lock_s": round(held, 2), "first": wm, "second": wq, "ui": u}
+        once = lambda w: w["composer"] + max(w["queue_ui"], w["queue_db"]) == 1 and not w["cli"] and not w["history"]
+        check(name + ": the lock was shorter than the 5 s of the app", held < 4.5, d)
+        check(name + ": the stopped message is there once and the CLI did not get it", once(wm), d)
+        check(name + ": the second message is there once and the CLI did not get it", once(wq), d)
+        if not u["box"]: h.fill("go on " + n)
+        time.sleep(.3); x11_focus(h); x11.key(RETURN)
+        try: a.until(lambda: h.events(m, "completed") and h.events(q, "completed"), 60, "both answers"); h.idle()
+        except AssertionError as e: say(str(e)[:200])
+        time.sleep(1.5); f = {x: h.where(x)[0] for x in (m, q)}; a.shot(m + "-sent"); order = [e["token"] for e in h.events(None, "prompt") if e["token"] in (m, q, n)]
+        check(name + ": after the next Send each message reached the CLI once", all(v["cli"] == 1 and v["history"] == 1 and not v["composer"] and not v["queue_db"] for v in f.values()), {"order": order, "places": f, "ui": h.ui()})
+
+
 def extras(h):
     title = h.a.db("select title from conversations where title like '%hello%' limit 1")[0][0]; say("reference title", title)
     for n in range(2 if not CONTROL else 1):
@@ -379,11 +420,11 @@ if __name__ == "__main__":
         h = profile(); w = tok("h", "p"); h.new() if not h.js("return !!q.box()") else None
         a = h.a; say("project of the composer:", h.js("return document.querySelector('.chat-composer__project')?.innerText??null")); h.fill("hello " + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); a.shot("warm-up")
         say("conversations", a.db("select id,title,project_id from conversations"))
-        plan = [matrix, extras, typed, after_prompt, reopen, queued]
+        plan = [matrix, extras, typed, after_prompt, reopen, queued] + [f for f in (matrix_rest, stop_waiting) if f.__name__ in ONLY]
         for fn in plan:
             if ONLY and fn.__name__ not in ONLY: continue
             say("=====", fn.__name__)
-            guard(h, fn) if fn in (after_prompt, reopen) else fn(h)
+            guard(h, fn) if fn in (after_prompt, reopen, stop_waiting) else fn(h)
         check("integrity_check", a.db("pragma integrity_check") == [("ok",)])
     except Exception:
         say("ERROR", traceback.format_exc()); RESULTS.append(("the run finished", False)); subprocess.run(["import", "-window", "root", OUT + "/error.png"])

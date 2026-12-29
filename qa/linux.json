@@ -1,21 +1,21 @@
 {
 "include": [
 {
-"name": "held-reopen",
-"dir": "held",
-"script": "reopen.py",
+"name": "early-claude-rest",
+"dir": "refused",
+"script": "early_stop.py",
 "build": "head",
-"only": "",
-"cli": "",
+"only": "matrix_rest,stop_waiting",
+"cli": "claude",
 "suite": ""
 },
 {
-"name": "held-reopen",
-"dir": "held",
-"script": "reopen.py",
-"build": "old",
-"only": "",
-"cli": "",
+"name": "early-codex-rest",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"only": "matrix_rest",
+"cli": "codex",
 "suite": ""
 }
 ]
