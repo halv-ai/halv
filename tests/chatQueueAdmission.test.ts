@@ -770,8 +770,12 @@ function busyWorkspace(t: test.TestContext, messageCount: number, items: QueuedM
 /** Send while the draft save waits for a locked database. `saved.draft` is the draft that storage has. */
 async function sendDuringDraftSave(t: test.TestContext, messageCount: number) {
   const saved = { draft: "", keptConversation: false };
-  const database: ReturnType<typeof sqliteProfile> = () => ({ draft: saved.draft, draftRevision: 0, drafts: {}, rows: [] });
-  const { app: opened, handlers } = busyWorkspace(t, messageCount, [], database);
+  let rows: StorageState["rows"] = [];
+  const database: ReturnType<typeof sqliteProfile> = ({ change }: { change?: HeldQueueWrite } = {}) => {
+    if (change) rows = change.queue === null ? [] : [{ conversationId: change.conversationId, queue: change.queue }];
+    return { draft: saved.draft, draftRevision: 0, drafts: {}, rows };
+  };
+  const { app: opened, handlers, saved: savedQueue } = busyWorkspace(t, messageCount, [], database);
   const app = { ...opened, ...handlers };
   const lock = { over: deferred<void>() };
   app.storage.setConversationDraft = async ({ draft, keepConversation }: { draft: string; keepConversation?: boolean }) => {
@@ -790,7 +794,7 @@ async function sendDuringDraftSave(t: test.TestContext, messageCount: number) {
     for (let turn = 0; turn < 3; turn += 1) await setImmediate();
   };
   return {
-    app, saved, lock,
+    app, saved, savedQueue, lock,
     sent: () => app.calls.map((call) => call.text),
     unlock: () => settle(() => lock.over.resolve()),
     refuse: () => settle(() => {
@@ -801,6 +805,8 @@ async function sendDuringDraftSave(t: test.TestContext, messageCount: number) {
     /** Storage clears the saved draft in the transaction that inserts the message. */
     store: () => { saved.draft = ""; },
     finish: () => settle(() => app.calls[0].result.resolve({ conversationId: "a" })),
+    /** Storage refuses the message before it has it. */
+    fail: () => settle(() => app.calls[0].result.reject(new Error("database is locked"))),
   };
 }
 
@@ -850,6 +856,31 @@ for (const [conversation, messageCount] of [["a new", 0], ["an ongoing", 2]] as 
     await delay(320);
     assert.deepEqual(sent(), ["FIRST"]);
     assert.deepEqual([app.scope.draftRef.current, saved.draft], ["", ""]);
+  });
+
+  test(`text typed and erased in ${conversation} conversation during the wait stays saved when storage refuses the message`, async (t) => {
+    const { app, saved, sent, unlock, fail } = await sendDuringDraftSave(t, messageCount);
+    app.setDraft("FIRST MORE");
+    app.setDraft("FIRST");
+    await unlock();
+    await fail();
+    await delay(320);
+    assert.deepEqual(sent(), ["FIRST"]);
+    assert.deepEqual([app.scope.draftRef.current, saved.draft], ["FIRST", "FIRST"]);
+    assert.deepEqual(app.queuedRef.current, []);
+  });
+
+  test(`a message refused in ${conversation} conversation after the wait is saved in the queue, and later text stays a draft`, async (t) => {
+    const { app, saved, savedQueue, sent, unlock, fail } = await sendDuringDraftSave(t, messageCount);
+    app.setDraft("FIRST MORE");
+    await unlock();
+    await fail();
+    await delay(320);
+    assert.deepEqual(sent(), ["FIRST"]);
+    assert.deepEqual(app.queuedRef.current.map((item) => item.text), ["FIRST"]);
+    assert.equal(app.scope.heldQueueStateRef.current.held.has("a"), true);
+    assert.deepEqual(await savedQueue(), ["FIRST"]);
+    assert.deepEqual([app.scope.draftRef.current, saved.draft], ["MORE", "MORE"]);
   });
 }
 
