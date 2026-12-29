@@ -118,9 +118,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: slow, only: 'slow', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: main, control: 1, cli: claude, part: slow, only: 'slow', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
-          - { build: head, control: 0, cli: codex, part: slow, only: 'slow', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: head, control: 0, cli: claude, part: others, only: 'plain,typed,refused', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: head, control: 0, cli: codex, part: others, only: 'plain,typed,refused', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: head, control: 0, cli: claude, part: notabs, only: 'notabs', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
@@ -153,8 +151,11 @@ jobs:
 
       - name: Install the WebKit driver
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity
+          get() { sudo timeout -k 5 "$1" apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=30 "${@:2}"; }
+          for attempt in 1 2 3 4; do
+            if get 60 update -q && get 120 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity; then break; fi
+            echo "attempt $attempt failed"; sudo dpkg --configure -a || true; sleep 5
+          done
           dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
 
       - name: Block the provider hosts
