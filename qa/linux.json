@@ -4,9 +4,49 @@
 "name": "appimage-chat",
 "dir": "appimage-chat",
 "script": "-",
-"build": "old",
+"build": "head",
 "pkg": "AppImage",
 "only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "upgrade",
+"dir": "update",
+"script": "upgrade.py",
+"build": "head",
+"pkg": "deb",
+"only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "upgrade-appimage",
+"dir": "update",
+"script": "upgrade.py",
+"build": "head",
+"pkg": "AppImage",
+"only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "carry",
+"dir": "plan",
+"script": "more.py",
+"build": "head",
+"pkg": "deb",
+"only": "carry",
+"cli": "",
+"suite": ""
+},
+{
+"name": "carry",
+"dir": "plan",
+"script": "more.py",
+"build": "old",
+"pkg": "deb",
+"only": "carry",
 "cli": "",
 "suite": ""
 },
@@ -14,9 +54,29 @@
 "name": "carry-appimage",
 "dir": "plan",
 "script": "more.py",
-"build": "old",
+"build": "head",
 "pkg": "AppImage",
 "only": "carry",
+"cli": "",
+"suite": ""
+},
+{
+"name": "basic",
+"dir": "update",
+"script": "basic.py",
+"build": "head",
+"pkg": "deb",
+"only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "basic-appimage",
+"dir": "update",
+"script": "basic.py",
+"build": "head",
+"pkg": "AppImage",
+"only": "",
 "cli": "",
 "suite": ""
 },
@@ -24,20 +84,240 @@
 "name": "second-launch",
 "dir": "banner",
 "script": "second.py",
-"build": "old",
+"build": "head",
 "pkg": "deb",
 "only": "",
 "cli": "",
 "suite": "dunst"
 },
 {
-"name": "retry-refused",
+"name": "second-launch-appimage",
+"dir": "banner",
+"script": "second.py",
+"build": "head",
+"pkg": "AppImage",
+"only": "",
+"cli": "",
+"suite": "dunst"
+},
+{
+"name": "banner-dunst",
+"dir": "banner",
+"script": "notify.py",
+"build": "head",
+"pkg": "deb",
+"only": "",
+"cli": "",
+"suite": "dunst"
+},
+{
+"name": "banner-gnome",
+"dir": "banner",
+"script": "notify.py",
+"build": "head",
+"pkg": "deb",
+"only": "",
+"cli": "",
+"suite": "gnome"
+},
+{
+"name": "banner-dunst-appimage",
+"dir": "banner",
+"script": "notify.py",
+"build": "head",
+"pkg": "AppImage",
+"only": "",
+"cli": "",
+"suite": "dunst"
+},
+{
+"name": "retry",
+"dir": "plan",
+"script": "more.py",
+"build": "head",
+"pkg": "deb",
+"only": "retry",
+"cli": "",
+"suite": ""
+},
+{
+"name": "retry",
 "dir": "plan",
 "script": "more.py",
 "build": "old",
 "pkg": "deb",
+"only": "retry",
+"cli": "",
+"suite": ""
+},
+{
+"name": "retry-refused",
+"dir": "plan",
+"script": "more.py",
+"build": "head",
+"pkg": "deb",
 "only": "refused",
 "cli": "",
+"suite": ""
+},
+{
+"name": "refused-claude-view-stoptime",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "view,stoptime",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "refused-claude-accepted-switch",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "accepted,switch",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "refused-claude-queue-typed",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "queue,typed",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "refused-claude-stop-stopswitch",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "stop,stopswitch",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "refused-claude-worktree",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "worktree",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "early-claude-matrix_rest",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "matrix_rest",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "early-claude-queued-typed",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "queued,typed",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "early-claude-after_prompt-reopen",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "after_prompt,reopen",
+"cli": "claude",
+"suite": ""
+},
+{
+"name": "refused-codex-view-stoptime",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "view,stoptime",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "refused-codex-accepted-switch",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "accepted,switch",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "refused-codex-queue-typed",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "queue,typed",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "refused-codex-stop-stopswitch",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "stop,stopswitch",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "refused-codex-worktree",
+"dir": "refused",
+"script": "refused_send.py",
+"build": "head",
+"pkg": "deb",
+"only": "worktree",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "early-codex-matrix_rest",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "matrix_rest",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "early-codex-queued-typed",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "queued,typed",
+"cli": "codex",
+"suite": ""
+},
+{
+"name": "early-codex-after_prompt-reopen",
+"dir": "refused",
+"script": "early_stop.py",
+"build": "head",
+"pkg": "deb",
+"only": "after_prompt,reopen",
+"cli": "codex",
 "suite": ""
 }
 ]
