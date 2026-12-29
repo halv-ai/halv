@@ -3,7 +3,7 @@ import json, sys
 from pathlib import Path
 from PIL import Image, ImageChops
 pr, main = map(Path, sys.argv[1:3])
-names = lambda d: {p.name for p in (d / "shots").glob("*.png")}
+names = lambda d: {p.name for p in (d / "shots").glob("*.png") if not p.name.startswith("FAIL-")}
 a, b = names(pr), names(main)
 bad = sorted(a ^ b)
 for n in bad: print("ONLY ON ONE SIDE", n)

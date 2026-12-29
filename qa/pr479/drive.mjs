@@ -8,6 +8,7 @@ mkdirSync(`${Q}/shots`, { recursive: true });
 const side = process.argv[2];
 const { chromium, expect } = createRequire(W + "/package.json")("@playwright/test");
 const browser = await chromium.launch();
+const judge = await browser.newPage();
 const out = [], errors = [], snaps = {};
 const OLD = "https://old.example/", NEW = "https://new.example/", BAD = "https://down.example/";
 const ends = { finish: "finishes", fail: "fails" };
@@ -49,6 +50,8 @@ async function open(mode, { theme = "dark", vp = { width: 1280, height: 800 }, h
   const name = `workspace-tabs-${theme}`;
   await page.goto(`${base}/ux-audit.html?state=${name}&ghostty=off`);
   await expect(page.locator("html")).toHaveAttribute("data-visual-ready", name, { timeout: 60000 });
+  // The pulse of the loading bar moves it to its own layer at random moments, which redraws the edge of the focus ring.
+  await page.addStyleTag({ content: ".animate-pulse { animation: none !important; }" });
   await fakeBackend(page);
   if (holdState) await page.evaluate(() => { window.fb.holdState = true; });
   if (mode === "keep") await page.addScriptTag({ type: "module", url: "/tests/visual/qaPr479Probe.tsx" });
@@ -89,15 +92,27 @@ async function shot(x, name) {
   snaps[name] = await look(x);
   return x.page.screenshot({ path: `${Q}/shots/${name}.png`, animations: "disabled" });
 }
-/** The late result must leave the text and every pixel as they were. */
+/** The late result must leave the text and every pixel as they were. A channel may round by 1 of 255. */
 async function same(x, name, act) {
-  // Only the panel: the border of a composer button changes by one pixel on its own, on main too.
-  const pixels = async (when) => { await shot(x, `${name}-${when}`); return x.panel.screenshot({ animations: "disabled" }); };
-  const a = await pixels("before"), la = snaps[`${name}-before`];
+  const a = await shot(x, `${name}-before`), la = snaps[`${name}-before`];
   await act();
-  const b = await pixels("after"), lb = snaps[`${name}-after`];
+  const b = await shot(x, `${name}-after`), lb = snaps[`${name}-after`];
   expect(lb).toEqual(la);
-  if (!a.equals(b)) throw new Error("the text is the same but the pixels changed");
+  const d = await judge.evaluate(async (pngs) => {
+    const [p, q] = await Promise.all(pngs.map(async (png) => {
+      const i = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0);
+      return c.getImageData(0, 0, i.width, i.height);
+    }));
+    if (p.width !== q.width || p.height !== q.height) return { size: true };
+    const found = []; let count = 0;
+    for (let i = 0; i < p.data.length; i += 4) {
+      const most = Math.max(...[0, 1, 2].map((k) => Math.abs(p.data[i + k] - q.data[i + k])));
+      if (most > 1 && ++count <= 5) found.push([(i / 4) % p.width, Math.floor(i / 4 / p.width), most]);
+    }
+    return { count, found };
+  }, [a.toString("base64"), b.toString("base64")]);
+  if (d.size || d.count) throw new Error(`the text is the same but the pixels changed: ${JSON.stringify(d)}`);
 }
 async function step(name, opts, fn) {
   let x;
