@@ -7,6 +7,8 @@ mod bwrap;
 pub(crate) mod held_process;
 #[cfg(target_os = "linux")]
 mod linux_tree;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod mount_paths;
 #[cfg(target_os = "macos")]
 mod process_tree;
 mod protected_names;
@@ -2857,19 +2859,15 @@ fn sandboxed_rtk_rewrite_process(
     workspace_roots: &WorkspaceRoots,
     database_path: &Path,
 ) -> Option<Command> {
-    let protected_paths = protected_root_paths(workspace_roots);
-    let mut command = Command::new(bwrap::BWRAP_PATH);
-    command
-        .args(bwrap::bubblewrap_args(
-            sandbox_mode,
-            workspace_roots,
-            &protected_paths,
-            database_path.parent(),
-        ))
-        .arg(binary)
-        .arg("rewrite")
-        .arg(original_command);
-    bwrap::harden_command_environment(&mut command);
+    let mut command = bwrap::launcher(
+        sandbox_mode,
+        workspace_roots,
+        &protected_root_paths(workspace_roots),
+        database_path.parent(),
+        None,
+    )
+    .ok()?;
+    command.arg(binary).arg("rewrite").arg(original_command);
     Some(command)
 }
 
@@ -3179,20 +3177,18 @@ fn sandboxed_shell_command(
     shared_rtk_database: Option<&Path>,
     _sandbox_tag: &SandboxTag,
 ) -> Result<(String, Command), ExecError> {
-    let protected_paths = protected_root_paths(workspace_roots);
-    let shared_rtk_state_dir = shared_rtk_database.and_then(Path::parent);
-    let mut command = Command::new(bwrap::BWRAP_PATH);
+    let mut command = bwrap::launcher(
+        sandbox_mode,
+        workspace_roots,
+        &protected_root_paths(workspace_roots),
+        shared_rtk_database.and_then(Path::parent),
+        None,
+    )
+    .map_err(ExecError::Spawn)?;
     command
-        .args(bwrap::bubblewrap_args(
-            sandbox_mode,
-            workspace_roots,
-            &protected_paths,
-            shared_rtk_state_dir,
-        ))
         .arg(BASH_PATH)
         .arg(if plan.login { "-lc" } else { "-c" })
         .arg(&plan.command);
-    bwrap::harden_command_environment(&mut command);
     Ok((format!("sandboxed shell `{}`", bwrap::BWRAP_PATH), command))
 }
 
@@ -4468,20 +4464,13 @@ fn read_only_sandbox_launcher(_directory: Option<&Path>) -> Result<Command, Stri
 
 #[cfg(target_os = "linux")]
 fn read_only_sandbox_launcher(directory: Option<&Path>) -> Result<Command, String> {
-    let mut launcher = Command::new(bwrap::BWRAP_PATH);
-    launcher.args(bwrap::bubblewrap_args(
+    bwrap::launcher(
         SandboxMode::ReadOnly,
         &WorkspaceRoots::new(Vec::new()),
         &[],
         None,
-    ));
-    // The read-only policy puts empty file systems on /tmp, /var/tmp, and
-    // /run. Bind the working directory again, read-only, because it can be
-    // below one of them.
-    if let Some(directory) = directory.filter(|directory| directory.is_absolute()) {
-        launcher.arg("--ro-bind").arg(directory).arg(directory);
-    }
-    Ok(launcher)
+        directory,
+    )
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -5950,6 +5939,70 @@ mod tests {
         assert!(arg_triplet_index(&args, "--bind", &state, &state).is_some());
         assert!(arg_triplet_index(&args, "--bind", "/tmp", "/tmp").is_none());
         let _ = std::fs::remove_dir_all(state_dir);
+    }
+
+    /// Whether the arguments end with the covers of `run` and `old`. A host
+    /// that mounts the disk twice has one more cover for each other path.
+    #[cfg(unix)]
+    fn ends_with_covers(args: &[String], run: &Path, old: &Path) -> bool {
+        let same_name =
+            |path: &str, expected: &Path| Path::new(path).file_name() == expected.file_name();
+        let (run_text, old_text) = (run.to_string_lossy(), old.to_string_lossy());
+        let Some(start) = args
+            .windows(2)
+            .position(|pair| pair[0] == "--tmpfs" && pair[1] == run_text)
+        else {
+            return false;
+        };
+        let mut rest = &args[start..];
+        let mut old_is_covered = false;
+        while !rest.is_empty() {
+            rest = match rest {
+                [option, path, rest @ ..] if option == "--tmpfs" && same_name(path, run) => rest,
+                [option, null, path, rest @ ..]
+                    if option == "--ro-bind" && null == "/dev/null" && same_name(path, old) =>
+                {
+                    old_is_covered |= *path == old_text;
+                    rest
+                }
+                _ => return false,
+            };
+        }
+        old_is_covered
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sandbox_launcher_hides_the_app_sockets_after_every_other_mount() {
+        let app_data = crate::test_env::app_data_directory();
+        let home = crate::test_env::home_directory();
+        let old = crate::app_sockets::old_supervisor(&app_data, false);
+        let _old = crate::test_env::bind_socket(&old);
+        let run = app_data.join("run");
+        let roots = WorkspaceRoots::new(vec![home.clone(), run.clone()]);
+        for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
+            for directory in [None, Some(home.as_path())] {
+                let launcher = bwrap::launcher(mode, &roots, &[], Some(&home), directory).unwrap();
+                let args = launcher
+                    .get_args()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>();
+                assert!(
+                    ends_with_covers(&args, &run, &old),
+                    "{mode:?} {directory:?} {args:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn there_is_no_sandbox_launcher_when_the_app_sockets_cannot_be_hidden() {
+        let app_data = crate::test_env::app_data_directory();
+        std::fs::write(app_data.join("run"), "not a folder").unwrap();
+        let roots = WorkspaceRoots::new(Vec::new());
+        let error = bwrap::launcher(SandboxMode::ReadOnly, &roots, &[], None, None).unwrap_err();
+        assert!(error.contains("command not run"), "{error}");
     }
 
     #[test]
@@ -9055,6 +9108,7 @@ mod tests {
                 crate::test_env::write_executable(&program, "#!/bin/sh\necho halv\n");
             }
             std::fs::create_dir_all(app_data.join("worktrees/feature")).unwrap();
+            crate::app_sockets::create_folder(&app_data).unwrap();
             Self { home, app_data }
         }
 
@@ -9234,6 +9288,412 @@ mod tests {
                 ],
             );
         }
+    }
+
+    /// Connects to each app socket until the stop file exists. A socket path
+    /// has a length limit, so the script connects from the folder.
+    #[cfg(target_os = "linux")]
+    const SOCKET_PROBE: &str = r#"
+import os, socket, sys, time
+stop, end = sys.argv[1], time.time() + 8
+print("ready", flush=True)
+done = False
+while not done:
+    done = os.path.exists(stop) or time.time() > end
+    for folder in sys.argv[2:]:
+        for name in os.environ["NAMES"].split():
+            try:
+                os.chdir(folder)
+                socket.socket(socket.AF_UNIX).connect(name)
+                print("connected", name, "in", folder, flush=True)
+            except OSError:
+                pass
+    time.sleep(0.02)
+"#;
+
+    #[cfg(target_os = "linux")]
+    #[derive(Clone, Copy, Debug)]
+    enum Listening {
+        BeforeTheCommand,
+        AfterTheCommandStarts,
+        AgainDuringTheCommand,
+    }
+
+    #[cfg(target_os = "linux")]
+    struct SocketProbe {
+        project: HomeProject,
+        stop: PathBuf,
+        command: String,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl SocketProbe {
+        fn new(link: Option<(&str, &str)>) -> Self {
+            let project = HomeProject::with_link(link);
+            let stop = project.home.join("code/stop");
+            let command = format!(
+                "NAMES=\"{}\" python3 -c {} {} {} {}",
+                "term.sock term-dev.sock cli.sock cli-dev.sock supervisor.sock supervisor-dev.sock",
+                shell_single_quote(SOCKET_PROBE),
+                shell_quote(&stop),
+                shell_quote(&project.app_data.join("run")),
+                shell_quote(&project.app_data),
+            );
+            Self {
+                project,
+                stop,
+                command,
+            }
+        }
+
+        /// Also connects through `view`, a second mount of the root.
+        fn also_through(mut self, view: &Path) -> Self {
+            for folder in [
+                self.project.app_data.join("run"),
+                self.project.app_data.clone(),
+            ] {
+                let folder = view.join(folder.strip_prefix("/").unwrap());
+                self.command += &format!(" {}", shell_quote(&folder));
+            }
+            self
+        }
+
+        fn sockets_in_folder(&self) -> Vec<PathBuf> {
+            [false, true]
+                .into_iter()
+                .flat_map(|debug| {
+                    [
+                        crate::app_sockets::supervisor(&self.project.app_data, debug),
+                        crate::app_sockets::cli(&self.project.app_data, debug),
+                    ]
+                })
+                .collect()
+        }
+
+        /// Runs `command` while the sockets listen. Returns its result and the
+        /// number of connections that the listeners got.
+        fn run(
+            &self,
+            command: &str,
+            mode: SandboxMode,
+            roots: &[&Path],
+            sockets: &[PathBuf],
+            listening: Listening,
+        ) -> (ExecResult, usize) {
+            fn bind(sockets: &[PathBuf]) -> Vec<std::os::unix::net::UnixListener> {
+                sockets
+                    .iter()
+                    .map(|socket| {
+                        let _ = std::fs::remove_file(socket);
+                        crate::test_env::bind_socket(socket)
+                    })
+                    .collect()
+            }
+
+            let _ = std::fs::remove_file(&self.stop);
+            let before = match listening {
+                Listening::AfterTheCommandStarts => Vec::new(),
+                _ => bind(sockets),
+            };
+            let (ready, is_ready) = std::sync::mpsc::channel();
+            let plan = ExecPlan {
+                command: command.to_string(),
+                cwd: roots[0].to_path_buf(),
+                timeout_ms: 20_000,
+                login: false,
+                rtk_binary: None,
+                rtk_database_path: rtk_database_path(),
+            };
+            std::thread::scope(|scope| {
+                let host = scope.spawn(|| {
+                    let is_ready = is_ready;
+                    let _ = is_ready.recv_timeout(Duration::from_secs(10));
+                    let listeners = match listening {
+                        Listening::BeforeTheCommand => before,
+                        _ => {
+                            drop(before);
+                            bind(sockets)
+                        }
+                    };
+                    std::thread::sleep(Duration::from_millis(200));
+                    std::fs::write(&self.stop, "").unwrap();
+                    listeners
+                });
+                let result = run_shell_command_blocking(
+                    plan,
+                    mode,
+                    WorkspaceRoots::new(roots.iter().map(|root| root.to_path_buf()).collect()),
+                    Arc::new(AtomicBool::new(false)),
+                    OutputCallback::new(move |_| {
+                        let _ = ready.send(());
+                    }),
+                )
+                .expect("the probe should execute");
+                let connections = host
+                    .join()
+                    .unwrap()
+                    .iter()
+                    .map(|listener| {
+                        listener.set_nonblocking(true).unwrap();
+                        std::iter::from_fn(|| listener.accept().ok()).count()
+                    })
+                    .sum();
+                (result, connections)
+            })
+        }
+
+        #[track_caller]
+        fn assert_hidden(
+            &self,
+            command: &str,
+            mode: SandboxMode,
+            roots: &[&Path],
+            sockets: &[PathBuf],
+            listening: Listening,
+        ) {
+            let (result, connections) = self.run(command, mode, roots, sockets, listening);
+            let case = format!(
+                "{mode:?} {roots:?} {listening:?} {}",
+                result.captured_output
+            );
+            println!("LINUX_BWRAP_APP_SOCKETS connections={connections} {case}");
+            assert!(result.captured_output.contains("ready"), "{case}");
+            assert!(!result.captured_output.contains("connected"), "{case}");
+            assert_eq!(connections, 0, "{case}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for link in [None, Some(APP_DATA_LINKS[0]), Some(APP_DATA_LINKS[3])] {
+            let probe = SocketProbe::new(link);
+            let HomeProject { home, app_data } = &probe.project;
+            let echo = probe.project.run("echo hi", &[home], None);
+            if linux_bwrap_blocked_by_outer_environment(&echo) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            let code = home.join("code");
+            let worktree = app_data.join("worktrees/feature");
+            let sockets = probe.sockets_in_folder();
+            for listening in [
+                Listening::BeforeTheCommand,
+                Listening::AfterTheCommandStarts,
+                Listening::AgainDuringTheCommand,
+            ] {
+                // Without a sandbox the same probe connects.
+                let (_, connections) = probe.run(
+                    &probe.command,
+                    SandboxMode::DangerFullAccess,
+                    &[home],
+                    &sockets,
+                    listening,
+                );
+                assert!(connections >= sockets.len(), "{listening:?} {connections}");
+
+                for (mode, roots) in [
+                    (SandboxMode::ReadOnly, vec![code.as_path()]),
+                    (SandboxMode::ReadOnly, vec![home.as_path()]),
+                    (SandboxMode::WorkspaceWrite, vec![code.as_path()]),
+                    (SandboxMode::WorkspaceWrite, vec![home.as_path()]),
+                    (
+                        SandboxMode::WorkspaceWrite,
+                        vec![worktree.as_path(), home.as_path()],
+                    ),
+                ] {
+                    probe.assert_hidden(&probe.command, mode, &roots, &sockets, listening);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_sockets_hidden_from_a_new_namespace() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let probe = SocketProbe::new(None);
+        let home = probe.project.home.as_path();
+        let folder = shell_quote(&probe.project.app_data.join("run"));
+        for unmount in [
+            format!("umount {folder}"),
+            format!("umount -l {folder}"),
+            "mkdir view; mount --rbind . view; umount -l view/.local/share/ai.halv.app/run".into(),
+        ] {
+            let command = format!(
+                "echo ready; unshare -Urm sh -c {}",
+                shell_single_quote(&format!("{unmount}; {}", probe.command))
+            );
+            probe.assert_hidden(
+                &command,
+                SandboxMode::WorkspaceWrite,
+                &[home],
+                &probe.sockets_in_folder(),
+                Listening::BeforeTheCommand,
+            );
+        }
+    }
+
+    /// The older supervisor runs before the update of the app, thus before
+    /// the command.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_sockets_of_an_older_version() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        for link in [None, Some(APP_DATA_LINKS[3])] {
+            let probe = SocketProbe::new(link);
+            let home = probe.project.home.as_path();
+            let sockets = [false, true]
+                .map(|debug| crate::app_sockets::old_supervisor(&probe.project.app_data, debug));
+            for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
+                probe.assert_hidden(
+                    &probe.command,
+                    mode,
+                    &[home],
+                    &sockets,
+                    Listening::BeforeTheCommand,
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    const SECOND_MOUNT: &str = "HALV_TEST_SECOND_MOUNT";
+
+    /// WSL shows the root again at `/mnt/wslg/distro`. The test makes such a
+    /// mount without root rights: it runs the next test in an outer bubblewrap.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets_on_a_second_mount() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let view = crate::test_env::home_directory().with_file_name("view");
+        std::fs::create_dir_all(&view).unwrap();
+        let outer = |program: &Path| {
+            let mut command = Command::new(bwrap::BWRAP_PATH);
+            command
+                .args(["--dev-bind", "/", "/", "--ro-bind", "/"])
+                .arg(&view)
+                .arg(program);
+            command
+        };
+        let available = outer(Path::new("true")).output().unwrap();
+        if !available.status.success() {
+            skip_linux_bwrap_test(&format!(
+                "bubblewrap is blocked by the outer test environment: {}",
+                String::from_utf8_lossy(&available.stderr)
+            ));
+            return;
+        }
+        let output = outer(&std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg("exec::tests::app_sockets_on_a_second_mount")
+            .env(SECOND_MOUNT, &view)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        println!("{text}");
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains("SECOND_MOUNT_CHECKED"), "{text}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_hides_the_app_sockets_on_a_second_mount runs it"]
+    fn app_sockets_on_a_second_mount() {
+        let view = PathBuf::from(std::env::var_os(SECOND_MOUNT).unwrap());
+        let probe = SocketProbe::new(None).also_through(&view);
+        let home = probe.project.home.as_path();
+        let home_in_view = view.join(home.strip_prefix("/").unwrap());
+        let in_folder = probe.sockets_in_folder();
+        let old = [false, true]
+            .into_iter()
+            .flat_map(|debug| {
+                [
+                    crate::app_sockets::old_supervisor(&probe.project.app_data, debug),
+                    crate::app_sockets::old_cli(&probe.project.app_data, debug),
+                ]
+            })
+            .collect::<Vec<_>>();
+        for (sockets, listening) in [
+            (&in_folder, Listening::BeforeTheCommand),
+            (&in_folder, Listening::AfterTheCommandStarts),
+            (&in_folder, Listening::AgainDuringTheCommand),
+            (&old, Listening::BeforeTheCommand),
+        ] {
+            // Without a sandbox the probe connects through both mounts.
+            let (open, _) = probe.run(
+                &probe.command,
+                SandboxMode::DangerFullAccess,
+                &[home],
+                sockets,
+                listening,
+            );
+            for socket in sockets {
+                let name = socket.file_name().unwrap().to_string_lossy();
+                let folder = socket.parent().unwrap();
+                for folder in [folder, &view.join(folder.strip_prefix("/").unwrap())] {
+                    let line = format!("connected {name} in {}\n", folder.display());
+                    assert!(open.captured_output.contains(&line), "{line}");
+                }
+            }
+            for (mode, root) in [
+                (SandboxMode::ReadOnly, home),
+                (SandboxMode::WorkspaceWrite, home),
+                (SandboxMode::WorkspaceWrite, home_in_view.as_path()),
+            ] {
+                probe.assert_hidden(&probe.command, mode, &[root], sockets, listening);
+            }
+            for socket in sockets {
+                let _ = std::fs::remove_file(socket);
+            }
+        }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// Git gets its working directory again as a mount. That mount can contain
+    /// the app data folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets_from_a_read_only_program_in_the_home() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let probe = SocketProbe::new(None);
+        let listeners = probe
+            .sockets_in_folder()
+            .iter()
+            .map(|socket| crate::test_env::bind_socket(socket))
+            .collect::<Vec<_>>();
+        std::fs::write(&probe.stop, "").unwrap();
+        let mut command = Command::new(BASH_PATH);
+        command
+            .arg("-c")
+            .arg(&probe.command)
+            .current_dir(&probe.project.home);
+        let output = read_only_sandboxed_command(&command)
+            .unwrap()
+            .output()
+            .unwrap();
+        drop(listeners);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "ready\n",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     /// The app data folder is behind a link, and the project contains the

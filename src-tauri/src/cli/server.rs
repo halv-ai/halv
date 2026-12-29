@@ -1,7 +1,7 @@
 use super::{Pane, Panes, Report, Status, TIMEOUT, VERSION};
 use crate::{
     agent_status::{self, AgentStatus},
-    app_data, remote,
+    app_data, app_sockets, remote,
     terminal::TerminalManager,
 };
 use serde::{de::DeserializeOwned, Deserialize};
@@ -27,11 +27,12 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 fn path(dir: &Path) -> PathBuf {
-    dir.join(if cfg!(debug_assertions) {
-        "cli-dev.sock"
-    } else {
-        "cli.sock"
-    })
+    app_sockets::cli(dir, cfg!(debug_assertions))
+}
+
+/// All versions of the app use the same lock file.
+fn lock_path(dir: &Path) -> PathBuf {
+    app_sockets::old_cli(dir, cfg!(debug_assertions)).with_extension("lock")
 }
 
 fn lock_app(dir: &Path) -> io::Result<fs::File> {
@@ -41,7 +42,7 @@ fn lock_app(dir: &Path) -> io::Result<fs::File> {
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path(dir).with_extension("lock"))?;
+        .open(lock_path(dir))?;
     file.try_lock()?;
     Ok(file)
 }
@@ -50,7 +51,7 @@ pub(super) fn app_running(dir: &Path) -> bool {
     let file = fs::File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path(dir).with_extension("lock"));
+        .open(lock_path(dir));
     // Shared probes cannot mistake another CLI process for the app.
     file.is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
 }
@@ -60,7 +61,9 @@ pub(super) fn request<T: DeserializeOwned>(
     method: &str,
     timeout: Duration,
 ) -> io::Result<T> {
-    let mut stream = UnixStream::connect(path(dir))?;
+    // After an update, the app that still runs can be the older version.
+    let mut stream = UnixStream::connect(path(dir))
+        .or_else(|_| UnixStream::connect(app_sockets::old_cli(dir, cfg!(debug_assertions))))?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     let request = format!("{}\n", json!({"schema":1,"method":method}));
@@ -235,6 +238,7 @@ struct Server {
 }
 impl Server {
     fn start(dir: &Path, source: Arc<dyn SnapshotSource>) -> io::Result<Self> {
+        app_sockets::create_folder(dir)?;
         let path = path(dir);
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
@@ -441,6 +445,18 @@ mod tests {
     }
 
     #[test]
+    fn the_client_finds_an_older_app_that_still_runs() {
+        let dir = Temp::new();
+        let _server = Server::start(&dir.0, Arc::new(Fake)).unwrap();
+        let old = app_sockets::old_cli(&dir.0, cfg!(debug_assertions));
+        fs::rename(path(&dir.0), &old).unwrap();
+        let (code, out, err) = invoke(&dir.0, &["panes"]);
+        fs::remove_file(old).unwrap();
+        assert_eq!((code, err), (0, String::new()));
+        assert!(out.contains("waiting"));
+    }
+
+    #[test]
     fn ninth_client_gets_busy() {
         let dir = Temp::new();
         let _server = Server::start(&dir.0, Arc::new(Fake)).unwrap();
@@ -460,6 +476,7 @@ mod tests {
     #[test]
     fn silent_server_times_out() {
         let dir = Temp::new();
+        app_sockets::create_folder(&dir.0).unwrap();
         let listener = UnixListener::bind(path(&dir.0)).unwrap();
         let peer = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -521,6 +538,7 @@ mod tests {
     #[test]
     fn refuses_regular_file() {
         let dir = Temp::new();
+        app_sockets::create_folder(&dir.0).unwrap();
         let socket = path(&dir.0);
         fs::write(&socket, "foreign").unwrap();
         assert!(Server::start(&dir.0, Arc::new(Fake)).is_err());

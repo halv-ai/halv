@@ -5,10 +5,83 @@ use std::{
     process::Command,
 };
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+use crate::app_sockets;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+use std::ffi::OsString;
+
+#[cfg(target_os = "linux")]
+use super::mount_paths::all as paths_of;
+
 #[cfg(any(target_os = "linux", test))]
 use super::{app_folders, normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
 
 pub(super) const BWRAP_PATH: &str = "bwrap";
+
+/// The start of each command line that runs in the sandbox. Add the program
+/// and its arguments. `directory` is bound read-only, because it can be below
+/// a scratch folder that the policy hides.
+///
+/// The covers of the app sockets are the last mounts: a later mount of a
+/// folder that contains the app data folder shows the sockets again. Without
+/// the covers there is no launcher, so the command does not run.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) fn launcher(
+    policy: SandboxMode,
+    workspace_roots: &WorkspaceRoots,
+    protected_paths: &[PathBuf],
+    shared_rtk_state_dir: Option<&std::path::Path>,
+    directory: Option<&std::path::Path>,
+) -> Result<Command, String> {
+    let app_data_dir = app_folders::app_data_directory()
+        .ok_or("the app data folder is not known; command not run")?;
+    let covers = socket_covers(&app_data_dir)
+        .map_err(|error| format!("failed to hide the app sockets; command not run: {error}"))?;
+    let mut launcher = Command::new(BWRAP_PATH);
+    launcher.args(bubblewrap_args(
+        policy,
+        workspace_roots,
+        protected_paths,
+        shared_rtk_state_dir,
+    ));
+    if let Some(directory) = directory.filter(|directory| directory.is_absolute()) {
+        launcher.arg("--ro-bind").arg(directory).arg(directory);
+    }
+    launcher.args(covers);
+    harden_command_environment(&mut launcher);
+    Ok(launcher)
+}
+
+/// The mounts that hide the sockets of the app. A process that can open a
+/// socket file can connect to it, also through a read-only mount and from
+/// another network namespace.
+///
+/// A symbolic link cannot be a mount point, so the mounts use the real paths.
+/// The host can also show the app data folder on a second mount, and the
+/// sandbox gets that mount too.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn socket_covers(app_data_dir: &std::path::Path) -> std::io::Result<Vec<OsString>> {
+    let folder = app_sockets::create_folder(app_data_dir)?.canonicalize()?;
+    let mut covers = Vec::<OsString>::new();
+    for path in paths_of(&folder)? {
+        covers.extend(["--tmpfs".into(), path.into_os_string()]);
+    }
+    for socket in app_sockets::old_sockets(&app_data_dir.canonicalize()?)? {
+        for path in paths_of(&socket)? {
+            covers.extend([
+                "--ro-bind".into(),
+                "/dev/null".into(),
+                path.into_os_string(),
+            ]);
+        }
+    }
+    Ok(covers)
+}
+
+#[cfg(all(test, unix, not(target_os = "linux")))]
+fn paths_of(path: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(vec![path.to_path_buf()])
+}
 
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn bubblewrap_args(
