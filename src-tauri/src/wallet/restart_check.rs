@@ -7,7 +7,7 @@
 
 use super::{
     cached_identity, codex, launches::LaunchHome, live_identity, ActiveHome, SystemFolders,
-    WalletProvider,
+    WalletProvider, WalletStaleSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -37,8 +37,20 @@ pub struct WalletRestartCheck {
     /// The CLI session ran no turn, so no account has its transcript. The
     /// restart starts it again under the same id and loses nothing.
     pub fresh: bool,
+    /// The account that the user kept the pane on, when it is not the
+    /// active one. Only a check of the active account has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_account_id: Option<String>,
+    /// The account switch that the user did not answer for this pane yet.
+    /// Only a check of the active account has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unanswered_switch: Option<WalletStaleSession>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub terminal_limit_eligible: bool,
+    /// The permission of the pin that the new process gets. With another
+    /// permission, the new process opens read-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_permission_mode: Option<String>,
 }
 
 impl WalletRestartCheck {
@@ -46,7 +58,10 @@ impl WalletRestartCheck {
         Self {
             blocker: Some(blocker),
             fresh: false,
+            kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         }
     }
 }
@@ -82,7 +97,10 @@ pub(super) fn check(
         return WalletRestartCheck {
             blocker: None,
             fresh: false,
+            kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         };
     }
     // Without a transcript in the old folder too, the session ran no turn.
@@ -94,7 +112,10 @@ pub(super) fn check(
         Some(previous) if !transcript(&previous) => WalletRestartCheck {
             blocker: None,
             fresh: true,
+            kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         },
         _ => WalletRestartCheck::blocked(RestartBlocker::TranscriptMissing),
     }
@@ -282,7 +303,10 @@ mod tests {
         WalletRestartCheck {
             blocker: None,
             fresh: false,
+            kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         }
     }
 
@@ -407,7 +431,10 @@ mod tests {
             WalletRestartCheck {
                 blocker: None,
                 fresh: true,
+                kept_account_id: None,
+                unanswered_switch: None,
                 terminal_limit_eligible: false,
+                pinned_permission_mode: None,
             }
         );
     }

@@ -1008,6 +1008,7 @@ export class FixtureTransport implements Transport {
       if (terminalRestart.live) {
         this.agentSessions.push(clone(terminalRestart.live.agent));
         this.terminalSessions.push(clone(terminalRestart.live.terminal));
+        if (terminalRestart.live.stale) this.walletStale = [clone(terminalRestart.live.stale)];
       }
     }
     if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
@@ -3342,6 +3343,7 @@ export class FixtureTransport implements Transport {
       case "wallet_restart_check": {
         const harness = globalThis as {
           __harnessRestartBlocker?: string;
+          __harnessPinnedPermission?: string;
           __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit?: boolean }>;
           __harnessTerminalLimitChecks?: Record<string, "reject" | "malformed" | "fresh" | "blocked">;
         };
@@ -3366,9 +3368,15 @@ export class FixtureTransport implements Transport {
           }
         }
         const blocker = harness.__harnessRestartBlocker ?? null;
+        const unansweredSwitch = accountId === null
+          ? this.liveStaleSessions().find((stale) =>
+              stale.sessionId === sessionId && stale.previousAccountId !== stale.nextAccountId)
+          : undefined;
         return {
           blocker,
           fresh: false,
+          ...(unansweredSwitch ? { unansweredSwitch } : {}),
+          ...(harness.__harnessPinnedPermission ? { pinnedPermissionMode: harness.__harnessPinnedPermission } : {}),
           ...(args.terminalLimit === true && blocker === null ? { terminalLimitEligible: true } : {}),
         };
       }
@@ -3593,12 +3601,16 @@ export class FixtureTransport implements Transport {
         const harness = window as Window & {
           __harnessSupervisedClose?: boolean;
           __harnessSupervisedExitDelayMs?: number;
+          __harnessCloseTimeout?: { closeMs: number; exit: Promise<void> };
         };
         const terminal = this.terminalSessions.find(
           (candidate) => candidate.id === session.id,
         );
+        // A close that times out leaves the process with its signal. The
+        // later exit then sends its event.
+        const slow = terminal && harness.__harnessCloseTimeout;
         // A supervised close sends no terminal event, even if the process exits later.
-        const supervisedClose = harness.__harnessSupervisedClose;
+        const supervisedClose = !slow && harness.__harnessSupervisedClose;
         const finish = () => {
           session.status = "exited";
           session.exitCode = 0;
@@ -3620,6 +3632,12 @@ export class FixtureTransport implements Transport {
             }, 0);
           }
         };
+        if (slow) {
+          void slow.exit.then(finish);
+          return new Promise((_, reject) => globalThis.setTimeout(
+            () => reject(new Error("failed to close terminal: timed out waiting for exit")), slow.closeMs,
+          ));
+        }
         if (terminal && supervisedClose && harness.__harnessSupervisedExitDelayMs) {
           globalThis.setTimeout(finish, harness.__harnessSupervisedExitDelayMs);
         } else {
@@ -5955,7 +5973,7 @@ export type HarnessTerminalRestartWindow = Window & {
   __harnessPendingTerminalSuccessor?: HarnessTerminalSuccessor;
   __harnessTerminalRestart?: {
     conversation: ConversationSummary;
-    live?: { agent: AgentSession; terminal: TerminalSession };
+    live?: { agent: AgentSession; terminal: TerminalSession; stale?: WalletStaleSession };
   };
 };
 

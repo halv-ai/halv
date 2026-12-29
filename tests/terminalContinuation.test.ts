@@ -5,6 +5,7 @@ import test from "node:test";
 // @ts-expect-error Node's test runner needs the source extension.
 import {
   applyTerminalContinuations,
+  applyTerminalReplacements,
   filterRestoredPanesForAutoResume,
   omitPaneIds,
   panelOwnsContinuationSource,
@@ -415,4 +416,26 @@ test("an ended live agent pane offers Open shell here", () => {
     panel,
     /async function openShellFromHeader\(\)[\s\S]*?splitPane\(\s*activeSession,\s*"vertical",\s*TERMINAL_SPLIT_TERMINAL_CHOICE_ID,/,
   );
+});
+
+const successor = (from: string, to: string) => (id: string) => (id === from ? to : null);
+
+test("a replaced session gives its pane to the new session, also when that one has a pane", () => {
+  const next = applyTerminalReplacements(
+    { left: "old", right: "other", extra: "new" }, successor("old", "new"), new Set(["new", "other"]),
+  );
+  assert.deepEqual(next, {
+    paneSessionIds: { left: "new", right: "other" },
+    reboundPaneIds: ["left"],
+    replacedSessionIds: ["old"],
+  });
+});
+
+test("a pane keeps its session when the new one is unknown or one of them is closed", () => {
+  const panes = { left: "old" };
+  for (const [known, dismissed] of [[[], []], [["new"], ["new"]], [["new"], ["old"]]]) {
+    const next = applyTerminalReplacements(panes, successor("old", "new"), new Set(known), new Set(dismissed));
+    assert.equal(next.paneSessionIds, panes);
+    assert.deepEqual(next.reboundPaneIds, []);
+  }
 });

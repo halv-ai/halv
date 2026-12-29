@@ -9,6 +9,7 @@ import {
   mergeStaleSessions,
   nextRestartablePane,
   paneRestartMessages,
+  restartChosen,
   restartPaneOnActiveAccount,
   waitForTerminalExit,
   type AccountRestartEntry,
@@ -53,6 +54,15 @@ test("a pane keeps its answer while the target account stays the same", () => {
   // A restart in flight stays until it ends. A closed pane goes.
   assert.equal(merged.restarting.phase, "restarting");
   assert.equal("closed" in merged, false);
+});
+
+test("only an answer to this switch counts as a chosen restart", () => {
+  const chosen = (phase: AccountRestartEntry["phase"]) =>
+    restartChosen(entry("pane", phase), stale("pane"));
+  assert.deepEqual([chosen("queued"), chosen("restarting")], [true, true]);
+  assert.deepEqual([chosen("ask"), chosen("failed")], [false, false]);
+  assert.equal(restartChosen(undefined, stale("pane")), false);
+  assert.equal(restartChosen(entry("pane", "queued"), stale("pane", "codex", "other")), false);
 });
 
 test("the summary splits the panes that ask from the panes that wait", () => {

@@ -1424,6 +1424,10 @@ pub struct AgentSession {
     pub savings_sources: SavingsSources,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_limit_refusal: Option<transcript_watcher::TerminalUsageLimit>,
+    /// True for a terminal that Plan mode opened read-only. The saved mode
+    /// needs a new process.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan_read_only: bool,
     /// The modes of a live ACP agent; None when it announced none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) acp_modes: Option<acp::AcpModes>,
@@ -3341,6 +3345,9 @@ impl ManagedAgentSession {
         if let Err(error) = storage.set_agent_session_headroom_route(&id, route.storage_name()) {
             eprintln!("failed to save the Halv Engine route of agent session `{id}`: {error}");
         }
+        if let Err(error) = storage.set_agent_session_plan_read_only(&id, snapshot.plan_read_only) {
+            eprintln!("failed to save the Plan permission of agent session `{id}`: {error}");
+        }
         storage
             .update_agent_session_savings_paths(
                 &id,
@@ -5150,6 +5157,7 @@ fn rehydrated_agent_session_record(
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
             terminal_limit_refusal: None,
+            plan_read_only: row.plan_read_only,
             acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &savings_paths.rtk,
@@ -6809,6 +6817,7 @@ impl AgentSessionManager {
             last_active_at: now,
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &rtk_source_path,
@@ -6996,6 +7005,8 @@ impl AgentSessionManager {
                     proxy_source,
                     rtk_instruction,
                 ),
+                plan_read_only: mode == SessionMode::TerminalEmbedded
+                    && permission_mode != saved_permission_mode,
                 spawned_at,
             })),
             adapter,
@@ -7626,6 +7637,7 @@ struct ExternalSessionRecordInput<'a> {
     conversation: &'a ConversationTag,
     cli_session_id: Option<&'a str>,
     savings_sources: SavingsSources,
+    plan_read_only: bool,
     spawned_at: SystemTime,
 }
 
@@ -7657,6 +7669,7 @@ fn external_session_record(input: ExternalSessionRecordInput<'_>) -> AgentSessio
         last_active_at: stamp,
         exit_code: None,
         terminal_limit_refusal: None,
+        plan_read_only: input.plan_read_only,
         acp_modes: None,
         savings_sources: input.savings_sources,
     }
@@ -8853,6 +8866,56 @@ impl Drop for ClaudePaneResumeClaim {
     }
 }
 
+/// The newest binding of a pane and the pin that its next launch must use.
+/// `pending` is the open intent of its CLI session.
+fn next_terminal_claude_pin(
+    storage: &Storage,
+    previous_session_id: &str,
+    pending: Option<(String, TerminalClaudePin)>,
+) -> AgentSessionResult<(String, Option<TerminalClaudePin>)> {
+    let unsafe_resume = || PINNED_CLAUDE_UNSAFE.to_string();
+    let binding = storage
+        .latest_terminal_claude_binding(previous_session_id)
+        .map_err(|_| unsafe_resume())?;
+    let pin = match pending {
+        Some((source, _)) if source != binding => return Err(unsafe_resume()),
+        Some((_, pin)) => Some(pin),
+        None => storage
+            .terminal_claude_pin(&binding)
+            .map_err(|_| unsafe_resume())?,
+    };
+    Ok((binding, pin))
+}
+
+/// The pin that a restart of this pane would use, with its canonical
+/// permission. The restart check reads it before the stop, because `prepare`
+/// opens the new process read-only when the permission is different.
+pub(crate) fn terminal_claude_restart_pin(
+    storage: &Storage,
+    session: &AgentSession,
+) -> AgentSessionResult<Option<TerminalClaudePin>> {
+    if session.agent_kind != AgentKind::Claude
+        || session.lane_kind != SessionLaneKind::ClaudeSubscription
+        || session.mode != SessionMode::TerminalEmbedded
+    {
+        return Ok(None);
+    }
+    let pending = match session.cli_session_id.as_deref() {
+        Some(cli_id) => storage
+            .terminal_claude_open_intent(cli_id)
+            .map_err(|_| PINNED_CLAUDE_UNSAFE.to_string())?,
+        None => None,
+    };
+    let (_, pin) = next_terminal_claude_pin(storage, &session.id, pending)?;
+    pin.map(|pin| {
+        Ok(TerminalClaudePin {
+            permission_mode: canonical_permission_mode(&pin.permission_mode)?.to_string(),
+            ..pin
+        })
+    })
+    .transpose()
+}
+
 fn previous_terminal_claude_pin(
     storage: &Storage,
     req: &mut SessionRequest,
@@ -8873,13 +8936,14 @@ fn previous_terminal_claude_pin(
             Ok(None)
         };
     }
-    let binding = storage
-        .latest_terminal_claude_binding(
-            req.previous_session_id
-                .as_deref()
-                .ok_or_else(unsafe_resume)?,
-        )
-        .map_err(|_| unsafe_resume())?;
+    let recovering = pending.is_some();
+    let (binding, pin) = next_terminal_claude_pin(
+        storage,
+        req.previous_session_id
+            .as_deref()
+            .ok_or_else(unsafe_resume)?,
+        pending,
+    )?;
     if req.agent_kind == AgentKind::Claude && req.resume_cli_session_id.is_none() {
         // Older layouts may not include the native id. Do not let a launch
         // with the same previous pane id bypass a recorded intent.
@@ -8897,20 +8961,8 @@ fn previous_terminal_claude_pin(
             }
         }
     }
-    let recovering = pending.is_some();
-    let pin = if let Some((source, pin)) = pending {
-        if source != binding {
-            return Err(unsafe_resume());
-        }
-        pin
-    } else {
-        let Some(pin) = storage
-            .terminal_claude_pin(&binding)
-            .map_err(|_| unsafe_resume())?
-        else {
-            return Ok(None);
-        };
-        pin
+    let Some(pin) = pin else {
+        return Ok(None);
     };
     let row = storage
         .get_agent_session(&binding)
@@ -10769,6 +10821,7 @@ mod tests {
                 title: None,
                 model: None,
             },
+            plan_read_only: false,
             cli_session_id: None,
             savings_sources: SavingsSources::from_paths(
                 Path::new("/nonexistent/rtk"),
@@ -11229,6 +11282,7 @@ mod tests {
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -13126,6 +13180,7 @@ mod tests {
             crux_ledger_path: None,
             headroom_route: None,
             account_id: None,
+            plan_read_only: true,
         };
         let terminal = TerminalSession {
             id: row.id.clone(),
@@ -13174,6 +13229,7 @@ mod tests {
         assert_eq!(record.default_title, "Grok 3");
         assert_eq!(record.generated_title.as_deref(), Some("Generated"));
         assert_eq!(record.generation, 8);
+        assert!(record.plan_read_only);
         assert!(record.savings_sources.proxy);
         assert_eq!(
             record.ai_vault_title,
@@ -14839,6 +14895,7 @@ mod tests {
             last_active_at: "2026-12-14T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -14918,6 +14975,7 @@ mod tests {
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -15291,6 +15349,93 @@ mod tests {
                 None
             );
         }
+        drop(storage);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_restart_reads_the_permission_of_the_newest_pin() {
+        let path = std::env::temp_dir().join(format!("halv-restart-pin-{}.sqlite3", new_uuid_v4()));
+        let storage = Storage::open(&path).expect("fixture storage should open");
+        let record = AgentSessionRecord {
+            id: "pane-1",
+            agent_kind: "claude",
+            lane: "claude_subscription",
+            mode: "terminal_embedded",
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            cwd: "/tmp",
+            cli_session_id: Some("restart-cli-id"),
+            custom_title: None,
+            default_title: "Claude 1",
+            generated_title: None,
+            ai_vault_title: None,
+            ai_vault_session_id: None,
+            generation: 0,
+            status: "running",
+            created_at: "2026-12-05T00:00:00Z",
+            last_active_at: "2026-12-05T00:00:00Z",
+            exit_code: None,
+        };
+        let pin = |permission_mode: &str| TerminalClaudePin {
+            account_id: "test-a".into(),
+            permission_mode: permission_mode.into(),
+            subscription_only: false,
+        };
+        let session = AgentSession {
+            agent_kind: AgentKind::Claude,
+            lane_kind: SessionLaneKind::ClaudeSubscription,
+            cli_session_id: record.cli_session_id.map(str::to_owned),
+            ..external_fixture(SystemTime::now())
+        };
+        storage
+            .upsert_agent_session_with_account(&record, Some("test-a"))
+            .unwrap();
+        // The renderer does not have the pin in any of these cases.
+        assert_eq!(session.pinned_account_id, None);
+        assert_eq!(
+            terminal_claude_restart_pin(&storage, &session).unwrap(),
+            None
+        );
+        storage
+            .upsert_agent_session_launch(&record, Some("test-a"), None, Some(&pin("default")), None)
+            .unwrap();
+        assert_eq!(
+            terminal_claude_restart_pin(&storage, &session).unwrap(),
+            Some(pin("ask"))
+        );
+        let gui = AgentSession {
+            mode: SessionMode::Gui,
+            ..session.clone()
+        };
+        assert_eq!(terminal_claude_restart_pin(&storage, &gui).unwrap(), None);
+
+        let replacement = AgentSessionRecord {
+            id: "pane-2",
+            ..record
+        };
+        storage
+            .upsert_agent_session_launch(
+                &replacement,
+                Some("test-a"),
+                None,
+                Some(&pin("skip_all")),
+                Some("pane-1"),
+            )
+            .unwrap();
+        assert_eq!(
+            terminal_claude_restart_pin(&storage, &session).unwrap(),
+            Some(pin("skip_all"))
+        );
+        // `prepare` refuses this launch, so the check refuses the stop.
+        assert!(storage
+            .record_terminal_claude_open_intent("restart-cli-id", "pane-1", &pin("ask"))
+            .unwrap());
+        assert_eq!(
+            terminal_claude_restart_pin(&storage, &session).unwrap_err(),
+            PINNED_CLAUDE_UNSAFE
+        );
         drop(storage);
         std::fs::remove_file(path).unwrap();
     }
@@ -15874,6 +16019,7 @@ mod tests {
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,

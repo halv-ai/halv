@@ -16,6 +16,7 @@ import {
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
 import { referenceScope } from "../src/draftStash.ts";
+import { conversationTerminalForSend } from "../src/planTerminal.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
@@ -229,6 +230,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
     terminalAnswered, terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
+    conversationTerminalForSend, unfinishedPlanRestartsRef: { current: new Map() }, firstTerminalDeliveriesRef: { current: new Map() },
+    Date, performance, setTimeout,
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
     signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
@@ -244,7 +247,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     "saveDraftAfterMessage", "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
-    "sendIntoConversationTerminal", "watchTerminalOpening", "followTerminalOpening", "terminalAttachWithin", "deliverTextToTerminal",
+    "sendIntoConversationTerminal", "watchTerminalOpening", "followTerminalOpening", "terminalAttachWithin", "deliverTextToTerminal", "typeTextIntoTerminal",
     "keepReturnedMessage", "forgetReturnedMessage", "restoreReturnedMessages",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
@@ -256,7 +259,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { saveDraftAfterMessage, handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { saveDraftAfterMessage, handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued, deliverTextToTerminal };
   `, Object.keys(scope)) as (...args: unknown[]) => {
     submitComposer: () => void;
     saveDraftAfterMessage: (id: string) => void;
@@ -276,6 +279,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
+    deliverTextToTerminal: (session: string, id: string, text: string, report: (message: string) => void, justOpened?: boolean) => Promise<boolean>;
   };
   const rebuild = () => buildHandlers(...Object.values(scope));
   return {
@@ -3203,7 +3207,7 @@ function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment 
     persistConversationDraft: (id: string, text: string) => { noteDraft(id, text); return Promise.resolve(null); },
   });
   if (terminal) {
-    const entry = { session: { id: "session", conversationId: "a", mode: "terminal_embedded", status: "running" } };
+    const entry = { session: { id: "session", conversationId: "a", agentKind: "claude", mode: "terminal_embedded", status: "running" } };
     Object.assign(scope, {
       isSessionBackend: () => true, modeForConversationSelection: () => "agent",
       agentSessionStore: {
@@ -3500,6 +3504,65 @@ test("a message comes back when the exit of its agent failed the opening before 
   assert.deepEqual(table.copies(), ["composer"]);
   assert.deepEqual(table.draftDrops, []);
   assert.equal(opening.current.a.phase, "error");
+});
+
+test("messages sent while a terminal opens go in as separate prompts, in order", async () => {
+  const { scope, rebuild } = queueFixture([]);
+  let typed = "";
+  const prompts: string[] = [];
+  Object.assign(scope.ipc, { terminal: {
+    attach: () => Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "" }),
+    write: ({ data }: { data: string }) => {
+      if (data === "\r") prompts.push(typed);
+      typed = data === "\r" ? "" : typed + data;
+      return Promise.resolve();
+    },
+  } });
+  const { deliverTextToTerminal } = rebuild();
+  const send = (text: string, justOpened = false) =>
+    deliverTextToTerminal("session", "a", text, assert.fail, justOpened);
+  const first = [send("one", true), send("two"), send("three")];
+  await first[0];
+  // The first delivery ended, and the others are still in progress.
+  const last = send("four");
+  assert.deepEqual(await Promise.all([...first, last]), [true, true, true, true]);
+  assert.deepEqual(prompts, ["one", "two", "three", "four"]);
+  assert.equal(scope.firstTerminalDeliveriesRef.current.size, 0);
+});
+
+/** Sends one message on a fake clock. `outputsAt` counts what the terminal wrote until then. */
+async function typeOnFakeClock(outputsAt: (now: number) => number, justOpened: boolean) {
+  const { scope, rebuild } = queueFixture([]);
+  let now = 0;
+  const writes: { at: number; data: string }[] = [];
+  Object.assign(scope, {
+    Date: { now: () => now }, performance: { now: () => now },
+    setTimeout: (done: () => void, ms: number) => { now += ms; queueMicrotask(done); },
+  });
+  Object.assign(scope.ipc, { terminal: {
+    attach: () => Promise.resolve({ session: { status: "running" }, sequence: outputsAt(now), scrollback: "Welcome" }),
+    write: ({ data }: { data: string }) => { writes.push({ at: now, data }); return Promise.resolve(); },
+  } });
+  assert.equal(await rebuild().deliverTextToTerminal("session", "a", "MESSAGE", assert.fail, justOpened), true);
+  assert.deepEqual(writes.map(({ data }) => data), ["MESSAGE", "\r"]);
+  return writes[0].at;
+}
+
+test("a message for a terminal that just opened waits until its output stops for one second", async () => {
+  // The pause of 750 ms is too short, so the last output starts the wait again.
+  const outputs = [0, 750, 1_500];
+  const typedAt = await typeOnFakeClock((now) => outputs.filter((at) => at <= now).length, true);
+  assert.ok(typedAt >= 2_500 && typedAt < 3_500, `typed at ${typedAt} ms`);
+});
+
+test("a message for a terminal that was already open does not wait for its output to stop", async () => {
+  const typedAt = await typeOnFakeClock((now) => 1 + now, false);
+  assert.ok(typedAt < 1_000, `typed at ${typedAt} ms`);
+});
+
+test("a message goes into a new terminal that never stops writing when the wait ends", async () => {
+  const typedAt = await typeOnFakeClock((now) => 1 + now, true);
+  assert.ok(typedAt > 15_000 && typedAt < 16_500, `typed at ${typedAt} ms`);
 });
 
 function memoryStorage() {

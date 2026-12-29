@@ -9,6 +9,8 @@ import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { writeReturnedMessage } from "../src/terminalOpening.ts";
 import type { QueuedMessage } from "../src/types.ts";
 import { legacyNavigation, navigationConversationId } from "../src/appNavigation.ts";
+import { restartLaneForAgentSession } from "../src/agentSessions.ts";
+import { conversationTerminalForSend, restartPlanTerminal } from "../src/planTerminal.ts";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
@@ -20,7 +22,7 @@ const makeHandlers = (scope: Record<string, unknown>) => {
     "publishChatError", "captureChatError", "flushConversationDraft", "sendMessage",
     "chatSendIsHandoffBlocked", "chatSendIsPending",
     "sendIntoConversationTerminal", "handleCancel", "liveHandoffStopFor", "stopReattachedHandoff",
-    "forgetReturnedMessage",
+    "forgetReturnedMessage", "keepReturnedMessage",
   ].map((name) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
     assert.notEqual(start, -1, `App defines ${name}`);
@@ -32,20 +34,51 @@ const makeHandlers = (scope: Record<string, unknown>) => {
   )(...Object.values(scope));
 };
 
-for (const reopen of [false, true]) {
-  test(reopen ? "a delayed Pro send cannot show its error after A → B → A"
-    : "a delayed Pro send still shows its error in the original visit", async () => {
-    const a = { id: "a", projectId: 1, workflowMode: "build", draftOnly: true, messageCount: 0 };
+const geminiPlanSplit = { session: {
+  id: "gemini-split", conversationId: "a", agentKind: "gemini", mode: "terminal_embedded",
+  status: "running", laneKind: "custom", cliSessionId: "gemini-1", planReadOnly: true,
+} };
+
+const planWithoutCliSession = { session: {
+  id: "plan-pane", conversationId: "a", agentKind: "claude", mode: "terminal_embedded",
+  status: "running", laneKind: "claudeSubscription", cliSessionId: null, planReadOnly: true,
+} };
+
+for (const [name, reopen, entries, refused, sentFrom] of [
+  ["a delayed Pro send still shows its error in the original visit", false, [], false, "elsewhere"],
+  ["a delayed Pro send cannot show its error after A → B → A", true, [], false, "elsewhere"],
+  ["a send leaves a read-only split of another agent open and starts its own terminal", false, [geminiPlanSplit], false, "elsewhere"],
+  ["a refused command waits in the queue, and the terminal and the typed text and images stay", false, [planWithoutCliSession], true, "elsewhere"],
+  ["a refused composer send puts its text back once", false, [planWithoutCliSession], true, "composer"],
+] as const) {
+  test(name, async () => {
+    const killed: string[] = [];
+    const a = { id: "a", projectId: 1, workflowMode: "build", draftOnly: true, messageCount: 0, draft: "Saved text" };
     const draft = Promise.withResolvers<typeof a>();
     const launchedFor: string[] = [];
     const queuedRef = { current: [] as QueuedMessage[] };
-    const failure = "Fixture terminal failure";
+    const failure = refused ? "cannot continue this read-only terminal" : "Fixture terminal failure";
+    const drafts = new Map([[a.id, "Typed text"]]);
+    const fromComposer = sentFrom === "composer";
+    const images = new Map<string, string[]>([[a.id, fromComposer ? [] : ["image"]]]);
+    let restores = 0;
     let banner = { visit: 0, message: null as string | null };
     const navigationRef = { current: legacyNavigation(a.id) };
     const currentConversationIdRef = { current: a.id };
     const noOp = () => {};
     const handlers = makeHandlers({
-      navigationRef, currentConversationIdRef, navigationConversationId,
+      navigationRef, currentConversationIdRef, navigationConversationId, conversationTerminalForSend,
+      restartPlanTerminal, restartLaneForAgentSession, agentSessionTitle: () => "Fixture",
+      unfinishedPlanRestartsRef: { current: new Map() },
+      draftsByConversationRef: { current: drafts },
+      draftAttachmentsByConversationRef: { current: images },
+      restoreComposerDraftLocally: (id: string, value: string, attachments: string[]) => {
+        restores += 1;
+        drafts.set(id, value);
+        images.set(id, attachments);
+      },
+      clearComposerDraftLocally: (id: string) => drafts.set(id, ""),
+      scheduleConversationDraftSave: noOp, writeReturnedMessage, browserStorage: () => null,
       workspaceTabsStore: { getSnapshot: () => undefined },
       chatVisitRef: { current: { key: "chat:a", visit: 0 } },
       workspaceBusyRetryRef: { current: null }, lentAdmissionsRef: { current: new Map() },
@@ -71,6 +104,7 @@ for (const reopen of [false, true]) {
       turnStopsRef: { current: new Map() },
       navigationGenerationRef: { current: 0 },
       missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, holdForSend, takeBackFailure, setQueueHeld: noOp,
+      heldQueueWriter: { savingDraft: new Map() },
       deletedConversationIdsRef: { current: new Set() }, queuedRef, withFailedFirst, queuedMessageId: () => "returned",
       replaceQueuedMessages: (next: QueuedMessage[]) => { queuedRef.current = next; },
       projectIdForQueuedTarget: () => 1,
@@ -96,10 +130,12 @@ for (const reopen of [false, true]) {
       composerProject: null,
       agentKindForBackend: () => "claude",
       agentSessionStore: {
-        getSnapshot: () => ({ entries: [], laneOptions: [] }),
-        create: async ({ conversationId }: { conversationId: string }) => {
+        getSnapshot: () => ({ entries, laneOptions: [] }),
+        kill: (id: string) => Promise.resolve(killed.push(id)),
+        create: ({ agentKind, conversationId }: { agentKind: string; conversationId: string }) => {
+          assert.equal(agentKind, "claude");
           launchedFor.push(conversationId);
-          throw new Error(failure);
+          return Promise.reject(new Error(failure));
         },
       },
       projects: [{ id: a.projectId }],
@@ -111,7 +147,12 @@ for (const reopen of [false, true]) {
       errorMessage: (error: Error) => error.message,
     });
 
-    const send = handlers.sendMessage("Fixture prompt");
+    const { sendMessage } = handlers as {
+      sendMessage: (text: string, id: string, options?: { queueIfPending: boolean; clearComposerDraft: boolean }) => Promise<unknown>;
+    };
+    const send = sendMessage("Fixture prompt", a.id, refused
+      ? { queueIfPending: true, clearComposerDraft: fromComposer }
+      : undefined);
     assert.deepEqual(launchedFor, [], "the send waits for the draft save");
     if (reopen) {
       for (const id of ["b", a.id]) {
@@ -123,10 +164,15 @@ for (const reopen of [false, true]) {
     draft.resolve(a);
     await send;
 
-    assert.deepEqual(launchedFor, [a.id], "the terminal launch still targets A");
-    assert.equal(banner.message, reopen ? null : failure);
-    assert.deepEqual(queuedRef.current.map((item) => [item.conversationId, item.text]), [[a.id, "Fixture prompt"]],
-      "the refused message goes back to the queue of A");
+    assert.deepEqual(launchedFor, refused ? [] : [a.id], "the terminal launch still targets A");
+    assert.deepEqual(killed, []);
+    if (refused) assert.match(banner.message ?? "", new RegExp(failure));
+    else assert.equal(banner.message, reopen ? null : failure);
+    assert.equal(drafts.get(a.id), "Typed text");
+    assert.deepEqual(images.get(a.id), fromComposer ? [] : ["image"]);
+    assert.equal(restores, fromComposer ? 1 : 0);
+    assert.deepEqual(queuedRef.current.map((item) => [item.conversationId, item.text]), fromComposer ? [] : [[a.id, "Fixture prompt"]],
+      "the refused message goes back to one place, the composer or the queue of A");
   });
 }
 

@@ -1,7 +1,20 @@
 import { canReference, conversationContext, referencedText, textWithoutReferences } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
 import { acpComposerModes, afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
-import { stopTerminalSessionForTabClose } from "./terminalClose";
+import {
+  agentSessionWaitsForExit,
+  forgetStoppedAgentSession,
+  forgetTerminalSession,
+  stopTerminalSessionForTabClose,
+} from "./terminalClose";
+import {
+  conversationTerminalForSend,
+  restartPlanTerminal,
+  restartTitleState,
+  type UnfinishedPlanRestarts,
+} from "./planTerminal";
+import { accountRestartStore, restartChosen, waitForTerminalExit } from "./accountRestart";
+import { agentPaneBusy } from "./agentPaneStatus";
 import { dismissSignInTerminal } from "./signInTerminal";
 import {
   clearPreviousPanelLogins,
@@ -1745,6 +1758,9 @@ function App() {
     useState<ConversationRewinds>(() => new Map());
   const conversationRewindsRef = useRef<ConversationRewinds>(conversationRewinds);
   const rewindSendsPendingRef = useRef(new Set<string>());
+  const unfinishedPlanRestartsRef = useRef<UnfinishedPlanRestarts>(new Map());
+  // The first message of each terminal that a send just opened.
+  const firstTerminalDeliveriesRef = useRef(new Map<string, Promise<boolean>>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [heldQueueConversationIds, setHeldQueueConversationIds] =
     useState<ReadonlySet<string>>(() => new Set());
@@ -5701,14 +5717,7 @@ function App() {
         resumeCliSessionId: entry.session.cliSessionId ?? undefined,
         mode: decision.mode,
         permissionMode: approvalPolicyForConversation(currentConversation),
-        titleState: {
-          defaultTitle:
-            entry.session.defaultTitle ?? agentSessionTitle(entry.session),
-          generatedTitle: entry.session.generatedTitle,
-          aiVaultTitle: entry.session.aiVaultTitle,
-          customTitle: entry.session.customTitle,
-          generation: entry.session.generation ?? 0,
-        },
+        titleState: restartTitleState(entry.session, agentSessionTitle(entry.session)),
       });
       if (opensTerminal && decision.mode === "terminal_ghostty") {
         updateTerminalOpening(currentConversation.id, { type: "attach" });
@@ -8369,21 +8378,25 @@ function App() {
     const agentKind = agentKindForBackend(input.agentBackend);
     if (!agentKind) return "unavailable";
     const snapshot = agentSessionStore.getSnapshot();
-    const liveEntry = input.conversationId
-      ? snapshot.entries.find(
-          (entry) =>
-            entry.session.conversationId === input.conversationId &&
-            entry.session.mode === "terminal_embedded" &&
-            ["starting", "running", "waiting_input"].includes(
-              entry.session.status,
-            ),
-        ) ?? null
+    const receiver = input.conversationId
+      ? conversationTerminalForSend(
+          snapshot.entries, input.conversationId, agentKind, unfinishedPlanRestartsRef.current,
+        )
       : null;
+    const liveEntry = receiver?.entry ?? null;
+    const planEntry = receiver?.restart ? receiver.entry : null;
     const project =
       projects.find((item) => item.id === input.projectId) ?? null;
     if (!liveEntry && !project) return "unavailable";
     let lane: AgentSessionCreateLane | null = null;
-    if (!liveEntry) {
+    if (planEntry) {
+      lane = restartLaneForAgentSession(
+        planEntry.session,
+        conversationsRef.current.find((item) => item.id === input.conversationId)
+          ?.credentialProfileId,
+      );
+    }
+    if (!liveEntry || (planEntry && !lane)) {
       try {
         lane = await resolveTerminalSplitAgentLane(
           snapshot.laneOptions,
@@ -8439,7 +8452,71 @@ function App() {
       // A fresh CLI gets the message as its positional prompt argument;
       // typing into a booting TUI raced its raw-mode setup and lost text.
       let promptAtSpawn = false;
-      if (liveEntry) {
+      if (planEntry) {
+        const restarted = await restartPlanTerminal(
+          planEntry.session,
+          {
+            lane: lane!,
+            model: input.model,
+            effort: input.effort,
+            permissionMode: input.permissionMode,
+            conversationId,
+            conversationTitle: conversationTitle ?? t("Conversation"),
+            fallbackTitle: agentSessionTitle(planEntry.session),
+          },
+          {
+            busy: (id) =>
+              agentPaneBusy(agentPaneViewFor(terminalActivityStore.getSnapshot(), id)),
+            busyMessage: () =>
+              t("The terminal still runs a read-only turn from Plan mode. Wait for it to end or stop it, then send again."),
+            cannotResumeMessage: () =>
+              t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
+            permissionChangedMessage: () =>
+              t("The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again."),
+            check: (id, accountId) => ipc.wallet.restartCheck({ sessionId: id, accountId }),
+            pinnedAccount: async (id) =>
+              (await agentSessionStore.refreshSessions()).find((row) => row.id === id)?.pinnedAccountId,
+            restartChosen: (stale) =>
+              restartChosen(accountRestartStore.getSnapshot().entries[stale.sessionId], stale),
+            chooseAccountMessage: () => {
+              // The panel can be late. The user needs its notice to answer.
+              void accountRestartStore.refresh().catch(() => undefined);
+              return t("This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.");
+            },
+            blockedMessage: (blocker) => {
+              switch (blocker) {
+                case "accountFolderMissing":
+                  return t("Halv cannot find the folder of the account that continues this terminal. The terminal stays open. Check the account in Connections, then send again.");
+                case "signedOut":
+                  return t("The account that continues this terminal is signed out. The terminal stays open. Sign in to the account, then send again.");
+                case "transcriptMissing":
+                  return t("The account that continues this terminal cannot open its conversation. The terminal stays open. Use the account that started the conversation, or close the terminal. Then send again.");
+              }
+            },
+            stop: (id) => agentSessionStore.kill(id),
+            waitForExit: (id) => waitForTerminalExit(id, async () => {
+              const terminals = await ipc.terminal.list();
+              if (terminals.some((row) => row.id === id && row.status === "running")) return terminals;
+              // The agent session ends shortly after its terminal. Rust
+              // refuses a pinned resume until then.
+              return (await agentSessionStore.refreshSessions())
+                .filter((row) => agentSessionWaitsForExit(row.status))
+                .map((row) => ({ id: row.id, status: "running" as const }));
+            }),
+            create: (launch) => agentSessionStore.create(launch),
+            forget: async (id) => {
+              await forgetTerminalSession(id, (old) => ipc.terminal.forget({ sessionId: old }));
+              await forgetStoppedAgentSession(id, {
+                forgetAgent: forgetAgentSession,
+                refreshAgentSessions: () => agentSessionStore.refreshSessions(),
+              });
+              void refreshTerminalSessions().catch(() => undefined);
+            },
+            unfinished: unfinishedPlanRestartsRef.current,
+          },
+        );
+        sessionId = restarted.id;
+      } else if (liveEntry) {
         sessionId = liveEntry.session.id;
       } else {
         promptAtSpawn = agentSupportsInitialPrompt(agentKind);
@@ -8470,7 +8547,7 @@ function App() {
       const target = conversationId;
       const delivery = (promptAtSpawn
         ? watchTerminalOpening(sessionId, target, reportChatError)
-        : deliverTextToTerminal(sessionId, target, input.text, reportChatError)
+        : deliverTextToTerminal(sessionId, target, input.text, reportChatError, planEntry !== null)
       ).then((delivered) => {
         input.onSettled(target, delivered);
         return delivered;
@@ -8560,17 +8637,44 @@ function App() {
 
   // The CLI must have its TUI up before input lands in its composer; text
   // and the Enter key go separately so the submit never races the paste.
-  async function deliverTextToTerminal(
+  // A message for a terminal that just opened waits for the last one before
+  // it, so messages cannot mix in the composer.
+  function deliverTextToTerminal(
     sessionId: string,
     conversationId: string,
     text: string,
     reportChatError: (message: string) => void,
+    justOpened = false,
+  ): Promise<boolean> {
+    const deliveries = firstTerminalDeliveriesRef.current;
+    const type = (opened: boolean) =>
+      typeTextIntoTerminal(sessionId, conversationId, text, reportChatError, opened);
+    const previous = deliveries.get(sessionId);
+    if (!previous && !justOpened) return type(false);
+    const typed = previous ? previous.then((delivered) => type(!delivered)) : type(true);
+    const delivery = typed.finally(() => {
+      if (deliveries.get(sessionId) === delivery) deliveries.delete(sessionId);
+    });
+    deliveries.set(sessionId, delivery);
+    return delivery;
+  }
+
+  async function typeTextIntoTerminal(
+    sessionId: string,
+    conversationId: string,
+    text: string,
+    reportChatError: (message: string) => void,
+    justOpened: boolean,
   ) {
     // An opening watcher that already follows the session keeps it.
     const ownsWatch = !terminalOpeningWatchesRef.current.has(sessionId);
     if (ownsWatch) terminalOpeningWatchesRef.current.set(sessionId, Promise.resolve(true));
     try {
       const deadline = Date.now() + 15_000;
+      // A TUI that starts loses input until it draws its composer. Wait
+      // until its output stops for a moment.
+      let lastSequence = -1;
+      let quietSince = performance.now();
       for (;;) {
         const attached = await terminalAttachWithin(sessionId, deadline);
         if (attached.session.status !== "running") {
@@ -8578,7 +8682,16 @@ function App() {
             t("The agent terminal exited before the message could be delivered."),
           );
         }
-        if (terminalAnswered(attached)) {
+        if (attached.sequence !== lastSequence) {
+          lastSequence = attached.sequence;
+          quietSince = performance.now();
+        }
+        if (
+          terminalAnswered(attached) &&
+          (!justOpened ||
+            performance.now() - quietSince >= 1_000 ||
+            Date.now() > deadline)
+        ) {
           break;
         }
         if (Date.now() > deadline) {

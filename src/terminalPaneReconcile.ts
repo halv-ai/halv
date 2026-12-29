@@ -236,6 +236,37 @@ export function applyTerminalContinuations(
 }
 
 /**
+ * Binds each pane that shows a replaced agent session to the session that a
+ * send opened in its place. The pane keeps its id, so the layout stays the
+ * same. A session that Halv forgot gets no pane.
+ */
+export function applyTerminalReplacements(
+  paneSessionIds: Readonly<Record<string, string>>,
+  successorOf: (sessionId: string) => string | null,
+  knownSessionIds: ReadonlySet<string>,
+  dismissedSessionIds: ReadonlySet<string> = new Set(),
+) {
+  let nextPaneSessionIds = paneSessionIds;
+  const reboundPaneIds: string[] = [];
+  const replacedSessionIds: string[] = [];
+  for (const [paneId, sessionId] of Object.entries(paneSessionIds)) {
+    const successorId = successorOf(sessionId);
+    if (
+      !successorId ||
+      !knownSessionIds.has(successorId) ||
+      dismissedSessionIds.has(successorId) ||
+      dismissedSessionIds.has(sessionId)
+    ) {
+      continue;
+    }
+    nextPaneSessionIds = bindPaneToSession(nextPaneSessionIds, paneId, successorId);
+    reboundPaneIds.push(paneId);
+    replacedSessionIds.push(sessionId);
+  }
+  return { paneSessionIds: nextPaneSessionIds, reboundPaneIds, replacedSessionIds };
+}
+
+/**
  * True when a new continuation shell concerns this panel: a pane shows its
  * source, or the panel closed the source just before the shell started. In
  * the second case the shell is an orphan, and the next refresh closes it.
