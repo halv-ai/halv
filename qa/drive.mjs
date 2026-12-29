@@ -38,7 +38,7 @@ if (!browser) {
   say("GAP no debugging port"); app.kill(); process.exit(2);
 }
 let page;
-for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url())); if (!page) await sleep(500); }
+for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url()) && !p.url().includes("tray")); if (!page) await sleep(500); }
 say("page", page.url());
 let n = 0;
 const shot = async (label) => { try { await page.screenshot({ path: path.join(out, `${String(++n).padStart(2, "0")}-${label}.png`), timeout: 10000 }); } catch (e) { say("shot failed", label, String(e).slice(0, 120)); } };
@@ -90,14 +90,27 @@ async function open(id, title) {
   await page.locator('button[title^="Show history"]').first().click({ timeout: 8000, force: true });
   await row.click({ position: { x: 60, y: 10 }, timeout: 8000 });
 }
-const results = [];
-/** One message in a new conversation. `leave`: the user opens another conversation before the agent ends. */
-async function run(name, { cli = "claude", stub, wait, leave = false, check, then }) {
+const results = [], blocked = [];
+/** Windows can leave the agent waiting for the answer to its cursor request, so
+ *  it never starts (another defect). Such a try says nothing about the case: it is counted apart. */
+async function run(name, o) {
   if (only && !only.has(name)) return;
-  const problems = [], tok = `qa498${name.replace(/\W/g, "")}`, title = `Case ${name}`, text = `${tok} write the report`;
+  let r;
+  for (let i = 1; i <= 6; i++) {
+    r = await attempt(name, i === 1 ? "" : ` try ${i}`, o, i > 1);
+    if (r.started) break;
+    blocked.push(name); say("NOT STARTED", name, "try " + i, r.problems, { request: r.row.request, ...r.row });
+  }
+  if (!r.started) r.problems.unshift("GAP the agent did not start in 6 tries");
+  results.push({ name, problems: r.problems }); say(r.problems.length ? "FAIL" : "PASS", name, r.problems, r.row);
+}
+/** One message in a new conversation. `leave`: the user opens another conversation before the agent ends. */
+async function attempt(name, tryLabel, { cli = "claude", stub, wait, leave = false, check, then }, stopEarly) {
+  let didStart = false;
+  const problems = [], tok = `qa498${(name + tryLabel).replace(/\W/g, "")}x`, title = `Case ${name}${tryLabel}.`, text = `${tok} write the report`;
   const row = { build, name, cli, stub };
   try {
-    const other = leave ? await conversation("claude", `Other ${name}`) : null;
+    const other = leave ? await conversation("claude", `Other ${name}${tryLabel}.`) : null;
     const id = await conversation(cli, title); mode(stub);
     await page.reload(); await page.waitForSelector(".project-tree-root", { timeout: 30000 }); await sleep(3500);
     await open(id, title); await sleep(2000);
@@ -111,12 +124,13 @@ async function run(name, { cli = "claude", stub, wait, leave = false, check, the
     while (Date.now() - at < wait) {
       sid ??= (await invoke("terminal_list", {})).find((s) => !before.has(s.id))?.id;
       let term = null;
-      if (sid) { const a = await invoke("terminal_attach", { sessionId: sid }).catch((e) => ({ error: String(e) })); term = a.error ? a : { status: a.session.status, exit: a.session.exitCode, seq: a.sequence, bytes: a.scrollback.length, request: a.scrollback.includes("\x1b[6n"), text: plain(a.scrollback).slice(0, 160) }; if (!a.error) row.raw = a.scrollback.slice(0, 300); }
+      if (sid) { const a = await invoke("terminal_attach", { sessionId: sid }).catch((e) => ({ error: String(e) })); term = a.error ? a : { status: a.session.status, exit: a.session.exitCode, seq: a.sequence, bytes: a.scrollback.length, request: a.scrollback.includes("\x1b[6n"), text: plain(a.scrollback).slice(0, 160) }; if (!a.error) { row.raw = a.scrollback.slice(0, 300); row.request ||= a.scrollback.includes("\x1b[6n"); } }
       const v = await view(), key = JSON.stringify([v, term && { ...term, bytes: 0, seq: 0 }]);
       if (key !== last) { last = key; seen.push({ ms: Date.now() - at, ...v, term }); }
       if (errorMs === null && (v.alerts.length || v.notice.some((x) => x.includes("failed")))) { errorMs = Date.now() - at; await shot(`${name}-error`); }
       if (backMs === null && errorMs !== null && (v.composer?.includes(tok) || v.queued.some((q) => q.includes(tok)))) backMs = Date.now() - at;
-      if (leave && !left && sid && Date.now() - at > 1200) { await open(other, `Other ${name}`); left = true; row.leftMs = Date.now() - at; }
+      if (leave && !left && sid && Date.now() - at > 1200) { await open(other, `Other ${name}${tryLabel}.`); left = true; row.leftMs = Date.now() - at; }
+      if (stopEarly && Date.now() - at > 7000 && !agent().slice(logAt).some((e) => e.s.startsWith("start"))) break;
       await sleep(120);
     }
     await shot(`${name}-end`);
@@ -126,16 +140,16 @@ async function run(name, { cli = "claude", stub, wait, leave = false, check, the
     const term = seen.at(-1)?.term;
     Object.assign(row, { composer: v.composer, queuedUi: v.queued, queuedDb: db, alerts: v.alerts, notice: v.notice, errorMs, backMs, terminal: term, agent: ev,
       writes: writes.slice(writeAt).filter((w) => w.body.includes(tok) || /"data":"\\r"/.test(w.body)).map((w) => ({ ms: w.at - at, body: w.body.slice(0, 120) })) });
-    fs.writeFileSync(path.join(out, `case-${name}.json`), JSON.stringify({ ...row, seen }, null, 1));
+    fs.writeFileSync(path.join(out, `case-${name}${tryLabel.replace(/ /g, "-")}.json`), JSON.stringify({ ...row, seen }, null, 1));
     const started = ev.find((e) => e.s.startsWith("start"));
-    if (!started) problems.push("AGENT DID NOT START");
+    didStart = Boolean(started);
     const inBox = v.composer === text ? 1 : v.composer?.includes(tok) ? 2 : 0;
     await check({ row, v, db, inBox, ev, started, term, tok, seen, bad: (p) => problems.push(p) });
     if (then && !problems.length) await then({ id, tok, text, title, row, bad: (p) => problems.push(p) });
-  } catch (e) { problems.push("GAP " + String(e.message ?? e).slice(0, 500)); await dump(`${name}-gap`).catch(() => {}); }
-  results.push({ name, problems }); say(problems.length ? "FAIL" : "PASS", name, problems, row);
+  } catch (e) { didStart = true; problems.push("GAP " + String(e.message ?? e).slice(0, 500)); await dump(`${name}-gap`).catch(() => {}); }
   for (const s of await invoke("terminal_list", {}).catch(() => [])) await invoke("terminal_close", { sessionId: s.id }).catch(() => {});
   await sleep(800);
+  return { started: didStart, problems, row };
 }
 const delivered = ({ v, db, inBox, row, bad }) => {
   if (inBox || v.queued.length || db) bad(`the message came back: composer ${inBox}, queue ${v.queued.length}, saved ${db}`);
@@ -179,5 +193,5 @@ async function main() {
 let code = 0;
 try { await main(); } catch (e) { code = 1; say("FAILED", String(e.stack ?? e).slice(0, 900)); await dump("failed").catch(() => {}); }
 try { fs.copyFileSync(path.join(bin, "agent.log"), path.join(out, "agent.log")); } catch {}
-say("SUMMARY", build, os.release()); for (const r of results) say(r.problems.length ? "FAIL" : "PASS", r.name, r.problems.join(" | "));
+say("SUMMARY", build, os.release()); say("tries where the agent did not start:", blocked.length, blocked.join(", ")); for (const r of results) say(r.problems.length ? "FAIL" : "PASS", r.name, r.problems.join(" | "));
 app.kill(); await sleep(500); process.exit(code || (results.some((r) => r.problems.length) ? 1 : 0));

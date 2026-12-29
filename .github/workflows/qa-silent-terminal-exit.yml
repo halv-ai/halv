@@ -3,7 +3,7 @@ name: QA silent terminal exit
 on:
   push:
     branches: ["qa/silent-terminal-exit-app"]
-    paths: [qa/drive.mjs, qa/stub.rs]
+    paths: [qa/drive.mjs, qa/stub.rs, .github/workflows/qa-silent-terminal-exit.yml]
 permissions:
   contents: read
 concurrency:
@@ -17,18 +17,20 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { build: head, sha: d9f48ef75dd8e0d4a7ce6f6591190a0216aeef70 }
-          - { build: main, sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: head-with-500, sha: d9f48ef75dd8e0d4a7ce6f6591190a0216aeef70 }
+          - { build: main-with-500, sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
     runs-on: windows-2025
     timeout-minutes: 90
     env:
       APP_REF: ${{ matrix.sha }}
+      # The Rust files of PR 500, so that the agent always starts on Windows.
+      START_FIX: 351cf161e615d59dae28277f21cfd8a826df4fd8
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: app
         with:
           path: pkg
-          key: qa-silent-exit-app-${{ matrix.sha }}
+          key: qa-silent-exit-app-${{ matrix.sha }}-351cf161
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.app.outputs.cache-hit != 'true'
         with:
@@ -65,6 +67,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$APP_REF"
+          git fetch --depth=1 origin "$START_FIX"
+          git checkout "$START_FIX" -- src-tauri/src/terminal.rs src-tauri/src/terminal/cursor_request.rs src-tauri/src/terminal/tests/cursor_request_tests.rs
+          git diff --cached --stat HEAD
           node scripts/fetch-crux.mjs & b=$!
           (pnpm install --frozen-lockfile && pnpm build) & c=$!
           node scripts/build-supervisor.mjs
@@ -76,7 +81,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: pkg
-          key: qa-silent-exit-app-${{ matrix.sha }}
+          key: qa-silent-exit-app-${{ matrix.sha }}-351cf161
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: driver
