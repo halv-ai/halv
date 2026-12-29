@@ -116,7 +116,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const workspace = { result: Promise.resolve(null) };
   const scope = {
     window: { setTimeout, clearTimeout, crypto }, draftRef: { current: "" },
-    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Set() }, composerSendsRef: { current: new Set() }, draftClearsRef: { current: new Set() },
+    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() }, unsavedDraftsRef: { current: new Set() }, uncreatedDraftsRef: { current: new Map() }, composerSendsRef: { current: new Set() }, draftClearsRef: { current: new Set() },
     chatRoutePublications: { current: new Map() }, captureChatError: () => noOp,
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
     activeRewind: () => false, conversationRewindsRef: { current: new Map() },
