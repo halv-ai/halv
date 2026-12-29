@@ -1,0 +1,125 @@
+name: QA PR 479 browser panel
+
+on:
+  push:
+    branches:
+      - qa/pr479-browser-panel
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  panel:
+    name: Browser panel (${{ matrix.side }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: pr
+            sha: 9b85b30c05e2286c01c887ed4289f1370d7043dd
+            port: 4731
+          - side: main
+            sha: c188d359097924b9555a4fb3b0fd781996032606
+            port: 4732
+          # The PR without its isCurrent() checks: the [guard] cases must fail here.
+          - side: control
+            sha: 9b85b30c05e2286c01c887ed4289f1370d7043dd
+            port: 4733
+    env:
+      SHA: ${{ matrix.sha }}
+      APP: ${{ github.workspace }}/app
+      OUT: ${{ github.workspace }}/out
+      BASE: http://127.0.0.1:${{ matrix.port }}
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: script
+          persist-credentials: false
+
+      - name: Checkout the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          path: app
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install dependencies and Chromium
+        working-directory: app
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Run the spec of the PR
+        if: matrix.side == 'pr'
+        working-directory: app
+        env:
+          HALV_VISUAL_PORT: 1495
+        run: |
+          mkdir -p "$OUT"
+          set -o pipefail
+          pnpm exec playwright test tests/visual/browser-navigation.visual.spec.ts --reporter=list 2>&1 | tee "$OUT/spec.log"
+
+      - name: Remove the checks
+        if: matrix.side == 'control'
+        working-directory: app
+        run: |
+          f=src/components/BrowserPanel.tsx
+          test "$(grep -c 'operation.isCurrent()' "$f")" = 3
+          sed -i -e 's/if (!operation.isCurrent()) return;//' -e 's/if (operation.isCurrent()) {/if (operation) {/' "$f"
+          test "$(grep -c 'isCurrent()' "$f")" = 0
+          git diff
+
+      - name: Run the cases
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          cp script/qa/pr479/probe.tsx app/tests/visual/qaPr479Probe.tsx
+          (cd app && exec node_modules/.bin/vite --host 127.0.0.1 --port ${{ matrix.port }} --strictPort) > "$OUT/vite.log" 2>&1 &
+          for i in $(seq 60); do curl -fs "$BASE/ux-audit.html" > /dev/null && break; sleep 1; done
+          set -o pipefail
+          node script/qa/pr479/drive.mjs ${{ matrix.side }} 2>&1 | tee "$OUT/cases.log"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-pr479-${{ matrix.side }}
+          path: out/**
+
+  compare:
+    name: Captures of the PR and main
+    needs: panel
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for s in pr main; do gh run download ${{ github.run_id }} -R ${{ github.repository }} -n qa-pr479-$s -D $s; done
+          python3 -m venv v && v/bin/pip -q install pillow
+          v/bin/python qa/pr479/compare.py pr main
