@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { WalletStaleSession } from "../../src/accountWallet.ts";
 import type { AgentSession } from "../../src/agentSessions.ts";
 import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
 import type { ConversationSummary, TerminalSession } from "../../src/types.ts";
@@ -32,6 +33,7 @@ async function openPlanTerminal(
   page: Page,
   { agentKind, laneKind, backend }: (typeof AGENTS)[number],
   cliSessionId: string | null = CLI,
+  stale?: WalletStaleSession,
 ) {
   const agent: AgentSession = {
     id: OLD, agentKind, laneKind, mode: "terminal_embedded", projectId: 1,
@@ -50,7 +52,7 @@ async function openPlanTerminal(
     cwd: CWD, shell: "/bin/zsh", pid: 4242, executionProfile: "full_access", agentKind, status: "running",
     cols: 100, rows: 30, startedAt: NOW,
   } as TerminalSession;
-  await page.addInitScript(({ agent, conversation, terminal, paneId, now }) => {
+  await page.addInitScript(({ agent, conversation, terminal, stale, paneId, now }) => {
     const layout = {
       version: 1, activeTabId: "plan-tab", activeLeafId: paneId,
       tabs: [{ tabId: "plan-tab", root: { type: "leaf", leafId: paneId } }],
@@ -66,8 +68,8 @@ async function openPlanTerminal(
         cols: 100, rows: 30, scrollback: "", updatedAt: now,
       }],
     }));
-    (window as unknown as ProbeWindow).__harnessTerminalRestart = { conversation, live: { agent, terminal } };
-  }, { agent, conversation, terminal, paneId: PANE, now: NOW });
+    (window as unknown as ProbeWindow).__harnessTerminalRestart = { conversation, live: { agent, terminal, stale } };
+  }, { agent, conversation, terminal, stale, paneId: PANE, now: NOW });
   await openWorkspaceTabs(page, "dark", "slow=1500");
   await stripTab(page, TITLE).click();
 }
@@ -140,6 +142,22 @@ test("a Plan terminal stays open when the active account is signed out", async (
 
   await expect(notice(page)).toContainText("The account that continues this terminal is signed out.");
   await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  expect(await launches(page)).toEqual([]);
+  await expectAnnotationInQueue(page);
+});
+
+test("a Plan terminal stays open until the user answers the account switch", async ({ page }) => {
+  await openPlanTerminal(page, AGENTS[0], CLI, {
+    sessionId: OLD, provider: "claude", previousAccountId: "old-account", nextAccountId: null,
+  });
+  await page.evaluate(() => {
+    (window as unknown as ProbeWindow).__harnessRestartBlocker = "transcriptMissing";
+  });
+  await sendAnnotation(page, "Make it blue");
+
+  await expect(notice(page)).toContainText("Select Restart or Keep old account in its account notice, then send again.");
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  await expect(pane(page).getByRole("button", { name: "Keep old account", exact: true })).toBeVisible();
   expect(await launches(page)).toEqual([]);
   await expectAnnotationInQueue(page);
 });

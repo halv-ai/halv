@@ -2065,6 +2065,7 @@
   "This session stays open. Continue in this terminal when you have quota again.": "此工作階段會保持開啟。額度恢復後，請在此終端機繼續。",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.": "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.": "此終端機顯示在它自己的分頁中。",
+  "This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.": "此終端機仍在使用切換前的帳戶。終端機會保持開啟。請在該終端機的帳戶提示中選擇「重新啟動」或「保留先前的帳戶」，然後重新傳送。",
   "This turn changed files outside the project. Halv cannot undo these changes.": "這一輪修改了專案外的檔案。Halv 無法復原這些變更。",
   "This turn is not revertible because Halv could not safely capture its preimage.": "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.": "This update includes reliability improvements, bug fixes, and interface polish.",

@@ -12,7 +12,7 @@ import {
   restartTitleState,
   type UnfinishedPlanRestarts,
 } from "./planTerminal";
-import { waitForTerminalExit } from "./accountRestart";
+import { accountRestartStore, restartChosen, waitForTerminalExit } from "./accountRestart";
 import { agentPaneBusy } from "./agentPaneStatus";
 import { dismissSignInTerminal } from "./signInTerminal";
 import {
@@ -8397,6 +8397,13 @@ function App() {
             cannotResumeMessage: () =>
               t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
             check: (id, accountId) => ipc.wallet.restartCheck({ sessionId: id, accountId }),
+            restartChosen: (stale) =>
+              restartChosen(accountRestartStore.getSnapshot().entries[stale.sessionId], stale),
+            chooseAccountMessage: () => {
+              // The panel can be late. The user needs its notice to answer.
+              void accountRestartStore.refresh().catch(() => undefined);
+              return t("This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.");
+            },
             blockedMessage: (blocker) => {
               switch (blocker) {
                 case "accountFolderMissing":

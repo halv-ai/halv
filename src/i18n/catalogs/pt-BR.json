@@ -2065,6 +2065,7 @@
   "This session stays open. Continue in this terminal when you have quota again.": "Esta sessão continua aberta. Retome neste terminal quando houver cota novamente.",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.": "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.": "Este terminal aparece na aba dele.",
+  "This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.": "Este terminal ainda usa a conta de antes da troca. O terminal continua aberto. Escolha \"Reiniciar\" ou \"Manter a conta anterior\" no aviso de conta do terminal e envie de novo.",
   "This turn changed files outside the project. Halv cannot undo these changes.": "Este turno alterou arquivos fora do projeto. O Halv não pode desfazer essas alterações.",
   "This turn is not revertible because Halv could not safely capture its preimage.": "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.": "This update includes reliability improvements, bug fixes, and interface polish.",

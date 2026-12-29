@@ -375,7 +375,7 @@ pub struct WalletSelectResult {
 
 /// A live agent pane that still runs an account that is no longer active.
 /// A restart with the CLI session resumed moves it to the active account.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletStaleSession {
     pub session_id: String,
@@ -1960,6 +1960,7 @@ pub async fn wallet_restart_check(
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
             fresh: false,
             kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
         });
     };
@@ -1988,7 +1989,7 @@ pub async fn wallet_restart_check(
         restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
     });
     if account_id.is_none() {
-        check.kept_account_id = kept_account(&session.id, provider);
+        add_switch_answer(&mut check, &session.id, provider);
     }
     if terminal_limit == Some(true)
         && account_id.is_some()
@@ -2014,20 +2015,34 @@ pub async fn wallet_restart_check(
     Ok(check)
 }
 
-/// The account that the user kept a pane on. A new sign-in of the active
-/// account has the same id and another folder, and only that sign-in can
-/// start a process.
-fn kept_account(session_id: &str, provider: WalletProvider) -> Option<String> {
+/// Adds the user's answer to the account switch of a pane: the account that
+/// the user kept it on, or the switch that has no answer yet. A new sign-in
+/// of the active account has the same id and another folder, and only that
+/// sign-in can start a process.
+fn add_switch_answer(
+    check: &mut restart_check::WalletRestartCheck,
+    session_id: &str,
+    provider: WalletProvider,
+) {
     let homes = current_launch_homes();
-    let kept = LAUNCHES
-        .lock()
-        .expect("wallet launch lock poisoned")
-        .as_ref()
-        .and_then(|registry| registry.kept_account(session_id, homes))?;
     let active = with_wallet(|wallet| Ok(wallet.active_id(provider)))
         .ok()
         .flatten();
-    (active.as_deref().unwrap_or(SYSTEM_ACCOUNT_ID) != kept).then_some(kept)
+    let launches = LAUNCHES.lock().expect("wallet launch lock poisoned");
+    let Some(registry) = launches.as_ref() else {
+        return;
+    };
+    check.kept_account_id = registry
+        .kept_account(session_id, &homes)
+        .filter(|kept| active.as_deref().unwrap_or(SYSTEM_ACCOUNT_ID) != kept);
+    check.unanswered_switch = registry
+        .unanswered_switch(session_id, provider, active.as_deref(), &homes)
+        .map(|launch| WalletStaleSession {
+            session_id: launch.session_id,
+            provider: launch.provider,
+            previous_account_id: launch.previous_account_id,
+            next_account_id: active,
+        });
 }
 
 /// Keeps panes on their account. They ask again after the next switch to
