@@ -1,17 +1,21 @@
-name: QA tests hidden by the live_ filter
+name: QA live_ filter on macOS
 on:
   push:
     branches: ["qa/3851-*"]
 permissions:
   contents: read
 concurrency:
-  group: qa-3851-${{ github.ref }}
+  group: qa-3851-macos-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # The same steps as the Rust tests job of a release, on an Intel runner.
+  # The same steps as the Rust tests job of a release.
   measure:
-    name: macOS Intel
-    runs-on: macos-15-intel
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     defaults:
       run:
@@ -70,6 +74,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: qa-3851-macos-intel
+          name: qa-3851-${{ matrix.os }}
           path: ${{ runner.temp }}/out/*
           retention-days: 14
