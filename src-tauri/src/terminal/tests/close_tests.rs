@@ -89,6 +89,29 @@ fn the_first_close_ends_the_shell_and_its_program() {
         .expect("the closed terminal should go");
 }
 
+/// The reader keeps the terminal until the console host closes the output, so
+/// a terminal that goes away proves that no host stays behind.
+#[test]
+fn a_close_ends_the_console_host() {
+    let manager = TerminalManager::default();
+    let (terminal, _) = open_shell_with_program(&manager, "close-console");
+    let kept = Arc::downgrade(&terminal);
+    drop(terminal);
+
+    manager
+        .close_session("close-console")
+        .expect("the close should succeed");
+    wait_for("the exit of the shell", || {
+        kept.upgrade()
+            .is_none_or(|terminal| terminal.snapshot().status == "exited")
+    });
+    manager
+        .forget_session("close-console")
+        .expect("the closed terminal should go");
+
+    wait_for("the end of the output", || kept.upgrade().is_none());
+}
+
 #[test]
 fn a_close_that_cannot_end_the_shell_returns_the_error() {
     let manager = TerminalManager::default();
