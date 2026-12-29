@@ -2617,6 +2617,34 @@ function App() {
     setDraftAttachmentsState(attachments);
   }
 
+  function keepDraftText(conversationId: string, text: string) {
+    const transfer = heldQueueWriter.savingDraft.get(conversationId);
+    if (transfer) {
+      transfer.edited = true;
+      if (!text.startsWith(transfer.submitted)) transfer.submitted = "";
+    }
+    draftsByConversationRef.current.set(conversationId, text);
+    // Rewind is temporary. A restart should reopen the draft from before it.
+    if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
+      scheduleConversationDraftSave(conversationId, text);
+    }
+  }
+
+  /** Takes a sent text out of the draft of its conversation. The user can have another one open by then. */
+  function removeSentText(conversationId: string, sent: string) {
+    const text = draftsByConversationRef.current.get(conversationId) ?? "";
+    if (deletedConversationIdsRef.current.has(conversationId) || !text.startsWith(sent)) return;
+    const rest = text.slice(sent.length);
+    keepDraftText(conversationId, rest);
+    // With workspace tabs, the composer can still hold this draft after the current conversation changes.
+    const composerOwner = featureFlagStore.getSnapshot().workspaceTabs
+      ? composerDraftOwnerRef.current
+      : currentConversationIdRef.current;
+    if (composerOwner !== conversationId) return;
+    draftRef.current = rest;
+    setDraftState(rest);
+  }
+
   // `guidedTask` is for prepareGuidedFirstTask: it creates the draft in the
   // same call that sets the "prepared" phase, before React renders it.
   function setDraft(
@@ -2631,16 +2659,7 @@ function App() {
     if (conversationId) {
       // Text that starts in a composer without a terminal is an ordinary draft.
       if (startsEmpty && !showProTerminalSurface) forgetReturnedMessage(conversationId);
-      const transfer = heldQueueWriter.savingDraft.get(conversationId);
-      if (transfer) {
-        transfer.edited = true;
-        if (!resolved.startsWith(transfer.submitted)) transfer.submitted = "";
-      }
-      draftsByConversationRef.current.set(conversationId, resolved);
-      // Rewind is temporary. A restart should reopen the draft from before it.
-      if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
-        scheduleConversationDraftSave(conversationId, resolved);
-      }
+      keepDraftText(conversationId, resolved);
     } else if (resolved.trim()) {
       createConversationDraft(resolved, options);
     } else {
@@ -15763,9 +15782,20 @@ function App() {
           onCommandPaletteOpen={() => {
             void refreshCustomPrompts(composerProject?.rootPath ?? null);
           }}
-          onSteer={async (text, paths) => {
-            const receipt = holdForSend({ discard: () => setReferenceIds([], referenceScope(currentConversationId, null)) });
-            await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);
+          onSteer={async (text, paths, submittedDraft) => {
+            const conversationId = currentConversationId;
+            const receipt = holdForSend({
+              // Until React renders, the field still shows the sent text, and the next key would bring it back.
+              discard: () => flushSync(() => {
+                if (!conversationId) return;
+                removeSentText(conversationId, submittedDraft);
+                setReferenceIds(
+                  (current) => current.filter((id) => !referenceIds.includes(id)),
+                  referenceScope(conversationId, null),
+                );
+              }),
+            });
+            await handleSteerMessage(referencedText(text, references), paths, conversationId, referenceIds);
             receipt.stored();
           }}
           onEditQueued={handleEditQueued}

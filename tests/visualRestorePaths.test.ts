@@ -48,6 +48,7 @@ test("the terminal attach visual spec runs for terminal and returned message pat
     "tests/visual/terminal-attach.visual.spec.ts",
     "tests/visual/terminalReplayProbe.tsx",
     "tests/visual/continueInTerminal.ts",
+    "tests/visual/steer-draft.visual.spec.ts",
   ]) {
     assert.ok(attachPaths.test(path), `${path} should run the terminal attach spec`);
   }
@@ -72,7 +73,7 @@ test("the terminal attach visual spec skips unrelated paths", () => {
 test("the workflow gives each path list its own visual specs", () => {
   for (const [name, specs] of [
     ["RESTORE_PATHS", ["workspace-tab-restore", "terminal-restore"]],
-    ["ATTACH_PATHS", ["terminal-attach"]],
+    ["ATTACH_PATHS", ["terminal-attach", "steer-draft"]],
   ] as const) {
     const added = new RegExp(`grep -Eq "\\$${name}" <<< "\\$changed"; then\\n\\s+specs="\\$specs (.+)"\\n`).exec(workflow);
     assert.deepEqual(added?.[1].split(" "), specs.map((spec) => `tests/visual/${spec}.visual.spec.ts`));

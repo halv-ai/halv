@@ -28,7 +28,6 @@ import {
   partitionDroppedPaths,
 } from "../composerDrop";
 import type { QueueWait } from "../heldQueue";
-import { holdForSend } from "../sendReceipt";
 import { nativeDropPoint } from "../nativeDropPoint";
 import { terminalDropBridge } from "../terminalDrop";
 import {
@@ -167,7 +166,8 @@ type ChatComposerProps = {
   /** A promise settles after the change, or after the user declines it. */
   onModeChange: (mode: Exclude<ChatMode, "legacy_restricted">) => void | Promise<unknown>;
   onWorkflowModeChange: (mode: WorkflowMode) => Promise<void>;
-  onSteer: (text: string, mentions?: string[]) => Promise<void>;
+  /** Resolves when the agent has the message and its text is out of the draft. */
+  onSteer: (text: string, mentions: string[], submittedDraft: string) => Promise<void>;
   onEditQueued: (id: string) => void;
   onRemoveQueued: (id: string) => void;
   onSend: (mentions?: string[], attachments?: ImageAttachment[]) => void;
@@ -568,7 +568,6 @@ export function ChatComposer({
   const stashPanelId = useId();
   const [draggingImages, setDraggingImages] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const latestDraftRef = useRef(draft);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerDropZoneRef = useRef<HTMLDivElement>(null);
   const nativePathDropRef = useRef<(paths: string[]) => void>(() => undefined);
@@ -741,7 +740,6 @@ export function ChatComposer({
         : primaryAction.disabledReason;
   const emptySend = !steerPending &&
     action.disabledReason === "Type a message or attach an image first.";
-  latestDraftRef.current = draft;
   const mentionToken = useMemo(
     () =>
       slashDraft || shellMode || recalling
@@ -1705,23 +1703,10 @@ export function ChatComposer({
 
     const trimmed = draft.trim();
     if (sendPending && primaryAction.kind === "steer") {
-      const submittedDraft = draft;
       setSteerError(null);
       setSteerPending(true);
-      const receipt = holdForSend({
-        discard() {
-          const latestDraft = latestDraftRef.current;
-          if (latestDraft === submittedDraft) {
-            onDraftChange("");
-          } else if (latestDraft.startsWith(submittedDraft)) {
-            onDraftChange(latestDraft.slice(submittedDraft.length));
-          }
-          setFileMentions([]);
-        },
-      });
       try {
-        await onSteer(trimmed, currentMentionPaths());
-        receipt.stored();
+        await onSteer(trimmed, currentMentionPaths(), draft);
       } catch (error) {
         setSteerError(errorMessage(error));
       } finally {
