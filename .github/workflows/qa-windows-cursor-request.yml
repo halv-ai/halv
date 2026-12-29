@@ -46,15 +46,16 @@ jobs:
         with:
           node-version: 22
       - if: steps.app.outputs.cache-hit != 'true'
+        run: node scripts/fetch-rtk.mjs
+      - if: steps.app.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$APP_REF"
-          node scripts/fetch-rtk.mjs & a=$!
           node scripts/fetch-crux.mjs & b=$!
           (pnpm install --frozen-lockfile && pnpm build) & c=$!
           node scripts/build-supervisor.mjs
-          wait $a; wait $b; wait $c
+          wait $b; wait $c
           pnpm tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}' -- --locked
           ls -la src-tauri/target/debug/*.exe src-tauri/target/debug/*.dll || true
           mkdir -p pkg; cp src-tauri/target/debug/*.exe pkg/; cp src-tauri/target/debug/*.dll pkg/ 2>/dev/null || true
