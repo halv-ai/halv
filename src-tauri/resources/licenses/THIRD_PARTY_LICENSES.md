@@ -3594,31 +3594,31 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zbus 5.16.0
+### zbus 5.19.1
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zbus 6.8.0
+### zbus 6.9.0
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zbus_macros 5.16.0
+### zbus_macros 5.19.1
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zbus_macros 6.8.0
+### zbus_macros 6.9.0
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zbus_names 4.3.2
+### zbus_names 4.3.5
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
@@ -3720,19 +3720,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/z-galaxy/zruntime
 - License texts: [t-23671245a853](#t-23671245a853) (`LICENSE`)
 
-### zvariant 5.12.0
+### zvariant 5.15.1
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zvariant_derive 5.12.0
+### zvariant_derive 5.15.1
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
 - License texts: [t-a0e7d0739e03](#t-a0e7d0739e03) (`LICENSE`)
 
-### zvariant_utils 3.4.0
+### zvariant_utils 4.2.0
 
 - License: MIT
 - Source: https://github.com/z-galaxy/zbus/
