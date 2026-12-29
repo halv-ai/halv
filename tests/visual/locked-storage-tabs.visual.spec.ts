@@ -138,8 +138,8 @@ async function openInTab(page: Page, sessionId: string) {
  *  at once and waits for the database. */
 async function startAdoption(page: Page) {
   const sessionId = await page.evaluate(async () => {
-    // @ts-expect-error Served by the harness dev server.
-    const { emitHarnessEvent } = (await import("/src/harness/mock-ipc.ts")) as typeof import("../../src/harness/mock-ipc");
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = (await import(modulePath)) as typeof import("../../src/harness/mock-ipc");
     const { invoke } = (window as typeof window & {
       __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<unknown> };
     }).__TAURI_INTERNALS__;
