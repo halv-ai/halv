@@ -17,7 +17,8 @@ The supervisor is a standalone binary: `halv-supervisor`.
 The crate lives at `src-tauri/supervisor/` with its own lockfile.
 The app talks to it over a unix domain socket with mode 0600.
 The protocol is one JSON object per line, with a version handshake.
-The socket lives in the app data directory.
+The socket lives in the `run` folder of the app data directory.
+The app still finds a supervisor that an older version started at `supervisor.sock` in the app data directory.
 
 The supervisor detaches from the app with `setsid`.
 An app exit, clean or not, does not stop the supervisor.
@@ -166,6 +167,12 @@ Double ownership: on unix, only the supervisor opens PTYs.
 The app reconnects a dropped attach stream with capped exponential backoff.
 The client resumes from the next output sequence and keeps the pane running.
 The app marks the pane failed only when the session is missing or the protocol differs.
+Sandboxed commands on Linux: the sandbox covers the `run` folder on each host mount that shows it.
+It does not look for a mount of a single socket file from that folder.
+Such a mount needs root on the host and a deliberate command.
+It also keeps the old file when the supervisor makes its socket again.
+It finds the mounts when the command starts.
+A mount that the host makes later can show the folder to a command that is still running.
 
 ## Out of scope
 

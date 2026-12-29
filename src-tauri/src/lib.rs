@@ -4,6 +4,8 @@ mod analytics;
 mod app_data;
 #[cfg(target_os = "macos")]
 mod app_menu;
+#[cfg(unix)]
+mod app_sockets;
 mod app_update;
 mod auth;
 mod automations;

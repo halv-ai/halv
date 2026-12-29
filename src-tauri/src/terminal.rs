@@ -1262,6 +1262,7 @@ impl TerminalManager {
                 }
             },
         };
+        let socket_in_use = crate::supervisor_link::socket_path(&app_data_dir);
         // A killed session must not continue in a shell.
         let marked = if kill_sessions {
             self.mark_supervised_sessions_stopped()
@@ -1271,11 +1272,14 @@ impl TerminalManager {
         let outcome = restart_supervisor_with(
             client,
             kill_sessions,
-            || crate::supervisor_link::wait_for_socket_release(&app_data_dir),
+            || crate::supervisor_link::wait_for_socket_release(&socket_in_use),
             || crate::supervisor_link::ensure_running(&app_data_dir, env!("CARGO_PKG_VERSION")),
         );
         match outcome {
             Ok(SupervisorRestartOutcome::Restarted(mut client)) => {
+                let socket_path = crate::supervisor_link::socket_path(&app_data_dir)
+                    .to_string_lossy()
+                    .into_owned();
                 let pid = client.supervisor_pid();
                 let supervisor_version = client.supervisor_version().to_string();
                 let supervisor_stale = is_supervisor_stale(
@@ -1527,11 +1531,12 @@ impl TerminalManager {
             client.supervisor_version(),
             env!("CARGO_PKG_VERSION"),
         );
+        let socket_in_use = crate::supervisor_link::socket_path(&app_data_dir);
         match swap_stale_supervisor_with(
             client,
             stale,
             app_running_sessions,
-            || crate::supervisor_link::wait_for_socket_release(&app_data_dir),
+            || crate::supervisor_link::wait_for_socket_release(&socket_in_use),
             || crate::supervisor_link::ensure_running(&app_data_dir, env!("CARGO_PKG_VERSION")),
         ) {
             StaleSwapOutcome::Kept(client) => {
@@ -1679,7 +1684,7 @@ impl TerminalManager {
             }
             match summary.status {
                 SessionStatus::Running => {
-                    let attach_socket = socket.clone();
+                    let attach_app_data_dir = app_data_dir.clone();
                     let attach_version = app_version.to_string();
                     let ensure_app_data_dir = app_data_dir.clone();
                     let ensure_version = app_version.to_string();
@@ -1705,7 +1710,7 @@ impl TerminalManager {
                             },
                             attach: move |id: &str, from_sequence: Option<u64>| {
                                 SupervisorClient::attach_from_sequence(
-                                    &attach_socket,
+                                    crate::supervisor_link::socket_path(&attach_app_data_dir),
                                     &attach_version,
                                     id,
                                     from_sequence,
@@ -2158,12 +2163,15 @@ impl TerminalManager {
             })),
             #[cfg(unix)]
             Backend::Supervised => {
-                let socket = crate::supervisor_link::socket_path(&self.supervisor_app_data_dir()?);
+                let app_data_dir = self.supervisor_app_data_dir()?;
                 let app_version = app_version.to_string();
                 Ok(supervised_input_sink(
                     terminal,
                     session_id.to_string(),
-                    move || SupervisorClient::connect(&socket, &app_version),
+                    move || {
+                        let socket = crate::supervisor_link::socket_path(&app_data_dir);
+                        SupervisorClient::connect(&socket, &app_version)
+                    },
                 ))
             }
         }
@@ -3597,7 +3605,7 @@ fn spawn_supervisor_attach(
     supervisor_sink: SupervisorConnectionEventSink,
     register_on_success: bool,
 ) -> TerminalResult<()> {
-    let socket = crate::supervisor_link::socket_path(&app_data_dir);
+    let attach_app_data_dir = app_data_dir.clone();
     let attach_version = app_version.clone();
     let ensure_manager = manager.clone();
     spawn_supervisor_attach_with(
@@ -3618,6 +3626,7 @@ fn spawn_supervisor_attach(
                 Ok(())
             },
             attach: move |id: &str, from_sequence: Option<u64>| {
+                let socket = crate::supervisor_link::socket_path(&attach_app_data_dir);
                 SupervisorClient::attach_from_sequence(&socket, &attach_version, id, from_sequence)
             },
             wait: thread::sleep,
@@ -7518,6 +7527,18 @@ mod tests {
     #[test]
     #[ignore = "requires the standalone supervisor binary to be built"]
     fn supervised_session_is_adopted_by_a_second_manager() {
+        assert_a_second_manager_adopts_a_session(crate::app_sockets::supervisor);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires the standalone supervisor binary to be built"]
+    fn a_session_of_an_older_supervisor_is_adopted_after_an_update() {
+        assert_a_second_manager_adopts_a_session(crate::app_sockets::old_supervisor);
+    }
+
+    #[cfg(unix)]
+    fn assert_a_second_manager_adopts_a_session(socket_path: fn(&Path, bool) -> PathBuf) {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let binary = [
             manifest_dir.join("supervisor/target/debug/halv-supervisor"),
@@ -7548,7 +7569,8 @@ mod tests {
             }
             Err(error) => panic!("failed to probe Unix socket support: {error}"),
         }
-        let socket = crate::supervisor_link::socket_path(&root);
+        crate::app_sockets::create_folder(&root).expect("socket folder should exist");
+        let socket = socket_path(&root, cfg!(debug_assertions));
         let log = crate::supervisor_link::log_path(&root);
         let child = std::process::Command::new(binary)
             .arg("--socket")
@@ -8498,7 +8520,7 @@ mod tests {
             fn start(supervisor: &Arc<InProcessSupervisor>) -> Self {
                 let dir =
                     std::env::temp_dir().join(format!("halv-iso-{:08x}", rand::random::<u32>()));
-                std::fs::create_dir_all(&dir).unwrap();
+                crate::app_sockets::create_folder(&dir).unwrap();
                 let listener =
                     UnixListener::bind(crate::supervisor_link::socket_path(&dir)).unwrap();
                 let loss = Arc::new(Mutex::new(OpenLoss::Nothing));

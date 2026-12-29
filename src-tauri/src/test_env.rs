@@ -160,6 +160,19 @@ impl Drop for ChildEnvGuard {
     }
 }
 
+/// Binds a socket at a path of any length. The limit of a socket path applies
+/// to the text that `bind` gets, so this binds through a short link.
+#[cfg(unix)]
+pub(crate) fn bind_socket(path: &std::path::Path) -> std::os::unix::net::UnixListener {
+    let link = PathBuf::from("/tmp").join(format!("halv-{:016x}", rand::random::<u64>()));
+    let folder = path.parent().expect("a socket should be in a folder");
+    let name = path.file_name().expect("a socket should have a name");
+    std::os::unix::fs::symlink(folder, &link).expect("the short link should create");
+    let listener = std::os::unix::net::UnixListener::bind(link.join(name));
+    let _ = std::fs::remove_file(link);
+    listener.expect("the socket should bind")
+}
+
 /// Writes a program that the test then runs.
 ///
 /// Linux refuses to run a file that any process holds open for writing

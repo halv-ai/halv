@@ -9,7 +9,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -35,6 +35,22 @@ enum Backend {
     InProcess(InProcessSupervisor),
 }
 
+fn spawn_supervisor(socket: &Path, log: &Path, extra_env: &[(&str, &str)]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_halv-supervisor"))
+        .arg("--socket")
+        .arg(socket)
+        .arg("--log")
+        .arg(log)
+        .arg("--idle-timeout-secs")
+        .arg("60")
+        .envs(extra_env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 impl TestServer {
     fn start() -> Self {
         Self::start_with_env(&[])
@@ -57,21 +73,7 @@ impl TestServer {
             Ok(listener) => {
                 drop(listener);
                 fs::remove_file(&probe).unwrap();
-                Backend::Process(
-                    Command::new(env!("CARGO_BIN_EXE_halv-supervisor"))
-                        .arg("--socket")
-                        .arg(&socket)
-                        .arg("--log")
-                        .arg(&log)
-                        .arg("--idle-timeout-secs")
-                        .arg("60")
-                        .envs(extra_env.iter().copied())
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .unwrap(),
-                )
+                Backend::Process(spawn_supervisor(&socket, &log, extra_env))
             }
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                 Backend::InProcess(InProcessSupervisor::new())
@@ -227,6 +229,24 @@ fn open_write_attach_close_and_remove() {
     assert_eq!(closed.status, SessionStatus::Exited);
     client.remove("shell-main").unwrap();
     assert!(client.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_new_supervisor_replaces_the_socket_of_a_crashed_one() {
+    let mut server = TestServer::start();
+    let Some(Backend::Process(child)) = server.backend.as_mut() else {
+        eprintln!("skipping crashed supervisor test: Unix sockets are unavailable");
+        return;
+    };
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(server.socket.exists());
+    assert!(UnixStream::connect(&server.socket).is_err());
+
+    *child = spawn_supervisor(&server.socket, &server.log, &[]);
+    let pid = child.id();
+    server.wait_until_ready();
+    assert_eq!(server.connect().supervisor_pid(), pid);
 }
 
 #[test]
