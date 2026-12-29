@@ -36,9 +36,12 @@ def quiet(fn, t, what):
 def open_plan(n, id, agent, turn=True):
     choose("Plan terminal", agent); plan(id, True)
     if turn: fullsend("QA464-T1"); got(agent, "QA464-T1")
-    return to_terminal(n, agent)
-def to_terminal(n, agent):
-    c = len(TT(agent)); click("*", "^Workspace and application menu$"); click("AXButton", "^Continue in terminal$"); wait(lambda: len(TT(agent)) > c, 60, "terminal"); time.sleep(5); snap(n + "-plan-terminal"); p = TT(agent)[-1]; report(agent, "Plan terminal open")
+    return to_terminal(n, agent, turn)
+def to_terminal(n, agent, turn=True):
+    """Without a CLI session, "Continue in terminal" opens no process. The next message of the composer opens it."""
+    c = len(TT(agent)); click("*", "^Workspace and application menu$"); click("AXButton", "^Continue in terminal$")
+    if not turn: time.sleep(3); fullsend("QA464-T1")
+    wait(lambda: len(TT(agent)) > c, 60, "terminal"); time.sleep(5); snap(n + "-plan-terminal"); p = TT(agent)[-1]; report(agent, "Plan terminal open")
     check(n + ": the terminal opens read-only in Plan mode", P.access(H, agent, p) == P.READ, P.flags(H, agent, p)); return p
 def off(id): palette("plan"); wait(lambda: saved(id)[0] == "default", 15, "Plan off"); time.sleep(1.5)
 def browser(note):
@@ -72,12 +75,13 @@ def first(agent):
 def panel(agent, delay):
     n = "2 %s, exit after %d s" % (agent, delay); id = seeded(20, agent); p = open_plan(n, id, agent); off(id); browser("one"); files(tui_exit=delay); info("terminal inputs before the send", panes()); send_note(); replaced(n, agent, p, ["note:one"])
 def burst(agent):
-    n = "3 " + agent; id = seeded(30, agent); p = open_plan(n, id, agent); off(id); browser("two"); files(tui_exit=4, tui_boot=20); at = []; now = lambda: at.append(time.strftime("%H:%M:%S"))
-    palette("init"); now(); send_note(); now(); palette("init"); now(); snap(n + "-third-sent"); q = replaced(n, agent, p, ["init", "note:two", "init"], seconds=90)
+    n = "3 " + agent; id = seeded(30, agent); p = open_plan(n, id, agent); off(id); browser("two"); files(tui_exit=9, tui_boot=20); at = []; now = lambda: at.append(time.strftime("%H:%M:%S"))
+    palette("init"); now(); key(ESC); send_note(); now(); palette("init"); now(); key(ESC); snap(n + "-third-sent"); q = replaced(n, agent, p, ["init", "note:two", "init"], seconds=90)
     ready = next((t for r, t, s in P.lines(H, agent) if r == q and s == "terminal ready"), None); check(n + ": the three sends were before the new terminal was ready", ready and at[-1] <= ready, {"sent": at, "ready": ready})
 def noid():
-    n, agent, D = "4 no session id", "codex", "QA464 my unsent draft"; id = P.cid(40); base_([(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); files(codex_norollout=1); choose("Plan terminal", agent); plan(id, True); fill(D); time.sleep(2)
-    p = to_terminal(n, agent); off(id); browser("one"); send_note(); seen = 0
+    n, agent, D = "4 no session id", "codex", "QA464 my unsent draft"; id = P.cid(40); base_([(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); files(codex_norollout=1); p = open_plan(n, id, agent, turn=False); off(id)
+    # The composer is on the screen only after a refusal. So one text is refused first and leaves the queue again.
+    palette("init"); time.sleep(5); snap(n + "-first-refused"); click("AXButton", "^Remove queued message$"); wait(lambda: not ui()["queue"], 10, "empty queue"); fill(D); time.sleep(2); browser("one"); send_note(); seen = 0
     for _ in range(8): seen += has(NOID); seen == 1 and snap(n + "-notice"); time.sleep(.5)
     time.sleep(3); snap(n + "-refused"); report(agent, "refused"); u = ui()
     check(n + ": the terminal stays open, with no signal and no text", TT(agent) == [p] and P.alive(p) and not signals(agent, p) and not texts(agent), [TT(agent), signals(agent, p), texts(agent)]); check(n + ": the notice is on the screen", seen > 0, seen)

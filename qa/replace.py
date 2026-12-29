@@ -53,12 +53,17 @@ def begin(name, convs, start=True):
 def to_terminal(a, agent):
     n = len(T(a, agent)); a.click("//summary[@aria-label='Workspace and application menu']"); time.sleep(1); a.click("//*[@data-continue-in-terminal]")
     a.until(lambda: len(T(a, agent)) > n, 60, "terminal"); time.sleep(4); return T(a, agent)[-1]
-def open_plan(a, id, title, agent, turn=True):
+def with_message(a, agent):
+    """Without a CLI session, "Continue in terminal" opens no process. The next message of the composer opens it."""
+    n = len(T(a, agent)); a.click("//summary[@aria-label='Workspace and application menu']"); time.sleep(1); a.click("//*[@data-continue-in-terminal]"); time.sleep(3); B.send(a, "QA464-T1")
+    a.until(lambda: len(T(a, agent)) > n, 60, "terminal"); time.sleep(5); return T(a, agent)[-1]
+def open_plan(a, id, title, agent, turn=True, access=P.READ):
     """Plan on, one chat turn (so a CLI session exists), then the terminal."""
     choose(a, title, agent); plan(a, id, True)
     if turn: B.send(a, "QA464-T1"); B.got(a, agent, "QA464-T1")
-    p = to_terminal(a, agent); a.shot("plan-terminal"); a.xshot("plan-terminal"); report(a, agent, "Plan terminal open")
-    check(a.name + ": the terminal opens read-only in Plan mode", P.access(a.home, agent, p) == P.READ, P.flags(a.home, agent, p)); return p
+    p = (to_terminal if turn else with_message)(a, agent); a.shot("plan-terminal"); a.xshot("plan-terminal"); report(a, agent, "Plan terminal open")
+    if access: check(a.name + ": the terminal opens read-only in Plan mode", P.access(a.home, agent, p) == P.READ, P.flags(a.home, agent, p))
+    return p
 def off(a, id): palette(a, "plan"); a.until(lambda: saved(a, id)[0] == "default", 15, "Plan off"); time.sleep(1.5)
 def browser(a, note):
     """The browser view with one saved annotation. It covers the terminal panel."""
@@ -97,10 +102,18 @@ def first(agent):
     check(a.name + ": the annotation arrives one time in the same new terminal", texts(a, agent) == [(q, "init"), (q, "note:one")] and q and P.alive(q) and not signals(a, agent, q) and T(a, agent) == [p, q], [texts(a, agent), T(a, agent)]); a.kill()
 def fresh(agent):
     """A terminal without an earlier chat turn: Halv learns the session id from the terminal itself."""
-    id = P.cid(11); a = begin("1-no-turn-" + agent, [(id, "Plan terminal", agent, "ask", {}), P.OTHER]); p = open_plan(a, id, "Plan terminal", agent, turn=False); off(a, id); palette(a, "init")
-    a.until(lambda: texts(a, agent), 40, "text at the CLI"); time.sleep(5); a.shot("after-send"); report(a, agent, "after the send"); new = [q for q in T(a, agent) if q != p]; q = new[-1] if new else None
-    check(a.name + ": one new terminal with the same session id and the saved permission", len(new) == 1 and session(a, agent, q) == session(a, agent, p) and P.access(a.home, agent, q) == "ask", [session(a, agent, p), q and session(a, agent, q), q and P.flags(a.home, agent, q)])
-    check(a.name + ": the text arrives one time in the new terminal, the old one ended", texts(a, agent) == [(q, "init")] and not P.alive(p), [texts(a, agent), P.alive(p)]); a.kill()
+    id = P.cid(11); a = begin("1-no-turn-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); p = open_plan(a, id, "Plan terminal", agent, turn=False); off(a, id); palette(a, "init")
+    replaced(a, agent, p, ["init"]); a.kill()
+def buttons(a, name): return a.js(VIS + "return [...document.querySelectorAll('button')].filter(e=>vis(e)&&e.innerText.trim()===arguments[0]).map(e=>e.closest('.terminal-pane')?.dataset.terminalSessionId||'?')", name)
+def leftover(agent):
+    """The pane of the old terminal after the send: another tab and back, then its Resume button."""
+    id = P.cid(12); a = begin("1-old-pane-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); p = open_plan(a, id, "Plan terminal", agent); off(a, id); palette(a, "init"); a.until(lambda: texts(a, agent), 40, "text at the CLI"); time.sleep(6); a.shot("after-send"); report(a, agent, "after the send")
+    check(a.name + ": one pane after the send", len(panes(a)) == 1, panes(a)); B.tab(a, "Other"); time.sleep(2); B.tab(a, "Plan terminal"); time.sleep(5); a.shot("tab-and-back"); a.xshot("tab-and-back"); a.dump("tab-and-back"); report(a, agent, "another tab and back")
+    check(a.name + ": one pane after another tab and back", len(panes(a)) == 1, panes(a)); r = buttons(a, "Resume"); say("Resume buttons", r)
+    if r:
+        a.js(VIS + "[...document.querySelectorAll('button')].filter(e=>vis(e)&&e.innerText.trim()==='Resume')[0].setAttribute('data-qa-resume','1')"); a.click("//*[@data-qa-resume]"); time.sleep(12); a.shot("resumed"); a.xshot("resumed"); report(a, agent, "Resume clicked"); live = [q for q in T(a, agent) if P.alive(q)]
+        check(a.name + ": Resume in the old pane does not start a second process of the live CLI session", len(live) == 1, [(q, session(a, agent, q), P.access(a.home, agent, q)) for q in live])
+    a.kill()
 
 
 # --- item 2
@@ -111,8 +124,8 @@ def panel(agent, wait):
 
 # --- item 3
 def burst(agent):
-    id = P.cid(30); a = begin("3-three-sends-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); p = open_plan(a, id, "Plan terminal", agent); off(a, id); browser(a, "two"); ctl(a, tui_exit=4, tui_boot=12); at = []; now = lambda: at.append(time.strftime("%H:%M:%S"))
-    palette(a, "init"); now(); a.shot("first-sent"); send_note(a); now(); palette(a, "init"); now(); a.shot("third-sent"); report(a, agent, "three sends"); q = replaced(a, agent, p, ["init", "note:two", "init"], wait=90)
+    id = P.cid(30); a = begin("3-three-sends-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); p = open_plan(a, id, "Plan terminal", agent); off(a, id); browser(a, "two"); ctl(a, tui_exit=8, tui_boot=12); at = []; now = lambda: at.append(time.strftime("%H:%M:%S"))
+    palette(a, "init"); now(); x("key", "Escape"); time.sleep(.4); send_note(a); now(); palette(a, "init"); now(); x("key", "Escape"); a.shot("third-sent"); report(a, agent, "three sends"); q = replaced(a, agent, p, ["init", "note:two", "init"], wait=90)
     ready = next((t for r, t, s in P.lines(a.home, agent) if r == q and s == "terminal ready"), None); check(a.name + ": the three sends were before the new terminal was ready", ready and at[-1] <= ready, {"sent": at, "ready": ready}); a.kill()
 
 
@@ -124,8 +137,10 @@ def image(a):
 def images(a): return a.js(VIS + "return [...document.querySelectorAll('button[aria-label^=\"Remove qa-image\"]')].filter(vis).length")
 def noid():
     agent = "codex"; id = P.cid(40); a = begin("4-no-session-id", [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER], start=False); ctl(a, codex_norollout=1); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window(); D = "QA464 my unsent draft"
-    choose(a, "Plan terminal", agent); plan(a, id, True); box(a); x("type", "--delay", "12", D); image(a); a.until(lambda: images(a) == 1, 10, "image in the composer"); time.sleep(2); a.shot("draft-and-image")
-    p = to_terminal(a, agent); a.shot("plan-terminal"); report(a, agent, "Plan terminal open"); check(a.name + ": the read-only terminal has no session id", not (rows_(a) and rows_(a)[-1]["cli_session_id"]) and P.access(a.home, agent, p) == P.READ, rows_(a)); off(a, id); browser(a, "one"); send_note(a)
+    p = open_plan(a, id, "Plan terminal", agent, turn=False); check(a.name + ": the read-only terminal has no session id", not (rows_(a) and rows_(a)[-1]["cli_session_id"]), rows_(a)); off(a, id)
+    # The composer is on the screen only after a refusal. So one text is refused first and leaves the queue again.
+    palette(a, "init"); time.sleep(5); a.shot("first-refused"); report(a, agent, "first text refused"); check(a.name + ": the first text is refused and waits one time in the queue", len(cases.ui(a)["queue"]) == 1 and T(a, agent) == [p] and not texts(a, agent), [cases.ui(a), T(a, agent)])
+    a.click("//button[@aria-label='Remove queued message']"); a.until(lambda: not cases.ui(a)["queue"], 10, "empty queue"); box(a); x("type", "--delay", "12", D); image(a); a.until(lambda: images(a) == 1, 10, "image in the composer"); time.sleep(2); a.shot("draft-and-image"); browser(a, "one"); send_note(a)
     seen = 0
     for _ in range(20): seen += on_screen(a, NOTICE["noid"]); seen == 1 and a.shot("notice"); time.sleep(.5)
     time.sleep(3); a.shot("refused"); a.xshot("refused"); a.dump("refused"); report(a, agent, "refused"); u = cases.ui(a)
@@ -177,7 +192,9 @@ def reopen(agent, how):
 def old(agent):
     """A profile that 1.12.1 made, with a Plan terminal that 1.12.1 opened. Then the PR build opens it."""
     install("old"); id = P.cid(61); a = begin("6-from-1.12.1-" + agent, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER]); say("version", a.ajs("return await window.__TAURI_INTERNALS__.invoke('plugin:app|version')")); cols = lambda: [r[1] for r in a.db("pragma table_info(agent_sessions)")]
-    p = open_plan(a, id, "Plan terminal", agent); check(a.name + ": the profile of 1.12.1 does not have the new column", "plan_read_only" not in cols(), cols()); a.quit(); time.sleep(2); install("head"); r = again(a, agent, "Plan terminal")
+    p = open_plan(a, id, "Plan terminal", agent, access=None); check(a.name + ": the profile of 1.12.1 does not have the new column", "plan_read_only" not in cols(), cols()); a.quit(); time.sleep(2); say("old terminal after the end of the app", p, "alive", P.alive(p))
+    if P.alive(p): os.kill(p, 9)  # 1.12.1 opens it with write access, and a live one stays as it is
+    install("head"); r = again(a, agent, "Plan terminal")
     check(a.name + ": the PR build adds the column to the profile", "plan_read_only" in cols(), cols()); check(a.name + ": the app opens the terminal again, read-only, in the same session", r != p and P.access(a.home, agent, r) == P.READ and session(a, agent, r) == session(a, agent, p), P.flags(a.home, agent, r))
     b = T(a, agent); off(a, id); palette(a, "init"); replaced(a, agent, r, ["init"], before=b); a.kill()
 
@@ -213,7 +230,7 @@ def pinned(a, id, agent, t):
     check(n + ": the text waits in the queue", len(cases.ui(a)["queue"]) == 1, cases.ui(a)["queue"])
 
 
-JOBS = [(first, "claude"), (first, "codex"), (fresh, "claude"), (fresh, "codex"), (panel, "claude", 0), (panel, "claude", 2), (panel, "codex", 0), (panel, "codex", 2), (burst, "claude"), (burst, "codex"), (noid,), (busy, "claude"), (busy, "codex"), (other,),
+JOBS = [(first, "claude"), (first, "codex"), (fresh, "claude"), (fresh, "codex"), (leftover, "claude"), (leftover, "codex"), (panel, "claude", 0), (panel, "claude", 2), (panel, "codex", 0), (panel, "codex", 2), (burst, "claude"), (burst, "codex"), (noid,), (busy, "claude"), (busy, "codex"), (other,),
         (reopen, "claude", "quit"), (reopen, "claude", "kill"), (reopen, "codex", "quit"), (reopen, "codex", "kill"), (old, "claude"), (old, "codex"), (account, "keep"), (account, "restart")]
 if __name__ == "__main__":
     install("old" if ONLY == ["old"] else lib.DEFAULT); cases.template(); B.serve()

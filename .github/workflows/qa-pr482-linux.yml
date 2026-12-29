@@ -113,13 +113,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [main, head]
-        part: [first fresh, panel, burst noid, busy other, reopen]
+        build: [head]
+        part: [fresh, leftover, burst, noid, old]
         include:
-          - build: head
-            part: old
-          - build: head
-            part: account
+          - build: main
+            part: burst noid
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
