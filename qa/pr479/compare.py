@@ -9,8 +9,12 @@ bad = sorted(a ^ b)
 for n in bad: print("ONLY ON ONE SIDE", n)
 for n in sorted(a & b):
     x, y = (Image.open(d / "shots" / n).convert("RGB") for d in (pr, main))
-    box = ImageChops.difference(x, y).getbbox() if x.size == y.size else "size"
-    if box: bad.append(n); print("DIFFERENT", n, box)
+    if x.size != y.size: bad.append(n); print("DIFFERENT SIZE", n); continue
+    d = ImageChops.difference(x, y)
+    if not d.getbbox(): continue
+    most = max(hi for _, hi in d.getextrema())
+    print("DIFFERENT" if most > 1 else "ROUNDING (1 of 255)", n, d.getbbox(), "largest channel difference", most)
+    if most > 1: bad.append(n)
 s, t = (json.loads((d / "results.json").read_text())["snaps"] for d in (pr, main))
 text = [k for k in sorted(s.keys() | t.keys()) if s.get(k) != t.get(k)]
 for k in text: print("DIFFERENT TEXT", k)

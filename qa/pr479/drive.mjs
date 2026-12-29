@@ -10,6 +10,7 @@ const { chromium, expect } = createRequire(W + "/package.json")("@playwright/tes
 const browser = await chromium.launch();
 const out = [], errors = [], snaps = {};
 const OLD = "https://old.example/", NEW = "https://new.example/", BAD = "https://down.example/";
+const ends = { finish: "finishes", fail: "fails" };
 const soft = expect.configure({ timeout: 6000 });
 
 /** Replaces the browser backend. A navigation ends only when the test says so. */
@@ -90,9 +91,11 @@ async function shot(x, name) {
 }
 /** The late result must leave the text and every pixel as they were. */
 async function same(x, name, act) {
-  const a = await shot(x, `${name}-before`), la = snaps[`${name}-before`];
+  // Only the panel: the border of a composer button changes by one pixel on its own, on main too.
+  const pixels = async (when) => { await shot(x, `${name}-${when}`); return x.panel.screenshot({ animations: "disabled" }); };
+  const a = await pixels("before"), la = snaps[`${name}-before`];
   await act();
-  const b = await shot(x, `${name}-after`), lb = snaps[`${name}-after`];
+  const b = await pixels("after"), lb = snaps[`${name}-after`];
   expect(lb).toEqual(la);
   if (!a.equals(b)) throw new Error("the text is the same but the pixels changed");
 }
@@ -159,16 +162,16 @@ for (const mode of ["app", "keep"]) {
     await x.settle(OLD); await shows(x, OLD);
   });
   for (const how of ["finish", "fail"]) {
-    await step(`${mode} 2 [guard] first ${how}es before the second ends`, {}, async (x) => {
+    await step(`${mode} 2 [guard] first ${ends[how]} before the second ends`, {}, async (x) => {
       await x.go2(OLD); await x.force(NEW); await loading(x, NEW);
       await same(x, `${mode}-2-first-${how}-early`, () => x.settle(OLD, how));
       await loading(x, NEW); await x.settle(NEW); await shows(x, NEW);
     });
-    await step(`${mode} 2 [guard] first ${how}es after the second ended`, {}, async (x) => {
+    await step(`${mode} 2 [guard] first ${ends[how]} after the second ended`, {}, async (x) => {
       await x.go2(OLD); await x.force(NEW); await x.settle(NEW); await shows(x, NEW);
       await same(x, `${mode}-2-first-${how}-late`, () => x.settle(OLD, how)); await shows(x, NEW);
     });
-    await step(`${mode} 2 [guard] first ${how}es after the second failed`, {}, async (x) => {
+    await step(`${mode} 2 [guard] first ${ends[how]} after the second failed`, {}, async (x) => {
       await x.go2(OLD); await x.force(BAD); await x.settle(BAD, "fail"); await failed(x, BAD);
       await same(x, `${mode}-2-first-${how}-after-failure`, () => x.settle(OLD, how)); await failed(x, BAD);
     });
@@ -176,24 +179,24 @@ for (const mode of ["app", "keep"]) {
   // 3. close and open again. In "app" a new panel mounts, so the control passes there too.
   const g = mode === "keep" ? "[guard] " : "";
   for (const how of ["finish", "fail"]) {
-    await step(`${mode} 3 ${g}old ${how}es after the reopen`, {}, async (x) => {
+    await step(`${mode} 3 ${g}old ${ends[how]} after the reopen`, {}, async (x) => {
       await x.go2(OLD); await x.hide(); await x.show(); await blank(x);
       await same(x, `${mode}-3-reopened-old-${how}`, () => x.settle(OLD, how)); await blank(x);
     });
-    await step(`${mode} 3 ${how === "fail" ? g : ""}old ${how}es while closed`, {}, async (x) => {
+    await step(`${mode} 3 ${how === "fail" ? g : ""}old ${ends[how]} while closed`, {}, async (x) => {
       await x.go2(OLD); await x.hide(); await x.settle(OLD, how); await x.show(); await blank(x); await shot(x, `${mode}-3-closed-old-${how}`);
     });
-    await step(`${mode} 3 ${g}old ${how}es while a new one loads after the reopen`, {}, async (x) => {
+    await step(`${mode} 3 ${g}old ${ends[how]} while a new one loads after the reopen`, {}, async (x) => {
       await x.go2(OLD); await x.hide(); await x.show(); await x.go2(NEW); await loading(x, NEW);
       await same(x, `${mode}-3-new-loading-old-${how}`, () => x.settle(OLD, how));
       await loading(x, NEW); await x.settle(NEW); await shows(x, NEW);
     });
-    await step(`${mode} 3 ${g}old ${how}es after the new one ended`, {}, async (x) => {
+    await step(`${mode} 3 ${g}old ${ends[how]} after the new one ended`, {}, async (x) => {
       await x.go2(OLD); await x.hide(); await x.show(); await x.go2(NEW); await x.settle(NEW); await shows(x, NEW);
       await same(x, `${mode}-3-new-ended-old-${how}`, () => x.settle(OLD, how)); await shows(x, NEW);
     });
   }
-  await step(`${mode} 3 the poll works again after a late result`, {}, async (x) => {
+  await step(`${mode} 3 ${g}the poll works again after a late result`, {}, async (x) => {
     await x.go2(OLD); await x.hide(); await x.show(); await x.settle(OLD, "fail");
     const n = await x.page.evaluate(() => { window.fb.backend = "https://new.example/"; return window.fb.polls; });
     await x.address.evaluate((e) => e.blur()); await x.page.clock.runFor(2500);
@@ -202,7 +205,7 @@ for (const mode of ["app", "keep"]) {
 }
 // A user can start a second navigation without a forced submit here: the read from before the close turns the buttons on.
 for (const how of ["finish", "fail"])
-  await step(`keep 2 [guard] second navigation by the Go button, first ${how}es late`, { holdState: true }, async (x) => {
+  await step(`keep 2 [guard] second navigation by the Go button, first ${ends[how]} late`, { holdState: true }, async (x) => {
     await x.hide(); await x.show(); await x.go2(OLD);
     await x.page.evaluate(() => { window.fb.holdState = false; window.fb.states.splice(0).forEach((f) => f()); });
     await x.go2(NEW); await loading(x, NEW);
