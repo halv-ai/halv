@@ -17,8 +17,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { build: after, os: windows-2025, sha: 9149b1a4667e0ca626a6937cdad9314f6d099666 }
-          - { build: before, os: windows-2025, sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: after, os: windows-2022, sha: 9149b1a4667e0ca626a6937cdad9314f6d099666 }
+          - { build: before, os: windows-2022, sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
