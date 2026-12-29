@@ -25,8 +25,12 @@ Run the tests:
 
 ```sh
 pnpm test
-cd src-tauri && cargo test -- --skip live_
+cd src-tauri && cargo test
 ```
+
+Some Rust tests need an installed CLI, a browser, or the network.
+Mark each of these tests with `#[ignore = "reason"]`.
+To run one of them, use `cargo test <test name> -- --ignored`.
 
 For a change to `crates/halv-remote`, also run:
 

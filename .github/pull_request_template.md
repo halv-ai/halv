@@ -9,7 +9,7 @@
 ## How I tested it
 
 - [ ] `pnpm test`
-- [ ] `cargo test --manifest-path src-tauri/Cargo.toml -- --skip live_`
+- [ ] `cargo test --manifest-path src-tauri/Cargo.toml`
 - [ ] I ran the app with `pnpm tauri dev` (for UI changes).
 
 ## Checklist

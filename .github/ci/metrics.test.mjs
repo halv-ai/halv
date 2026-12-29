@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -40,6 +40,22 @@ test("libtest and Playwright keep only file, identity, duration and outcome", ()
       results: [{ status: "passed", duration: 42 }] }] }] }] }, 1);
   assert.equal(row.duration_ms, 42);
   assert.ok(!JSON.stringify([row, tests[0].row]).includes("private"));
+});
+
+test("a failed Rust test runs again with the same Cargo arguments", t => {
+  const dir = mkdtempSync(join(tmpdir(), "halv-cargo-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "calls");
+  writeFileSync(join(dir, "cargo"), '#!/bin/sh\necho "$*" >> "$CARGO_CALLS"\necho "test a::live_b ... FAILED"\nexit 101\n', { mode: 0o755 });
+  const calls = args => {
+    writeFileSync(log, "");
+    const run = spawnSync(process.execPath, [".github/ci/run.mjs", "rust", ...args], { encoding: "utf8",
+      env: { ...process.env, PATH: dir + ":" + process.env.PATH, CARGO_CALLS: log, RUNNER_TEMP: dir, GITHUB_EVENT_NAME: "pull_request" } });
+    assert.equal(run.status, 101, run.stderr);
+    return readFileSync(log, "utf8").trim().split("\n");
+  };
+  assert.deepEqual(calls(["test"]), ["test", "test -- --exact a::live_b"]);
+  assert.deepEqual(calls(["test", "--lib", "--", "--skip", "c"]), ["test --lib -- --skip c", "test --lib -- --exact a::live_b"]);
 });
 
 test("only first failures classify and reruns stay separate", () => {

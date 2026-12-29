@@ -538,9 +538,9 @@ jobs:
           HALV_REQUIRE_BWRAP: "1"
         run: |
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
-            cargo test -- --skip live_
+            cargo test
           else
-            node ../.github/ci/run.mjs rust test -- --skip live_
+            node ../.github/ci/run.mjs rust test
           fi
 
       - name: Open and close the Linux startup notice
@@ -868,7 +868,7 @@ jobs:
           } else {
             $partition = @($first | ForEach-Object { '--skip'; $_ })
           }
-          node ../.github/ci/run.mjs rust test --locked --lib -- --skip live_ @skips @partition
+          node ../.github/ci/run.mjs rust test --locked --lib -- @skips @partition
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - *collect

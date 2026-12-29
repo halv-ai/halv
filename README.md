@@ -79,12 +79,12 @@ The flag does not reset the usage events answer.
 
 ```sh
 pnpm test
-cd src-tauri && cargo test -- --skip live_
+cd src-tauri && cargo test
 pnpm test:visual
 ```
 
 - `pnpm test` runs the frontend unit tests and the packaging contract tests.
-- `cargo test -- --skip live_` runs the Rust tests. The command skips the `live_` tests.
+- `cargo test` runs the Rust tests. The command skips the tests that have `#[ignore]`.
 - `pnpm test:visual` runs the Playwright visual regression suite.
 
 The visual suite needs Chromium. Install it once with `pnpm exec playwright install chromium`.
