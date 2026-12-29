@@ -1,0 +1,44 @@
+{
+"include": [
+{
+"name": "appimage-chat",
+"dir": "appimage-chat",
+"script": "-",
+"build": "old",
+"pkg": "AppImage",
+"only": "",
+"cli": "",
+"suite": ""
+},
+{
+"name": "carry-appimage",
+"dir": "plan",
+"script": "more.py",
+"build": "old",
+"pkg": "AppImage",
+"only": "carry",
+"cli": "",
+"suite": ""
+},
+{
+"name": "second-launch",
+"dir": "banner",
+"script": "second.py",
+"build": "old",
+"pkg": "deb",
+"only": "",
+"cli": "",
+"suite": "dunst"
+},
+{
+"name": "retry-refused",
+"dir": "plan",
+"script": "more.py",
+"build": "old",
+"pkg": "deb",
+"only": "refused",
+"cli": "",
+"suite": ""
+}
+]
+}
