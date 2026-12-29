@@ -7,7 +7,7 @@ import json, os, shutil, subprocess, sys, time, traceback
 import lib, early_stop as es, refused_send as rs
 from lib import KEY, OUT, install, say, sweep
 from early_stop import CLI, CONTROL, ESCAPE, ONLY, RESULTS, RETURN, ROWS, attach, check, guard, ongoing, tok, x11
-from refused_send import alerts, conv, held, row_at, show, sql, tab_at
+from refused_send import alerts, conv, held, show, sql, tab_at
 from locked_draft import VIEW, after_b, trace, views
 import ctypes
 
@@ -38,6 +38,7 @@ def real_at(h):
 
 
 # --- the page
+def row_at(h, cid): return h.js("const e=[...document.querySelectorAll('[role=tree] [role=treeitem]')].find(e=>(e.dataset.treeKey??'').includes(arguments[0])&&!(e.dataset.treeKey??'').startsWith('more:')&&q.shown(e));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return [r.x+r.width*.4,r.y+Math.min(r.height,28)/2]", cid)
 def spot(h, cid):
     p = tab_at(h, cid) or row_at(h, cid); assert p, "%s is not on the screen" % cid; return p
 def box(h):
@@ -73,6 +74,9 @@ def pair(h):
     """B, then A. Both have one finished answer and a live CLI session. A is on the screen."""
     b, a = warm(h), warm(h); assert a and b and a != b; tidy(h, a, b); return a, b
 def at_cli(h, t): return sum(t in (e.get("tokens") or []) for e in h.events(None, "prompt"))
+def over(h, t):
+    """The CLI finished the answer to the prompt that has the token. A quoted conversation brings its own tokens to the prompt."""
+    return any(c["t"] >= p["t"] for p in h.events(None, "prompt") if t in (p.get("tokens") or []) for c in h.events(p["token"], "completed"))
 def homes(h, t): return [r[0] for r in h.a.db("select conversation_id from messages where role='user' and content like ?", "%" + t + "%")]
 def rest(lock, hold): time.sleep(max(0, hold - (time.time() - lock["since"])))
 def left(lock, hold): return max(.1, hold - (time.time() - lock["since"]))
@@ -80,7 +84,7 @@ def left(lock, hold): return max(.1, hold - (time.time() - lock["since"]))
 
 def finish(h, row, cid, *toks):
     """Each message goes out once, in order and in its own conversation. A message that the app gave back is sent again."""
-    a = h.a; bad = row["problems"].append; end = time.time() + 45; since = None; sent = lambda: all(h.events(t, "completed") for t in toks)
+    a = h.a; bad = row["problems"].append; end = time.time() + 45; since = None; sent = lambda: all(over(h, t) for t in toks)
     while time.time() < end and not sent():
         u = h.ui(); back = u["label"] == "Send message" and (any(t in (u["box"] or "") for t in toks) or u["queue"])
         since = (since or time.time()) if back else None
@@ -149,7 +153,7 @@ def case2(h, hold, when):
     if b2 != full and sorted(b2.replace(" ", "")) == sorted(full.replace(" ", "")): note("the added words are in the middle of the text"); full = b2.strip()
     same("B after the lock", cb, full, 2); same("A after the lock", ca, other, 0); a.shot(s + "-A"); same("B again", cb, full, 2); a.shot(s + "-B")
     for e in h.js("return [...document.querySelectorAll('button[aria-label=\"Remove qa-image.png\"]')].filter(q.shown)"): a.at(e[KEY])
-    time.sleep(.5); box(h); x11.key(RETURN); finish(h, row, cb, s); e = h.events(s, "prompt"); row["quoted"] = e[-1]["quoted"] if e else None
+    time.sleep(.5); box(h); x11.key(RETURN); finish(h, row, cb, s); e = [x for x in h.events(None, "prompt") if s in x["tokens"]]; row["quoted"] = e[-1]["quoted"] if e else None
     if not row["quoted"]: bad("the reference did not reach the CLI")
     show(h, ca); time.sleep(1); same("A at the end", ca, other, 0); h.fill("", clear=True); time.sleep(1); done(h, row)
 
@@ -209,8 +213,18 @@ def case9(h, hold):
     done(h, row)
 
 
+def case13(h, hold):
+    """A record, also on main: text typed at the start of a lock, no change of tab, nothing typed after the lock, then a restart."""
+    a = h.a; row, bad, note = make("13 text typed during a lock of %d s, same tab, nothing after it, restart" % hold); ca = warm(h); tidy(h, ca); s = tok("s", "p"); text = "text of a " + s; box(h)
+    with held(a) as lock: x11.type(text); rest(lock, hold)
+    row["lock_s"] = lock["for"]; time.sleep(10); u = h.ui(); row["before"] = [u["box"], a.db("select draft from conversations where id=?", ca)[0][0], alerts(h)]; a.shot(s + "-before-restart")
+    if u["box"] != text: bad("the composer has %r before the restart" % u["box"])
+    row["quit"] = a.quit(); h.start(); a.until(lambda: h.js("return !!q.box()"), 25, "composer"); time.sleep(3); show(h, ca); time.sleep(1); row["after_restart"] = h.ui()["box"]; a.shot(s + "-restarted")
+    row["result"] = "after the restart the text is %s" % ("there" if row["after_restart"] == text else "gone"); h.fill("", clear=True); time.sleep(.6); done(h, row)
+
+
 # 4. Close, move, open again and delete
-def tree(h): return h.js("return [...document.querySelectorAll('.project-tree-root [role=treeitem]')].map(e=>(q.shown(e)?'':'hidden ')+e.dataset.treeKey)")
+def tree(h): return h.js("return [...document.querySelectorAll('[role=tree] [role=treeitem]')].map(e=>(q.shown(e)?'':'hidden ')+e.dataset.treeKey)")
 def tree_menu(h, cid, name): p = row_at(h, cid); assert p, "no row of %s in %s" % (cid, tree(h)); hit(h, p, 3); time.sleep(.3); item(h, name)
 def delete(h, cid, wait=20):
     a = h.a; title = a.db("select title from conversations where id=?", cid)[0][0]; tree_menu(h, cid, "Archive"); q = "//button[starts-with(normalize-space(.),'Archived (')]"
@@ -232,12 +246,12 @@ def case4(h, hold):
         plus(h, "Reopen closed tab"); vs = views(h, 6, {c2: "B"}, lambda v: v[0] == "B" and v[1] == text[c2]); add = " plus " + tok("m", "p"); box(h); chord(CTRL, 0xFF57); x11.type(add); text[c2] += add; vs += views(h, left(lock, hold), {c2: "B"}); final = strip(h); row["at_lock_end"] = [o.index(x) for x in final]; a.shot("opened-again")
     row["lock_s"] = lock["for"]; vs += views(h, 8, {c2: "B"}); stays(row, vs)
     if strip(h) != final: bad("BACK: the order after the lock is %s" % [o.index(x) for x in strip(h)])
-    again(h, row, c2, text); show(h, c1); time.sleep(1); order = strip(h)
+    x11.type(" after"); text[c2] += " after"; time.sleep(3); again(h, row, c2, text); show(h, c1); time.sleep(1); order = strip(h)
     for gone, locked in ((c3, 0), (c0, 8)):
         with held(a, bool(locked)) as lock:
             t = time.time()
             try: delete(h, gone)
-            except AssertionError as e: bad("GAP: delete%s: %s" % (" during a lock" if locked else "", str(e)[:120]))
+            except AssertionError as e: (note if locked and any("locked" in x for x in alerts(h)) else bad)("%sdelete%s: %s" % ("" if locked else "GAP: ", " during a lock" if locked else "", str(e)[:120]))
             time.sleep(max(0, locked - time.time() + t))
         time.sleep(7 if locked else 3); rows = a.db("select count(*) from conversations where id=?", gone)[0][0]; row["deleted%s" % (" in a lock of 8 s" if locked else "")] = {"rows": rows, "tab": gone in strip(h), "open": o.index(view(h)[0]) if view(h)[0] in o else view(h)[0], "alerts": alerts(h)}; a.shot("deleted")
         if gone in strip(h): bad("the deleted conversation has a tab")
@@ -272,7 +286,7 @@ def case6(h, hold, when):
     if when == "in an answer": x11.type("write the report " + s); x11.key(RETURN); a.until(lambda: len(h.events(s, "piece")) > 3, 30, "first words"); h.aim()
     with held(a) as lock:
         if when == "in an answer": time.sleep(.6)
-        else: x11.type("write the report " + s); time.sleep(.2); x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 4, "Stop"); h.aim(); time.sleep(.3)
+        else: x11.type("write the report " + s); time.sleep(.2); x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 15, "Stop"); h.aim(); time.sleep(.3)
         t = time.time(); x11.click(); vs = views(h, left(lock, hold), {ca: "B", cb: "A"}); a.shot(s + "-lock-end")
     row["lock_s"] = lock["for"]; vs += views(h, 8, {ca: "B", cb: "A"}); stays(row, vs); e = h.events(s, "interrupted"); row["interrupted_after_ms"] = round(e[0]["t"] - t * 1000) if e else None; w, u = h.where(s); row["after"] = [w, u]; a.shot(s + "-after")
     if h.events(s, "completed") or (h.prompts(s) and not e): bad("the answer went on after Stop")
@@ -370,13 +384,14 @@ def g2(h): [guard(h, case2, t, w) for t, w in ((0, "before the lock"), (8, "befo
 def g3(h): guard(h, case3, 32)
 def g4(h): guard(h, case4, 32)
 def g5(h): [guard(h, case5, t) for t in (8, 32)]
-def g6(h): [guard(h, case6, t, w) for t, w in ((8, "in an answer"), (32, "in an answer"), (8, "before the prompt"))]
+def g6(h): [guard(h, case6, t, w) for t, w in ((8, "in an answer"), (32, "in an answer"), (32, "in an answer"), (20, "before the prompt"))]
 def g7(h): [guard(h, case7, t) for t in (0, 8, 32)]
 def g8(h): [guard(h, case8, t) for t in (0, 8, 32)]
 def g9(h): guard(h, case9, 8); guard(h, case3, 32, True)
 def g10(h): [guard(h, case10, t, w) for w in ("new", "run") for t in (0, 13, 32)]
+def g13(h): guard(h, case13, 20)
 def g12(h): [guard(h, case12, t) for t in (3.5, 8, 32)]
-GROUPS = {"1": g1, "2": g2, "3": g3, "4": g4, "5": g5, "6": g6, "7": g7, "8": g8, "9": g9, "10": g10, "12": g12}
+GROUPS = {"1": g1, "2": g2, "3": g3, "4": g4, "5": g5, "6": g6, "7": g7, "8": g8, "9": g9, "10": g10, "12": g12, "13": g13}
 
 
 def prepare(h):

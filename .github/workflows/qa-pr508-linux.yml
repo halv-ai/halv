@@ -118,10 +118,12 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: p1, only: "1,2,3", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
-          - { build: head, control: 0, cli: claude, part: p2, only: "4,5,6,7,9", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
-          - { build: main, control: 1, cli: claude, part: p3, only: "1,8,10,12", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
           - { build: head, control: 0, cli: claude, part: p3, only: "8,10,12", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
+          - { build: main, control: 1, cli: claude, part: p3, only: "8,10,12", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: head, control: 0, cli: claude, part: p2, only: "7,4,5,6,9,13", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
+          - { build: main, control: 1, cli: claude, part: p2, only: "7,4,5,6,9,13", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: head, control: 0, cli: claude, part: p1, only: "1,2,3", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
+          - { build: main, control: 1, cli: claude, part: p1, only: "1,2,3", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
