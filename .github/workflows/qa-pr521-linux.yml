@@ -118,15 +118,14 @@ jobs:
       max-parallel: 5
       matrix:
         include:
-          - { build: head, control: 0, cli: codex, part: steer, only: 'slow,plain,typed', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 0, cli: claude, part: steer, only: 'slow,plain,typed', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 0, cli: codex, part: pace, only: 'pace', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 0, cli: claude, part: pace, only: 'pace', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 0, cli: codex, part: repeat, only: 'repeat', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 0, cli: claude, part: repeat, only: 'repeat', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
-          - { build: head, control: 1, cli: codex, part: pace-old, only: 'pace', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
-          - { build: main, control: 1, cli: codex, part: pace, only: 'pace', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
-          - { build: main, control: 1, cli: claude, part: pace, only: 'pace', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
+          - { build: head, control: 0, cli: codex, part: refused, only: 'refused,mention', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: claude, part: refused, only: 'refused,mention', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: codex, part: notabs, only: 'notabs', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: claude, part: notabs, only: 'notabs', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: main, control: 1, cli: codex, part: refused, only: 'refused,mention', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
+          - { build: main, control: 1, cli: claude, part: refused, only: 'refused,mention', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
+          - { build: main, control: 1, cli: codex, part: notabs, only: 'notabs', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
+          - { build: main, control: 1, cli: claude, part: notabs, only: 'notabs', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

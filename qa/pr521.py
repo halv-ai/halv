@@ -81,7 +81,9 @@ def steer(h, to, slow, typed=False, layout=""):
         x11.key(RETURN); t0 = time.time()
         if typed: x11.type(" " + TAIL); a.until(lambda: box(h).endswith(TAIL), 4, "more text")
         else: entered(h)
-        if b: hit(h, p); a.until(lambda: box(h) == b[1], 4, "B in view")
+        if b:
+            hit(h, p)
+            if not (slow and layout): a.until(lambda: box(h) == b[1], 4, "B in view")
         elif to == B_NEW:
             h.new()
             if slow: h.fill(text + " in the new one")
@@ -90,6 +92,7 @@ def steer(h, to, slow, typed=False, layout=""):
             time.sleep(.5); r.d["during_the_send"] = {"box": box(h), "refs": names(h.ui()), "at_the_CLI": len(exact(h, text)), "saved": a.db("select count(*) from messages where content like ?", text + "%")[0][0]}; a.shot(s + "-during")
             if r.d["during_the_send"]["saved"]: r.bad("GAP: the message was saved before the view changed")
         lock["free"]()
+        if b and slow and layout: a.until(lambda: box(h) == b[1], 6, "B in view")
     if slow: lock_ok(r, lock)
     a.until(lambda: exact(h, text), 15, "steer at the CLI"); time.sleep(2.2); r.d["answer_still_running"] = not h.events(m, "completed"); keep = TAIL if typed else ""
     if b: r.view("B after the steer", b[1], ["Beta"])
@@ -123,21 +126,57 @@ def refused(h, how, to):
     if how == "plan": sql(a, "update conversations set workflow_mode='plan' where id='%s'" % ca)
     if how == "disk": refuse(a, s)
     if how == "codex": open(a.home + "/.fake-steer-refuse", "w").close(); a.slow(turn_steer=1.5)
-    h.js("q.log.length=0"); x11_focus(h)
+    h.js("q.log.length=0"); x11_focus(h); r.d["button"] = h.label()
+    if r.d["button"] != STEER: r.bad("GAP: the button is %r" % r.d["button"])
     with held(a, how == "disk") as lock:
         x11.key(RETURN); entered(h)
         if b: hit(h, p); a.until(lambda: box(h) == b[1], 4, "B in view")
         time.sleep(.5); lock["free"]()
-    time.sleep(3); words = {"plan": "started before plan mode", "disk": "qa refused: the disk", "codex": "qa refused: the steer"}[how]; r.d["error_on_screen"] = words in a.text().lower(); r.d["at_the_CLI"] = len(exact(h, text)); allow(a); quiet(h)
+    time.sleep(3); words = {"plan": ["started before plan mode"], "disk": ["qa refused: the disk", "database is locked"], "codex": ["qa refused: the steer"]}[how]; r.d["error_on_screen"] = next((w for w in words if w in a.text().lower()), None); r.d["alerts"] = rs.alerts(h); r.d["at_the_CLI"] = len(exact(h, text)); allow(a); quiet(h)
     if not b and not r.d["error_on_screen"]: r.bad("GAP: the refusal is not on the screen")
     if how != "disk" and r.d["at_the_CLI"]: r.bad("GAP: the CLI had the text")
     if b: r.view("B after the refusal", b[1], ["Beta"]); show(h, ca)
+    if how == "codex": return lost(h, r, ca, m, text, b)
     r.view("A after the refusal", text, ["Alpha"])
-    if how == "disk": wipe(h); finish(r, ca, m, None, b)
+    if how == "disk":
+        wipe(h)
+        if b: show(h, b[0])
+        finish(r, ca, m, None, b)
     else:
         r.d["answer_still_running"] = not h.events(m, "completed"); send(h); a.until(lambda: exact(h, text), 15, "second try"); time.sleep(1.5); r.view("A after the second try", "", []); r.d["left"] = bool(b)
         if b: show(h, b[0])
         finish(r, ca, m, text, b)
+
+
+def lost(h, r, ca, m, text, b):
+    """Codex answers `turn/steer` with an error. Records where the text is, on the screen and in storage, now, after the answer and after a new visit."""
+    a = h.a
+    def where(): u = h.ui(); return {"box": box(h), "refs": names(u), "queue": u["queueText"], "transcript": a.text().count(text) - sum(text in q for q in u["queueText"]), "history": a.db("select count(*) from messages where conversation_id=? and content like ?", ca, text + "%")[0][0], "draft": a.db("select draft from conversations where id=?", ca)[0][0], "cli": len(exact(h, text)), "alerts": rs.alerts(h)}
+    r.d["refused_by_the_CLI"] = bool([e for e in h.events(m) if e["ev"] == "steer refused"]); r.d["now"] = where(); a.shot(r.t + "-refused-now"); answered(h, m); r.d["after_the_answer"] = where(); a.shot(r.t + "-refused-later"); h.new(); show(h, ca); time.sleep(.8); r.d["after_a_new_visit"] = where(); a.shot(r.t + "-refused-visit")
+    if not r.d["refused_by_the_CLI"]: r.bad("GAP: the CLI did not refuse")
+    if r.d["now"]["box"] != text and not r.d["now"]["queue"]: r.bad("the refused text is not in the field or in the queue of A")
+    wipe(h)
+    if b: r.view("B later", b[1], ["Beta"], b[0]); wipe(h)
+    r.end()
+
+
+# 5b. The file mention of the steer itself
+def mention(h, to):
+    """The steer of A has a file mention. It goes out once, and the next message of A, without a mention, does not carry it."""
+    a = h.a; m, s = tok("m", "m"), tok("s", "p"); r = Row(h, "steer with a file mention, %s, slow disk" % to, s); b = other(h, "change of plan " + s, False) if to == B_DRAFT else None; ongoing(h); ca = conv(a, last()); answering(h, r, m); cite(h, "Alpha"); h.fill("change of plan " + s + " in "); file(h); time.sleep(.6); text = box(h); r.d["button"] = h.label(); p = pointer(h, b[0]) if b else None
+    if r.d["button"] != STEER: r.bad("GAP: the button is %r" % r.d["button"])
+    h.js("q.log.length=0"); x11_focus(h)
+    with held(a) as lock:
+        x11.key(RETURN); entered(h)
+        if b: hit(h, p); a.until(lambda: box(h) == b[1], 4, "B in view")
+        time.sleep(.5); lock["free"]()
+    lock_ok(r, lock); a.until(lambda: exact(h, text), 15, "steer at the CLI"); time.sleep(2.2)
+    if b: r.view("B after the steer", b[1], ["Beta"])
+    else: r.view("A after the steer", "", [])
+    finish(r, ca, m, None, b); rows = a.db("select mentions from messages where role='user' and content like ?", "change of plan " + s + " in %"); r.d["mentions"] = rows; n = a.db("select content,mentions from messages where conversation_id=? and role='user' and content like 'next message%'", ca); r.d["next"] = n
+    if len(rows) != 1 or "README.md" not in (rows[0][0] or ""): r.bad("the steer lost its file mention: %s" % rows)
+    if any(x[1] and "README" in x[1] for x in n): r.bad("the next message has the file of the steer: %s" % n)
+    r.d["result"] = "GAP" if any("GAP" in x for x in r.d["problems"]) else "FAIL" if r.d["problems"] else "OK"
 
 
 # 6. Workspace tabs off
@@ -167,8 +206,9 @@ CASES = {
     "typed": [(steer, B_NONE, True, True), (steer, B_NONE, False, True), (steer, B_DRAFT, True, True)],
     "pace": [(pace, .003, 18), (pace, .06, 18), (pace, .12, 9)],
     "repeat": [(steer, B_NONE, False, True)] * 10,
+    "mention": [(mention, B_NONE), (mention, B_DRAFT)],
     "refused": [(refused, "plan", B_NONE), (refused, "disk", B_NONE), (refused, "disk", B_DRAFT)] + ([(refused, "codex", B_NONE), (refused, "codex", B_DRAFT)] if CLI == "codex" else []),
-    "notabs": [(no_tabs,), (loading, B_ANSWERED), (loading, B_DRAFT), (steer, B_DRAFT, True, False, "tabs off: "), (steer, B_ANSWERED, True, False, "tabs off: "), (steer, B_NONE, True, True, "tabs off: ")],
+    "notabs": [(no_tabs,), (loading, B_ANSWERED), (loading, B_DRAFT), (steer, B_DRAFT, True, False, "tabs off: "), (steer, B_ANSWERED, True, False, "tabs off: "), (steer, B_DRAFT, False, False, "tabs off: "), (steer, B_ANSWERED, False, False, "tabs off: "), (steer, B_NEW, False, False, "tabs off: "), (steer, B_NONE, True, True, "tabs off: "), (steer, B_NONE, False, True, "tabs off: ")],
 }
 
 
