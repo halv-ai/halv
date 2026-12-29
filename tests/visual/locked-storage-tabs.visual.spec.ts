@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { activeTab, openWorkspaceTabs, strip, tabKeys } from "./workspaceTabsProbe";
+import {
+  activeTab,
+  openWorkspaceTabs,
+  openWorkspaceTabsWithShells,
+  strip,
+  tabKeys,
+} from "./workspaceTabsProbe";
 
 // A tab change while SQLite refuses writes: the screen and the composer.
 
@@ -56,8 +62,8 @@ async function endStorageFault(page: Page) {
 
 /** Two drafts in one strip. The title of a draft follows its text, so the
  *  tests name a tab by its key. */
-async function openTwoDrafts(page: Page) {
-  await openWorkspaceTabs(page);
+async function openTwoDrafts(page: Page, open = openWorkspaceTabs) {
+  await open(page);
   await startTextConversation(page, "Second");
   await startTextConversation(page, "First");
   const [second, first] = (await tabKeys(page)).slice(-2).map((key) => key ?? "");
@@ -116,3 +122,96 @@ test("the composer follows a tab that goes back after a failed write", async ({ 
   await tab(page, second).click();
   await expectActive(page, second, "Second");
 });
+
+const SHELL = "tree-shell";
+
+function terminalRow(page: Page, sessionId: string) {
+  return page.locator(`[role="treeitem"][data-tree-key="terminal:${sessionId}"]`);
+}
+
+async function openInTab(page: Page, sessionId: string) {
+  await terminalRow(page, sessionId).locator(":scope > .project-tree-row").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open in tab", exact: true }).click();
+}
+
+/** Opens a shell without an owner in the project folder. Its adoption starts
+ *  at once and waits for the database. */
+async function startAdoption(page: Page) {
+  const sessionId = await page.evaluate(async () => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = (await import(modulePath)) as typeof import("../../src/harness/mock-ipc");
+    const { invoke } = (window as typeof window & {
+      __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const { id } = (await invoke("terminal_open", {
+      projectId: 1,
+      workspaceId: "primary-1",
+      conversationId: null,
+      cols: 100,
+      rows: 24,
+      executionProfile: "full_access",
+    })) as { id: string };
+    // A terminal event refreshes the terminal list of the app.
+    await emitHarnessEvent("terminal_event", { sessionId: "refresh", sequence: 1, kind: "exit", exitCode: 0 });
+    return id;
+  });
+  await expect(terminalRow(page, sessionId)).toBeVisible();
+  await expect.poll(() => refusedTabWrites(page)).toBeGreaterThan(0);
+  return sessionId;
+}
+
+/** The tab of a terminal, once the terminal belongs to it. */
+async function shellTabOf(page: Page, sessionId: string) {
+  let shellTabId = "";
+  await expect
+    .poll(async () => {
+      shellTabId = await page.evaluate(async (sessionId) => {
+        // @ts-expect-error Served by the harness dev server.
+        const { ipc } = (await import("/src/ipc.ts")) as typeof import("../../src/ipc");
+        const row = (await ipc.terminal.list()).find((terminal) => terminal.id === sessionId);
+        return row?.shellTabId ?? "";
+      }, sessionId);
+      return shellTabId;
+    })
+    .not.toBe("");
+  return `shell:${shellTabId}`;
+}
+
+for (const adopting of [false, true]) {
+  const wait = adopting ? "a running adoption waits" : "its move waits";
+
+  test(`Open in tab does not take the screen from another tab while ${wait}`, async ({ page }) => {
+    const { second } = await openTwoDrafts(page, openWorkspaceTabsWithShells);
+    await startStorageFault(page, "SQLite error: database is locked");
+    const sessionId = adopting ? await startAdoption(page) : SHELL;
+    await openInTab(page, sessionId);
+
+    await tab(page, second).click();
+    await expect(messageBox(page)).toHaveValue("Second");
+    await messageBox(page).press("End");
+    await page.keyboard.type(" during", { delay: 5 });
+    await endStorageFault(page);
+    const shell = await shellTabOf(page, sessionId);
+    await expect(terminalRow(page, sessionId)).toHaveCount(0);
+    // A late focus change would take a part of this text.
+    await page.keyboard.type(" and after the lock", { delay: 30 });
+    await expectActive(page, second, "Second during and after the lock");
+    await expect(tab(page, shell)).toHaveCount(1);
+
+    await tab(page, shell).click();
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", shell);
+  });
+
+  test(`Open in tab shows the terminal to a user who stays while ${wait}`, async ({ page }) => {
+    const { first } = await openTwoDrafts(page, openWorkspaceTabsWithShells);
+    await startStorageFault(page, "SQLite error: database is locked");
+    const sessionId = adopting ? await startAdoption(page) : SHELL;
+    await openInTab(page, sessionId);
+    await expect.poll(() => refusedTabWrites(page)).toBeGreaterThan(1);
+    await expectActive(page, first, "First");
+
+    await endStorageFault(page);
+    const shell = await shellTabOf(page, sessionId);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", shell);
+  });
+}
