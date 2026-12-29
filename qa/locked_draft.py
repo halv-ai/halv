@@ -17,7 +17,7 @@ LOCKED = "database is locked"
 TRACE = """
 if(!q.tr){q.tr=[];let last='',n=performance.now();const now=()=>performance.timeOrigin+performance.now();
  setInterval(()=>{const g=performance.now()-n;n=performance.now();if(g>400)q.tr.push({t:now(),gap:Math.round(g)});
-  const s={box:q.box()?.value??null,label:q.button()?.getAttribute('aria-label')??null,err:(document.body.textContent||'').includes('database is locked'),queue:q.rows().length},k=JSON.stringify(s);
+  const s={box:q.box()?.value??null,label:q.button()?.getAttribute('aria-label')??null,err:/database is locked|could not remove it from the conversation/.test(document.body.textContent||''),queue:q.rows().length},k=JSON.stringify(s);
   if(k!==last){last=k;q.tr.push(Object.assign({t:now()},s))}},40);
  window.addEventListener('mousemove',()=>{(q.moves??=[]).push(now())},true)}
 q.tr.length=0;q.moves=[];q.log.length=0;return 1"""
