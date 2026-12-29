@@ -21,6 +21,86 @@
    "arch": "x64"
   },
   {
+   "name": "notify",
+   "build": "head",
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "notify @out @app @dmg",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "notify-arm",
+   "build": "head",
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "notify @out @app @dmg",
+   "env": "",
+   "runner": "macos-15",
+   "arch": "aarch64"
+  },
+  {
+   "name": "fresh",
+   "build": "head",
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "fresh @out @app @dmg",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "fresh-arm",
+   "build": "head",
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "fresh @out @app @dmg",
+   "env": "",
+   "runner": "macos-15",
+   "arch": "aarch64"
+  },
+  {
+   "name": "retry",
+   "build": "head",
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "retry @out @app @dmg",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "refused-claude-typed",
+   "build": "head",
+   "dir": "send/qa-mac",
+   "script": "refused.py",
+   "args": "@out @app",
+   "env": "QA_CLI=claude ONLY=typed,accepted,queue,worktree",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "refused-codex-typed",
+   "build": "head",
+   "dir": "send/qa-mac",
+   "script": "refused.py",
+   "args": "@out @app",
+   "env": "QA_CLI=codex ONLY=typed,accepted,queue,worktree",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "menu",
+   "build": "head",
+   "dir": "menu",
+   "script": "drive.py",
+   "args": "after @out @app -",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
    "name": "queue",
    "build": "head",
    "dir": "signed",
@@ -31,11 +111,21 @@
    "arch": "x64"
   },
   {
-   "name": "menu",
+   "name": "tabs-close",
    "build": "head",
-   "dir": "menu",
+   "dir": "tabs",
    "script": "drive.py",
-   "args": "after @out @app -",
+   "args": "after_fixes @out @app -",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "tabs-drag",
+   "build": "head",
+   "dir": "tabs",
+   "script": "drive.py",
+   "args": "drag_fix @out @app -",
    "env": "",
    "runner": "macos-15-intel",
    "arch": "x64"
@@ -81,64 +171,54 @@
    "arch": "x64"
   },
   {
-   "name": "notify",
+   "name": "signed-tabs",
    "build": "head",
    "dir": "signed",
    "script": "drive.py",
-   "args": "notify @out @app @dmg",
+   "args": "tabs @out @app @dmg",
    "env": "",
    "runner": "macos-15-intel",
    "arch": "x64"
   },
   {
-   "name": "retry",
+   "name": "rename",
    "build": "head",
-   "dir": "signed",
+   "dir": "tabs",
    "script": "drive.py",
-   "args": "retry @out @app @dmg",
+   "args": "pr444 @out @app -",
    "env": "",
    "runner": "macos-15-intel",
    "arch": "x64"
   },
   {
-   "name": "refused-claude-typed",
+   "name": "menu-pointer",
+   "build": "head",
+   "dir": "menu",
+   "script": "drive.py",
+   "args": "menu @out @app -",
+   "env": "",
+   "runner": "macos-15-intel",
+   "arch": "x64"
+  },
+  {
+   "name": "stop-claude-queue",
    "build": "head",
    "dir": "send/qa-mac",
-   "script": "refused.py",
+   "script": "stop.py",
    "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=typed,accepted,queue,worktree",
+   "env": "QA_CLI=claude ONLY=typed_after_send,back_then_end,after_prompt,queue_case",
    "runner": "macos-15-intel",
    "arch": "x64"
   },
   {
-   "name": "refused-codex-typed",
+   "name": "stop-codex-queue",
    "build": "head",
    "dir": "send/qa-mac",
-   "script": "refused.py",
+   "script": "stop.py",
    "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=typed,accepted,queue,worktree",
+   "env": "QA_CLI=codex ONLY=typed_after_send,back_then_end,after_prompt,queue_case",
    "runner": "macos-15-intel",
    "arch": "x64"
-  },
-  {
-   "name": "fresh-arm",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "fresh @out @app @dmg",
-   "env": "",
-   "runner": "macos-15",
-   "arch": "aarch64"
-  },
-  {
-   "name": "notify-arm",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "notify @out @app @dmg",
-   "env": "",
-   "runner": "macos-15",
-   "arch": "aarch64"
   }
  ]
 }
