@@ -1,0 +1,138 @@
+name: QA builds of 1.13.0
+
+# Temporary QA workflow. It builds release apps of the release candidate and of the
+# 1.12.1 tag and keeps them in the cache. It has read access only, uses no secrets
+# and publishes nothing.
+on:
+  push:
+    branches: [qa/v1.13.0-final]
+    paths: [.github/workflows/qa-v1.13.0-build.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-v1130-build
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Linux release build (${{ matrix.build }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: head, version: 1.13.0, sha: a96dedcd3db988aa2c3ce199978d57098857e47b }
+          - { build: old, version: 1.12.1, sha: 0d8c16efb6f145df54dff17798c217e8fe7d24fc }
+    steps:
+      - name: Look for the built app
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-v1130-linux-release-${{ matrix.build }}-${{ matrix.sha }}
+      - name: Checkout the tested commit
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Install Linux system dependencies
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
+          version: v1
+          execute_install_scripts: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          node-version: 22
+      - name: Build the release app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = ${{ matrix.version }}
+          rustup toolchain install stable --profile minimal && rustup default stable
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+          pnpm build
+          cd src-tauri
+          cargo build --release --locked --features tauri/custom-protocol
+          git status --short
+          rm -rf target/release/deps target/release/build target/release/incremental target/release/examples target/release/.fingerprint
+          ls -la target/release
+          mkdir -p "$RUNNER_TEMP/builds"
+          mv target/release "$RUNNER_TEMP/builds/${{ matrix.build }}"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/builds
+          key: qa-v1130-linux-release-${{ matrix.build }}-${{ matrix.sha }}
+
+  mac:
+    name: macOS Intel release build (${{ matrix.build }})
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: head, version: 1.13.0, sha: a96dedcd3db988aa2c3ce199978d57098857e47b }
+          - { build: old, version: 1.12.1, sha: 0d8c16efb6f145df54dff17798c217e8fe7d24fc }
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pkg
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-v1130-mac-x64-release-${{ matrix.build }}-${{ matrix.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          node-version: 22
+      - name: Build the release app
+        if: steps.pkg.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = ${{ matrix.version }}
+          rustup toolchain install stable --profile minimal && rustup default stable
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          CARGO_TARGET_DIR="$PWD/src-tauri/supervisor/target" node scripts/build-supervisor.mjs
+          pnpm build
+          pnpm tauri build --bundles app --no-sign --config '{"build":{"beforeBuildCommand":"true"},"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          mkdir -p "$RUNNER_TEMP/pkg"
+          A=src-tauri/target/release/bundle/macos/Halv.app
+          codesign --force --deep --sign - "$A"
+          plutil -p "$A/Contents/Info.plist" | grep -i version
+          ditto -c -k --keepParent "$A" "$RUNNER_TEMP/pkg/halv.zip"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pkg.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-v1130-mac-x64-release-${{ matrix.build }}-${{ matrix.sha }}
