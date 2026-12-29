@@ -118,8 +118,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: main, control: 1, only: "6", part: recovery, sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: head, control: 0, only: "6", part: recovery, sha: 664ae9bcc69e1b6dd5514ba46946a3fb48cdb772 }
+          - { build: main, control: 1, only: "7", part: recovery-restart, sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: head, control: 0, only: "7", part: recovery-restart, sha: 664ae9bcc69e1b6dd5514ba46946a3fb48cdb772 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
