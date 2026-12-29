@@ -21,6 +21,7 @@ type ProbeWindow = HarnessTerminalRestartWindow & {
   __harnessTerminalLaunches?: Launch[];
   __harnessTerminalWriteFault?: string;
   __harnessRestartBlocker?: string;
+  __harnessPinnedPermission?: string;
   __harnessTerminalWrites?: { sessionId: string; data: string }[];
 };
 
@@ -158,6 +159,19 @@ test("a Plan terminal stays open until the user answers the account switch", asy
   await expect(notice(page)).toContainText("Select Restart or Keep old account in its account notice, then send again.");
   await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
   await expect(pane(page).getByRole("button", { name: "Keep old account", exact: true })).toBeVisible();
+  expect(await launches(page)).toEqual([]);
+  await expectAnnotationInQueue(page);
+});
+
+test("a pinned Plan terminal stays open when the saved permission changed", async ({ page }) => {
+  await openPlanTerminal(page, AGENTS[0]);
+  await page.evaluate(() => {
+    (window as unknown as ProbeWindow).__harnessPinnedPermission = "ask";
+  });
+  await sendAnnotation(page, "Make it blue");
+
+  await expect(notice(page)).toContainText("The saved permission changed after this terminal got its account");
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
   expect(await launches(page)).toEqual([]);
   await expectAnnotationInQueue(page);
 });

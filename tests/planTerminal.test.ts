@@ -104,6 +104,7 @@ function steps(
       busy: () => busy,
       busyMessage: () => "still planning",
       cannotResumeMessage: () => "cannot resume",
+      permissionChangedMessage: () => "the permission changed",
       check: (id: string, accountId = "active") => {
         calls.push(`check ${id} ${accountId}`);
         const answer = checks[accountId];
@@ -299,6 +300,74 @@ test("a send is refused and a pinned terminal stays open when its account cannot
     const late = steps(false, { active: onlyRustKnowsPin, old: answer }, {}, "old");
     await assert.rejects(restartPlanTerminal(session(), launch, late.steps), message);
     assert.deepEqual(late.calls, ["check plan-pane active", "check plan-pane old"]);
+  }
+});
+
+/** The two ways to a pinned terminal: the session has the pin, or only Rust knows it. */
+function pinnedRuns(pinnedPermissionMode: string) {
+  const old = { ...ready, pinnedPermissionMode };
+  return [
+    { pane: session({ pinnedAccountId: "old" }), run: steps(false, { old }), checks: ["check plan-pane old"] },
+    {
+      pane: session(),
+      run: steps(false, { active: onlyRustKnowsPin, old }, {}, "old"),
+      checks: ["check plan-pane active", "check plan-pane old"],
+    },
+  ];
+}
+
+for (const [pinned, requested] of [
+  ["ask", "skip_all"], ["skip_all", "ask"], ["skip_all", "default"], ["read_only", "on_request"],
+] as const) {
+  test(`a terminal pinned with ${pinned} refuses a send with ${requested} and stays open`, async () => {
+    for (const { pane, run, checks } of pinnedRuns(pinned)) {
+      await assert.rejects(
+        restartPlanTerminal(pane, { ...launch, permissionMode: requested }, run.steps),
+        /the permission changed/,
+      );
+      assert.deepEqual(run.calls, checks);
+      assert.equal(run.steps.unfinished.size, 0);
+      assert.equal(cliSessionResume.running("claude", "cli-1"), null);
+    }
+  });
+}
+
+for (const [pinned, requested] of [
+  ["skip_all", "skip_all"], ["ask", "ask"], ["ask", "default"], ["default", "ask"],
+  ["on_failure", "on-failure"], ["read_only", "read_only"], ["skip_all", "read_only"],
+] as const) {
+  test(`a terminal pinned with ${pinned} restarts for a send with ${requested}`, async () => {
+    for (const { pane, run, checks } of pinnedRuns(pinned)) {
+      await restartPlanTerminal(pane, { ...launch, permissionMode: requested }, run.steps);
+      assert.deepEqual(run.calls, [
+        ...checks, "stop plan-pane", "exit plan-pane", "create", "forget plan-pane",
+      ]);
+      assert.equal(run.launch()?.permissionMode, requested);
+    }
+  });
+}
+
+test("a permission that changes after a failed restart refuses the next send", async () => {
+  for (const { pane, run } of pinnedRuns("skip_all")) {
+    await assert.rejects(
+      restartPlanTerminal(pane, launch, { ...run.steps, create: () => Promise.reject(new Error("not now")) }),
+      /not now/,
+    );
+    const stopped = { ...pane, status: "exited" as const };
+    run.calls.length = 0;
+    const sendAsk = () => restartPlanTerminal(stopped, { ...launch, permissionMode: "ask" }, run.steps);
+    await assert.rejects(sendAsk(), /the permission changed/);
+
+    // The panel also resumes with the new permission, so its terminal is read-only.
+    const resumed = cliSessionResume.run("claude", "cli-1", () =>
+      Promise.resolve(session({ id: "panel", planReadOnly: undefined })));
+    await assert.rejects(sendAsk(), /the permission changed/);
+    await resumed;
+    assert.deepEqual(run.calls, []);
+
+    // The user sets the permission back.
+    await restartPlanTerminal(stopped, launch, run.steps);
+    assert.deepEqual(run.calls, ["exit plan-pane", "create", "forget plan-pane"]);
   }
 });
 

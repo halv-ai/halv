@@ -1937,6 +1937,7 @@ pub fn wallet_stale_sessions(
 #[tauri::command]
 pub async fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
+    storage: State<'_, Storage>,
     session_id: String,
     account_id: Option<String>,
     terminal_limit: Option<bool>,
@@ -1962,7 +1963,14 @@ pub async fn wallet_restart_check(
             kept_account_id: None,
             unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         });
+    };
+    // A continuation after a usage limit replaces the pin.
+    let pin = if terminal_limit == Some(true) {
+        None
+    } else {
+        crate::agent_sessions::terminal_claude_restart_pin(storage.inner(), &session)?
     };
     let target = match account_id.as_deref() {
         None => active_home(provider),
@@ -2011,6 +2019,27 @@ pub async fn wallet_restart_check(
         })?;
         crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
         check.terminal_limit_eligible = true;
+    }
+    if let Some(pin) = pin {
+        // The launch makes these checks too, but only after the stop.
+        if check.blocker.is_none() && !check.fresh {
+            match pinned_claude_resume_account(
+                session.agent_kind,
+                session.lane_kind,
+                &pin.account_id,
+                None,
+            ) {
+                Ok(account) if pin.subscription_only => {
+                    crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    check.blocker =
+                        Some(restart_check::pinned_account_blocker(&error).ok_or(error)?);
+                }
+            }
+        }
+        check.pinned_permission_mode = Some(pin.permission_mode);
     }
     Ok(check)
 }

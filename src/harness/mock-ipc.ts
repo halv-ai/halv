@@ -3342,6 +3342,7 @@ export class FixtureTransport implements Transport {
       case "wallet_restart_check": {
         const harness = globalThis as {
           __harnessRestartBlocker?: string;
+          __harnessPinnedPermission?: string;
           __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit?: boolean }>;
           __harnessTerminalLimitChecks?: Record<string, "reject" | "malformed" | "fresh" | "blocked">;
         };
@@ -3374,6 +3375,7 @@ export class FixtureTransport implements Transport {
           blocker,
           fresh: false,
           ...(unansweredSwitch ? { unansweredSwitch } : {}),
+          ...(harness.__harnessPinnedPermission ? { pinnedPermissionMode: harness.__harnessPinnedPermission } : {}),
           ...(args.terminalLimit === true && blocker === null ? { terminalLimitEligible: true } : {}),
         };
       }

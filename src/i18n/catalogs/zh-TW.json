@@ -2009,6 +2009,7 @@
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "恢復的程序已結束，代碼為 {exitCode}。",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",
+  "The saved permission changed after this terminal got its account, so Halv cannot continue it with the new permission. Set the permission back, or close the terminal to start a new session. Then send again.": "此終端機取得帳號後，已儲存的權限有所變更，因此 Halv 無法以新權限繼續此終端機。請恢復先前的權限，或關閉終端機以開始新的工作階段。然後重新傳送。",
   "The security check wasn’t completed — please try again.": "安全驗證未完成，請再試一次。",
   "The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.": "選取的 Claude 帳號已變更。請在「連線」中重新連接原本的帳號，再選擇「Resume」。",
   "The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.": "選取的 Claude 帳號已無法使用。請盡可能在「連線」中復原同一個帳號，再選擇「Resume」。",
