@@ -28,7 +28,7 @@ async function launch() {
   for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null); }
   if (!browser) throw new Error("GAP no debugging port");
   for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url()) && !p.url().includes("tray")); if (!page) await sleep(500); }
-  const cmd = (r) => r.url().match(/ipc\.localhost\/(terminal_\w+|agent_terminal_create|workspace_tabs_apply)$/)?.[1];
+  const cmd = (r) => r.url().match(/ipc\.localhost\/(terminal_\w+|agent_\w+|workspace_tabs_apply)$/)?.[1];
   page.on("request", (r) => { const c = cmd(r); if (c) ipc.push({ at: Date.now(), ask: c }); });
   page.on("response", (r) => { const c = cmd(r.request()); if (c) ipc.push({ at: Date.now(), answer: c }); });
   page.on("console", (m) => fs.appendFileSync(path.join(out, "console.log"), `${m.type()} ${m.text().slice(0, 500)}\n`));
@@ -75,7 +75,7 @@ async function conversation(title) {
 const tabKeys = () => page.evaluate(() => [...document.querySelectorAll("[data-workspace-tab-key]:not([data-overflow])")].filter((e) => e.offsetParent).map((e) => e.dataset.workspaceTabKey));
 const closeAt = (key) => page.evaluate((k) => { const e = [...document.querySelectorAll("[data-workspace-tab-key]:not([data-overflow])")].find((e) => e.dataset.workspaceTabKey === k), r = e?.closest(".workspace-tab-item").querySelector(".workspace-tab-close").getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : null; }, key);
 /** The question of the app before a close. */
-const confirm = async () => { const b = page.locator("[role=dialog][aria-modal=true] button").filter({ hasText: /^(Close|Stop)/ }).first(); if (!await until(() => b.isVisible().catch(() => false), 1500, 30)) return null; const t = await page.locator("[role=dialog][aria-modal=true]").first().innerText(); await b.click({ timeout: 5000 }); return t.slice(0, 160); };
+const confirm = async () => { const b = page.locator("[role=dialog][aria-modal=true] button").filter({ hasText: /^(Close|Stop)/ }).first(); if (!await until(() => b.isVisible().catch(() => false), 3000, 30)) return null; const t = await page.locator("[role=dialog][aria-modal=true]").first().innerText(); await b.click({ timeout: 5000 }); return t.slice(0, 160); };
 
 const results = [];
 async function run(name, f) {
@@ -95,6 +95,9 @@ async function runPing(mine) {
 /** One click on the X. The tab must go, with no error and no program left. */
 async function closeOnce(row, bad, name, key, mine) {
   row.programs = mine(); await shot(name + "-before"); const x = await closeAt(key); if (!x) throw new Error("GAP no close button");
+  // The X takes the pointer only after the app sees the pointer on the tab.
+  const hit = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".workspace-tab-close") !== null && document.elementFromPoint(x, y) !== null, x);
+  await page.mouse.move(x[0], x[1], { steps: 5 }); if (!await until(hit, 5000, 50)) throw new Error("GAP the pointer does not reach the X"); await sleep(200);
   const t = Date.now(), gone = async () => !(await tabKeys()).includes(key); await page.mouse.click(x[0], x[1]); row.asked = await confirm();
   row.tabGoneMs = await until(gone, 6000, 30) ? Date.now() - t : null; await sleep(500); row.alerts = await alerts(); await shot(name + "-closed");
   await until(() => !alive(row.programs).length, 8000, 500); row.left = alive(row.programs); row.listed = (await list()).map((s) => s.status);
