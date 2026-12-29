@@ -32,7 +32,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           ref: ${{ matrix.sha }}
-          path: app
+          clean: false
           persist-credentials: false
       - if: steps.app.outputs.cache-hit != 'true'
         run: |
@@ -44,8 +44,8 @@ jobs:
           prefix-key: v1-rust
           key: windows-2025
           workspaces: |
-            app/src-tauri -> target
-            app/src-tauri/supervisor -> target
+            src-tauri -> target
+            src-tauri/supervisor -> target
           cache-bin: false
           save-if: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -57,12 +57,10 @@ jobs:
         with:
           node-version: 22
       - if: steps.app.outputs.cache-hit != 'true'
-        working-directory: app
         run: node scripts/fetch-rtk.mjs
       - name: Build the app
         if: steps.app.outputs.cache-hit != 'true'
         shell: bash
-        working-directory: app
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$APP_REF"
@@ -71,8 +69,8 @@ jobs:
           node scripts/build-supervisor.mjs
           wait $b; wait $c
           pnpm tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}' -- --locked
-          mkdir -p ../pkg; cp src-tauri/target/debug/*.exe ../pkg/; cp src-tauri/target/debug/*.dll ../pkg/ 2>/dev/null || true
-          ls -la ../pkg
+          mkdir -p pkg; cp src-tauri/target/debug/*.exe pkg/; cp src-tauri/target/debug/*.dll pkg/ 2>/dev/null || true
+          ls -la pkg
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: steps.app.outputs.cache-hit != 'true'
         with:
