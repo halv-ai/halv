@@ -13,8 +13,8 @@ import type {
   AgentSessionTitleState,
 } from "./agentSessions.ts";
 import { cliSessionResume } from "./cliSessionResume.ts";
-import { isTerminalExitTimeout } from "./terminalClose.ts";
 import { terminalReplacement } from "./terminalReplacement.ts";
+import { isTerminalExitTimeout } from "./terminalStopping.ts";
 
 const LIVE_STATUSES = ["starting", "running", "waiting_input"];
 
