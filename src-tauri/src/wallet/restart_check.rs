@@ -121,18 +121,6 @@ pub(super) fn check(
     }
 }
 
-/// The blocker for an account that the launch of a pinned pane refuses. A
-/// folder with another login no longer has the login of the pin.
-pub(super) fn pinned_account_blocker(error: &str) -> Option<RestartBlocker> {
-    match error {
-        "pinned_claude_account_unavailable" => Some(RestartBlocker::AccountFolderMissing),
-        "pinned_claude_account_needs_login" | "pinned_claude_account_identity_changed" => {
-            Some(RestartBlocker::SignedOut)
-        }
-        _ => None,
-    }
-}
-
 /// True when the folder of a provider holds the transcript of the session.
 pub(super) fn transcript_exists(
     provider: WalletProvider,
@@ -423,27 +411,6 @@ mod tests {
             |_| panic!("a legacy account cannot restart"),
         );
         assert_eq!(result.blocker, Some(RestartBlocker::SignedOut));
-    }
-
-    #[test]
-    fn an_account_that_a_pinned_launch_refuses_blocks_the_restart() {
-        for (error, blocker) in [
-            (
-                "pinned_claude_account_unavailable",
-                Some(RestartBlocker::AccountFolderMissing),
-            ),
-            (
-                "pinned_claude_account_needs_login",
-                Some(RestartBlocker::SignedOut),
-            ),
-            (
-                "pinned_claude_account_identity_changed",
-                Some(RestartBlocker::SignedOut),
-            ),
-            ("pinned_claude_account_unsafe", None),
-        ] {
-            assert_eq!(pinned_account_blocker(error), blocker, "{error}");
-        }
     }
 
     #[test]

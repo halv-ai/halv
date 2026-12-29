@@ -2020,27 +2020,7 @@ pub async fn wallet_restart_check(
         crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
         check.terminal_limit_eligible = true;
     }
-    if let Some(pin) = pin {
-        // The launch makes these checks too, but only after the stop.
-        if check.blocker.is_none() && !check.fresh {
-            match pinned_claude_resume_account(
-                session.agent_kind,
-                session.lane_kind,
-                &pin.account_id,
-                None,
-            ) {
-                Ok(account) if pin.subscription_only => {
-                    crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    check.blocker =
-                        Some(restart_check::pinned_account_blocker(&error).ok_or(error)?);
-                }
-            }
-        }
-        check.pinned_permission_mode = Some(pin.permission_mode);
-    }
+    check.pinned_permission_mode = pin.map(|pin| pin.permission_mode);
     Ok(check)
 }
 
