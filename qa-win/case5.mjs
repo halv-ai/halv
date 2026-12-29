@@ -43,12 +43,12 @@ const alerts = () => page.evaluate(() => [...document.querySelectorAll("[role=al
 const panes = () => page.evaluate(() => [...document.querySelectorAll(".terminal-pane[data-terminal-session-id]")].filter((e) => e.offsetParent).map((e) => e.dataset.terminalSessionId));
 const text = () => page.evaluate(() => [...document.querySelectorAll('textarea[aria-label="Message"]')].filter((e) => e.offsetParent).map((e) => e.value));
 const check = () => JSON.parse(execFileSync("python", [path.join(here, "check.py"), db], { encoding: "utf8" }));
-/** The programs that run in a terminal of Halv: the children of its supervisor, and theirs. */
+/** The programs that run in a terminal of Halv: the children of the app (on Windows it has no supervisor), and theirs. */
 function programs() {
   const all = JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { encoding: "utf8", maxBuffer: 1 << 26 }));
-  const inside = new Set(all.filter((p) => /supervisor/i.test(p.Name)).map((p) => p.ProcessId)); const heads = new Set(inside);
+  const inside = new Set(all.filter((p) => /^halv.*\.exe$/i.test(p.Name)).map((p) => p.ProcessId)); const heads = new Set(inside);
   for (let more = true; more;) { more = false; for (const p of all) if (inside.has(p.ParentProcessId) && !inside.has(p.ProcessId)) { inside.add(p.ProcessId); more = true; } }
-  return all.filter((p) => inside.has(p.ProcessId) && !heads.has(p.ProcessId) && !/conhost|openconsole/i.test(p.Name)).map((p) => [p.ProcessId, p.Name, (p.CommandLine ?? "").slice(0, 100)]);
+  return all.filter((p) => inside.has(p.ProcessId) && !heads.has(p.ProcessId) && !/conhost|openconsole|msedgewebview2|^(git|powershell|python|node)\.exe$/i.test(p.Name)).map((p) => [p.ProcessId, p.Name, (p.CommandLine ?? "").slice(0, 100)]);
 }
 async function lock(seconds) {
   const p = spawn("python", [path.join(here, "lock.py"), db, String(seconds)]), l = { text: "" }; p.stdout.on("data", (d) => l.text += d); p.stderr.on("data", (d) => l.text += d); l.end = new Promise((r) => p.on("exit", r));
@@ -80,10 +80,10 @@ const confirm = async () => { const b = page.locator("[role=dialog][aria-modal=t
 
 const results = [];
 async function run(name, f) {
-  const row = {}, problems = [], mark = ipc.length, at = Date.now();
+  const row = {}, mine0 = programs().map((p) => p[1]), problems = [], mark = ipc.length, at = Date.now();
   try { await f(row, (p) => problems.push(p), name); } catch (e) { problems.push("GAP " + String(e.message ?? e).slice(0, 400)); await shot(name + "-gap"); }
   row.ipc = ipc.slice(mark).map((x) => ({ ...x, at: x.at - at })); fs.writeFileSync(path.join(out, `case-${name.replace(/[^\w.]+/g, "-")}.json`), JSON.stringify({ name, problems, ...row }, null, 1));
-  results.push({ name, problems }); say(problems.length ? "FAIL" : "PASS", name, problems, { ...row, ipc: undefined });
+  results.push({ name, problems }); if (mine0.length) say("programs before", name, mine0); say(problems.length ? "FAIL" : "PASS", name, problems, { ...row, ipc: undefined });
   try { const left = await clear(); if (left.length) say("killed after", name, left); } catch (e) { say("clear failed", String(e).slice(0, 200)); }
 }
 
