@@ -58,7 +58,7 @@ const alert = (d) => d.getByRole("alert"), status = (d) => d.getByRole("status")
 const btn = (l, name) => l.getByRole("button", { name, exact: true });
 const txt = (l, s) => expect(l).toHaveText(s, { timeout: T });
 const shot = (page, n) => page.screenshot({ path: `${Q}/shots/${side}-${n}.png` });
-const closeAll = async (page, d, t) => { await btn(d, t("Close keyboard shortcuts")).click(); await expect(d).toHaveCount(0); await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).toHaveCount(0); };
+const closeAll = async (page, d, t) => { await btn(d, t("Close keyboard shortcuts")).click(); await expect(d).toHaveCount(0); await page.locator("#settings-close").click(); await expect(page.getByRole("dialog")).toHaveCount(0); };
 async function check(name, fn) {
   try { const v = await fn(); out.push({ name, ok: true, v }); console.log("PASS", name, v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v)); }
   catch (e) { const m = e.message.replace(/\u001b\[\d+m/g, "").split("\n").filter(Boolean).slice(0, 8).join(" | "); out.push({ name, ok: false, m }); console.log("FAIL", name, "::", m); }
@@ -200,7 +200,7 @@ async function cases(loc) {
   });
   const wide = (page) => page.getByLabel(t("Collapse sidebar"), { exact: true }), thin = (page) => page.getByLabel(t("Expand sidebar"), { exact: true });
   await step(n("4 save, reopen, the new shortcut works; Reset; Restore defaults"), async (o) => {
-    const { page } = await o(loc, { vp: NARROW }); let d = await panel(page, t);
+    const { page } = await o(loc); let d = await panel(page, t); await page.setViewportSize(NARROW);
     await rec(d, SB).click(); await page.keyboard.press("Alt+Shift+KeyY"); await txt(rec(d, SB), "⌥⇧Y");
     const chip = () => row(d, SB).getByText(t("custom"), { exact: true });
     await expect(chip()).toHaveCount(1); await fits(d, "customized row"); const saving = await save(page, d, t); await fits(d, "saved"); await shot(page, `${loc}-760-4-saved`);
@@ -223,7 +223,7 @@ async function cases(loc) {
     await save(page, d, t); d = await reopen(page, d, t); await txt(rec(d, "task.new"), "⌘N"); await expect(d.getByText(t("custom"), { exact: true })).toHaveCount(0);
   });
   await step(n("4 remove a shortcut, reopen: it stays removed and stops working"), async (o) => {
-    const { page } = await o(loc, { vp: NARROW }); let d = await panel(page, t);
+    const { page } = await o(loc); let d = await panel(page, t); await page.setViewportSize(NARROW);
     await btn(row(d, SB), t("Unassign")).click(); const shown = await rec(d, SB).innerText(); await fits(d, "unassigned"); await save(page, d, t);
     await page.setViewportSize(WIDE); d = await reopen(page, d, t); await txt(rec(d, SB), shown); await expect(row(d, SB).getByText(t("custom"), { exact: true })).toHaveCount(1);
     await row(d, SB).scrollIntoViewIfNeeded(); await shot(page, `${loc}-1280-4-unassigned`);
@@ -241,8 +241,8 @@ async function cases(loc) {
     const { page } = await o(loc, { vp: NARROW }); await page.getByLabel(t("Commands"), { exact: true }).click();
     const box = page.getByRole("combobox", { name: t("Search commands"), exact: true }); await expect(box).toBeVisible({ timeout: T });
     const all = await page.getByRole("option").evaluateAll((els) => els.map((e) => { const s = e.querySelectorAll("span span span"); const c = s[1].getBoundingClientRect(), nm = s[0].getBoundingClientRect(), b = e.getBoundingClientRect(); return { id: e.id.replace("halv-command-option-", ""), name: s[0].textContent, chip: s[1].textContent, bad: c.right > b.right || nm.right > c.left + 0.5 || c.height > 30 || s[0].scrollWidth > s[0].clientWidth + 1 }; }));
-    const input = all.filter((a) => ["dictate", "stash"].includes(a.id)), ws = all.filter((a) => a.chip === t("Workspace"));
-    expect(input.map((a) => a.chip)).toEqual(input.map(() => t("Input"))); expect(input.length).toBeGreaterThan(0); expect(ws.length).toBeGreaterThan(3);
+    const input = all.filter((a) => ["input.dictation", "input.stash"].includes(a.id)), ws = all.filter((a) => a.chip === t("Workspace"));
+    expect(input.map((a) => a.chip)).toEqual(input.map(() => t("Input"))); expect(input.length).toBe(2); expect(ws.length).toBeGreaterThan(3);
     await page.getByRole("option").filter({ hasText: t("Input") }).first().scrollIntoViewIfNeeded(); await shot(page, `${loc}-760-5-palette`);
     await box.fill(t("Input")); await page.waitForTimeout(200); await shot(page, `${loc}-760-5-palette-input`);
     const bad = all.filter((a) => a.bad); if (bad.length) throw new Error(`cut: ${JSON.stringify(bad)}`);
