@@ -254,6 +254,7 @@ def case_c(h, kind, how):
     row["lock_s"] = lock["for"]
     if row["left_in_field"]: raise TooLate("the field was not cleared: %r" % row["left_in_field"])
     seen = poll(lambda: h.ui()["box"] == first and not a.db("select 1 from held_queues where queue like ?", "%" + n + "%"), 5); row["first_back_before_tail_saved"] = bool(seen)
+    if not seen and how != "Send refused by the lock": raise TooLate("TAIL was saved before FIRST came back")
     time.sleep(9); a.slow(); allow(a); row["page"] = ld.traced(h)[1]; w, u = see(h, row, "settled", cid, s, n)
     if w[n]["cli"] + w[n]["queue_db"] == 0: raise TooLate("TAIL was not saved: %s %s" % (w[n], json.dumps(row["page"])[:1500]))
     if at_cli(h, s): raise TooLate("the CLI had FIRST")
@@ -305,6 +306,8 @@ def gl(h):
         for again_ in (False, True): guard(h, case_a, kind, "after", again_)
     for kind in ("reopened", "new"): guard(h, case_b, kind, "after", False)
     guard(h, case_b, "new", "after", True); guard(h, case_a, "reopened", "after", False)
+    for kind in ("reopened", "new"):
+        for how in ("Stop", "Send refused by a trigger"): guard(h, case_c, kind, how)
 def gc(h):
     for kind in ("reopened", "new"):
         for how in ("Stop", "Send refused by the lock", "Send refused by a trigger"): guard(h, case_c, kind, how)
