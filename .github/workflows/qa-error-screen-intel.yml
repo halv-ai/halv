@@ -1,15 +1,14 @@
 name: QA of the error screen after Run in a new worktree (macOS Intel)
 
 # Temporary QA workflow. It repeats one case with simulated CLIs and with the production
-# services blocked, on the signed 1.13.0 DMG, on the published 1.12.1 DMG and on a build of
-# the v1.13.0 tag that shows the render error. Read access only, no secrets, no publishing.
+# services blocked, on a build of the v1.13.0 tag that shows the render error.
+# Read access only, no secrets, no publishing.
 on:
   push:
     branches: [qa/worktree-error-screen-intel]
 
 permissions:
   contents: read
-  actions: read
 
 env:
   CARGO_TERM_COLOR: never
@@ -52,43 +51,25 @@ jobs:
           path: ${{ runner.temp }}/pkg
           retention-days: 7
 
-  published:
-    name: ${{ matrix.build }} package, Codex
+  diagnosed:
+    name: ${{ matrix.build }}, Codex
+    needs: build
     runs-on: macos-15-intel
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { build: signed-1.13.0, sha: acb1052ba407bea9ed6d05a059f842af8e855cc8 }
-          - { build: published-1.12.1, sha: 0d8c16efb6f145df54dff17798c217e8fe7d24fc }
+        build: [render-error-1, render-error-2]
     env:
-      HEAD_UNDER_TEST: ${{ matrix.sha }}
-    steps: &drive
+      HEAD_UNDER_TEST: ${{ github.sha }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Download the signed package of the release run
-        if: matrix.build == 'signed-1.13.0'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-macos-x86_64-apple-darwin
-          path: ${{ runner.temp }}/pkg
-          run-id: "52477192483"
-          github-token: ${{ github.token }}
-      - name: Download the published 1.12.1 package
-        if: matrix.build == 'published-1.12.1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release download v1.12.1 -R "$GITHUB_REPOSITORY" --pattern Halv_1.12.1_x64.dmg --pattern SHA256SUMS --dir "$RUNNER_TEMP/pkg/dmg"
-          cd "$RUNNER_TEMP/pkg/dmg" && grep Halv_1.12.1_x64.dmg SHA256SUMS | shasum -a 256 -c -
       - name: Download the build that shows the render error
-        if: startsWith(matrix.build, 'render-error')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: app-with-render-error
@@ -96,14 +77,8 @@ jobs:
       - name: Take the app out of the package
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/m" "$RUNNER_TEMP/fix"; A="$RUNNER_TEMP/fix/Halv.app"
-          if [ -f "$RUNNER_TEMP/pkg/halv.zip" ]; then ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
-          else
-            hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$RUNNER_TEMP/m" "$RUNNER_TEMP/pkg/dmg/"Halv_*_x64.dmg > /dev/null
-            ditto "$RUNNER_TEMP/m/Halv.app" "$A"; hdiutil detach "$RUNNER_TEMP/m" -force
-            xcrun stapler validate "$A"
-          fi
-          codesign --verify --deep --strict "$A"; lipo -archs "$A/Contents/MacOS/halv"
+          mkdir -p "$RUNNER_TEMP/fix"; ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
+          codesign --verify --deep --strict "$RUNNER_TEMP/fix/Halv.app"; lipo -archs "$RUNNER_TEMP/fix/Halv.app/Contents/MacOS/halv"
       - name: Block the production services and compile the test tools
         run: |
           set -euo pipefail
@@ -129,16 +104,3 @@ jobs:
           name: error-screen-${{ matrix.build }}
           path: ${{ runner.temp }}/out
           retention-days: 14
-
-  diagnosed:
-    name: ${{ matrix.build }}, Codex
-    needs: build
-    runs-on: macos-15-intel
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        build: [render-error-1, render-error-2]
-    env:
-      HEAD_UNDER_TEST: ${{ github.sha }}
-    steps: *drive
