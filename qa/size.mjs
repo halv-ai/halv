@@ -80,9 +80,12 @@ async function conversation(title) {
 const openConversation = (title) => page.locator(".workspace-tab:visible").filter({ hasText: title }).first().click({ position: { x: 40, y: 10 }, timeout: 8000 });
 
 const results = [];
+/** The app's warnings of a refused console size. */
+const resizeWarnings = () => ["app.log", "console.log"].flatMap((f) => { try { return fs.readFileSync(path.join(out, f), "utf8").split("\n").filter((l) => /failed to resize/i.test(l)).map((l) => l.slice(0, 300)); } catch { return []; } });
 async function run(name, f) {
-  const problems = [], row = {}, bad = (p) => problems.push(p), mark = sent.length, at = Date.now();
+  const problems = [], row = {}, bad = (p) => problems.push(p), mark = sent.length, warned = resizeWarnings().length, at = Date.now();
   try { await f({ row, bad, name }); } catch (e) { bad((String(e.message ?? e).match(/^(GAP|BLOCKED)/) ? "" : "GAP ") + String(e.message ?? e).slice(0, 400)); await dump(`${name}-gap`).catch(() => {}); }
+  row.resizeWarnings = resizeWarnings().slice(warned); if (row.resizeWarnings.length) say("resize warnings", name, row.resizeWarnings);
   row.sent = sent.slice(mark).map((x) => ({ ...x, at: x.at - at })); row.agent = agent().filter((e) => e.at >= at).map((e) => ({ ...e, at: e.at - at }));
   fs.writeFileSync(path.join(out, `case-${name}.json`), JSON.stringify({ name, problems, ...row }, null, 1));
   results.push({ name, problems }); say(problems.length ? "FAIL" : "PASS", name, problems, JSON.stringify({ ...row, sent: undefined, agent: undefined }).slice(0, 1500));
@@ -126,6 +129,25 @@ async function main() {
     const lost = wanted.filter((w) => !flat.some((l) => w instanceof RegExp ? w.test(l) : l === w)); if (lost.length) c.bad("lost from the history: " + lost.join(", "));
   }
   const wanted = ["QA-AGENT-READY", ...Array.from({ length: LINES }, (_, k) => `GOT LINE "line${k + 1}"`), /^\[Claude Code exited \d · shell\]$/, /Microsoft Windows/];
+  const MARKER = /^\[Claude Code exited \d · shell\]$/;
+  const firstRow = (c) => { if (!MARKER.test(c.row.shellStart[0] ?? "")) c.bad("the first row of the pane is not the exited line: " + JSON.stringify(c.row.shellStart[0])); };
+  /** A message starts the agent, which exits 0 after `ms` without any text. */
+  const silent = (ms) => async (c) => {
+    const title = `Case ${c.name}.`, text = "write the report"; await conversation(title);
+    await reload(); await openConversation(title); await sleep(2000);
+    const box = page.locator('textarea[aria-label="Message"]:visible').first(), from = agent().length;
+    fs.writeFileSync(path.join(bin, "silent.txt"), String(ms));
+    try {
+      await box.click({ timeout: 10000 }); await page.keyboard.type(text); await page.keyboard.press("Enter");
+      if (!await until(() => agent().slice(from).some((e) => e.s === "exit 0 without text"), 12000 + ms)) return c.bad("BLOCKED the agent did not start");
+      const shell = await until(async () => (await list()).find((s) => s.continuedFrom), 10000);
+      if (!shell) throw new Error("GAP no shell after the agent");
+      if (!await until(() => shows(shell.id), 6000)) throw new Error("GAP no pane for the shell");
+      await sleep(3000); await shot(`${c.name}-shell`); c.row.shellRows = shell.rows; c.row.shellStart = await screen(shell.id); c.row.paneRows = c.row.shellStart.length; firstRow(c);
+      c.row.composer = await box.inputValue({ timeout: 2000 }).catch(() => null);
+      await useShell(shell.id, "ON", c); await history(shell.id, [MARKER, /Microsoft Windows/], c);
+    } finally { fs.rmSync(path.join(bin, "silent.txt"), { force: true }); }
+  };
   /** An agent ends, the window changes, and a shell goes on in its pane. */
   const goesOn = ({ end, hidden, beforeEnd, atEnd, afterEnd, afterShell }) => async (c) => {
     const from = agent().length, id = await newTab("Claude"); if (!await until(() => starts(from)[0], 8000)) return c.bad("BLOCKED the agent did not start");
@@ -145,7 +167,7 @@ async function main() {
     c.row.shellRows = shell.rows;
     if (hidden) await page.locator(".workspace-tab:visible").first().click({ position: { x: 40, y: 10 }, timeout: 5000 });
     if (!await until(() => shows(shell.id), 6000)) throw new Error("GAP no pane for the shell");
-    await sleep(3000); c.row.paneRows = (await screen(shell.id)).length; await shot(`${c.name}-shell`); c.row.shellStart = await screen(shell.id);
+    await sleep(3000); c.row.paneRows = (await screen(shell.id)).length; await shot(`${c.name}-shell`); c.row.shellStart = await screen(shell.id); firstRow(c);
     if (afterShell) { await size(afterShell); c.row.paneRows = (await screen(shell.id)).length; await shot(`${c.name}-shell-resized`); }
     await useShell(shell.id, "ON", c); await history(shell.id, wanted, c);
   };
@@ -156,6 +178,9 @@ async function main() {
     "automatic-same": goesOn({ end: "quit" }),
     "automatic-larger-before-exit": goesOn({ end: "quit", beforeEnd: LARGER }),
     "automatic-larger-at-exit": goesOn({ end: "quit", atEnd: LARGER }),
+    "automatic-smaller-at-exit": goesOn({ end: "quit", atEnd: SMALLER }),
+    "silent-exit-after-2s": silent(2000),
+    "silent-exit-at-once": silent(0),
     "automatic-hidden-larger": goesOn({ end: "quit", hidden: true, beforeEnd: LARGER }),
     "automatic-then-larger": goesOn({ end: "quit", afterShell: LARGER }),
     // No agent: what a larger window does to any shell.

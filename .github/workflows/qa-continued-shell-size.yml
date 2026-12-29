@@ -17,7 +17,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { build: before, sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
+          - { build: after, sha: 9149b1a4667e0ca626a6937cdad9314f6d099666 }
+          - { build: before, sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     runs-on: windows-2025
     timeout-minutes: 90
     env:

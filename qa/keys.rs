@@ -2,6 +2,7 @@
 // It reads the console in raw mode, as a real agent does, and logs every byte
 // it gets, so that a stray terminal answer shows in `agent.log`.
 // Typed lines: `quit` exits 0, `fail` exits 1.
+// A number in `silent.txt` next to the program: write nothing, exit 0 after that many ms.
 use std::io::{IsTerminal, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
@@ -28,6 +29,11 @@ fn main() {
     if args.first().map(String::as_str) == Some("auth") { println!("Logged in (Halv QA fixture)"); return; }
     if has("-p") || has("--print") || !std::io::stdout().is_terminal() { println!("QA fixture"); return; }
     note(format!("start raw={} resume={}", raw(), has("--resume")));
+    if let Some(ms) = std::fs::read_to_string(dir.join("silent.txt")).ok().and_then(|t| t.trim().parse().ok()) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        note("exit 0 without text".into());
+        return;
+    }
     let write = |s: &str| { print!("{s}"); let _ = std::io::stdout().flush(); };
     write("QA-AGENT-READY\r\n");
     let (mut line, mut buffer) = (String::new(), [0_u8; 1024]);
