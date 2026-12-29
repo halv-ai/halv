@@ -175,9 +175,8 @@ for (const expected of labelLocales) {
     });
     await page.getByLabel("Workspace and application menu", { exact: true }).click();
     await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
-    const meter = page
-      .locator(".agent-session-view")
-      .getByRole("region", { name: "Session savings meter" });
+    // The accessible name follows the locale, so the class finds the meter.
+    const meter = page.locator(".agent-session-view .agent-session-savings-meter");
     await expect(meter.getByText("Last turn", { exact: true })).toBeVisible();
     await switchLocale(page, expected.locale);
 
