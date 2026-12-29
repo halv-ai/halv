@@ -9593,8 +9593,10 @@ function App() {
       }));
     };
     // The queue must not go out before the message that the composer offers again.
+    // A message in transfer from the composer is not in the queue yet.
     const holdQueueBehindUnsent = (id: string | null) => {
-      if (id && queuedRef.current.some((item) => item.conversationId === id)) setQueueHeld(id, true);
+      if (id && (heldQueueWriter.savingDraft.has(id) ||
+          queuedRef.current.some((item) => item.conversationId === id))) setQueueHeld(id, true);
     };
     const returnToComposer = (id: string | null) => {
       if (!composerIsEmpty(id)) return false;
