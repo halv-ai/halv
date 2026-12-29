@@ -15,7 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 4681e45197fb5ef31077bf0e423738aebee93799
+  HEAD_UNDER_TEST: bc1fcce5057833857e08f2f8698425f64c61e266
 
 jobs:
   build:
@@ -30,7 +30,7 @@ jobs:
           - build: main
             sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0
           - build: head
-            sha: 4681e45197fb5ef31077bf0e423738aebee93799
+            sha: bc1fcce5057833857e08f2f8698425f64c61e266
     steps:
       - name: Restore the built app
         id: app
@@ -118,12 +118,14 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: p3, only: "8,10,12", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
-          - { build: main, control: 1, cli: claude, part: p3, only: "8,10,12", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: head, control: 0, cli: claude, part: p2, only: "7,4,5,6,9,13", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
-          - { build: main, control: 1, cli: claude, part: p2, only: "7,4,5,6,9,13", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: head, control: 0, cli: claude, part: p1, only: "1,2,3", sha: 4681e45197fb5ef31077bf0e423738aebee93799 }
-          - { build: main, control: 1, cli: claude, part: p1, only: "1,2,3", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: head, control: 0, cli: claude, part: r1, only: "A", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: head, control: 0, cli: claude, part: r2, only: "B", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: head, control: 0, cli: claude, part: r3, only: "C,D,E", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: head, control: 0, cli: claude, part: r5, only: "H", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: head, control: 0, cli: claude, part: r6, only: "F", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: main, control: 1, cli: claude, part: r6, only: "F", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: head, control: 0, cli: claude, part: r4, only: "G", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
+          - { build: head, control: 0, cli: codex, part: r4, only: "G", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -152,6 +154,15 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity
           dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
+
+      - name: Block the real providers
+        run: |
+          hosts="api.anthropic.com anthropic.com claude.ai claude.com platform.claude.com console.anthropic.com statsig.anthropic.com api.openai.com openai.com auth.openai.com chatgpt.com ab.chatgpt.com"
+          for h in $hosts; do printf '127.0.0.1 %s\n::1 %s\n' "$h" "$h"; done | sudo tee -a /etc/hosts >/dev/null
+          for h in $hosts; do
+            if getent ahosts "$h" | awk '{print $1}' | grep -vqE '^(127\.0\.0\.1|::1)$'; then echo "$h is not blocked"; exit 1; fi
+          done
+          echo "providers blocked"
 
       - name: Drive the app
         env:

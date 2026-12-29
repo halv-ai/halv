@@ -338,12 +338,14 @@ def gaps(h, seconds, act=None, free=None):
 
 
 def case8(h, hold):
-    a = h.a; row, bad, note = make("8 Open in tab on a terminal, %s" % ("lock of %d s" % hold if hold else "no lock")); ca = warm(h); tidy(h, ca); sid = SHELLS.pop(0); before = set(strip(h))
+    a = h.a; row, bad, note = make("8 Open in tab on a terminal, %s" % ("lock of %s s" % hold if hold else "no lock")); ca = warm(h); tidy(h, ca); sid = SHELLS.pop(0); before = set(strip(h))
     with held(a, bool(hold)) as lock:
         t = time.time(); tree_menu(h, sid, "Open in tab"); row["freeze"] = gaps(h, max(hold, 4) + 12, None, (max(0, hold - time.time() + t), lock["free"]) if hold else None)
     row["lock_s"] = lock.get("for"); time.sleep(1); a.shot("open-in-tab"); n = [k for k in strip(h) if k.startswith("shell:") and k not in before]; row["tabs"] = len(n); row["active_is_terminal"] = active(h) in n; row["panes"] = h.js("return " + PANES); row["db"] = a.db("select count(*) from workspace_tabs where tab_key in (%s)" % ",".join("?" * len(n)), *n)[0][0] if n else 0; row["result"] = "terminal in a tab: %s" % (len(n) == 1 and row["active_is_terminal"] and bool(row["panes"]))
     if not (len(n) == 1 and row["active_is_terminal"] and row["panes"]): bad("the terminal is not on the screen in one tab: %s" % {k: row[k] for k in ("tabs", "active_is_terminal", "panes")}); row["text"] = a.text()[-600:]
-    else: works(h, row, bad)
+    else:
+        works(h, row, bad)
+        if not row["terminal_types_without_a_click"]: bad("the terminal is on the screen without the keyboard")
     show(h, ca); done(h, row)
 
 
@@ -379,6 +381,136 @@ def case12(h, hold):
     h.fill("", clear=True); time.sleep(.6); done(h, row)
 
 
+# Second round: "Open in tab" waits, and the user does something else
+def key_of(h, sid):
+    """The tab of a terminal, from the terminal list of the app."""
+    t = next((t for t in h.a.ajs("return await window.__TAURI_INTERNALS__.invoke('terminal_list',{})") if t["id"] == sid), None); return "shell:" + t["shellTabId"] if t and t.get("shellTabId") else None
+def shell_at(h, key): return h.js("const e=[...document.querySelectorAll('[data-workspace-tab-key]:not([data-overflow])')].find(e=>e.getAttribute('data-workspace-tab-key')===arguments[0]&&q.shown(e));if(!e)return null;const r=e.getBoundingClientRect();return [r.x+r.width*.35,r.y+r.height/2]", key)
+def screen_text(h): return h.js("return [...document.querySelectorAll('.xterm-rows')].filter(q.shown).map(e=>e.innerText).join('\\n')")
+def settings(h): return h.js("return [...document.querySelectorAll('[role=dialog]')].some(e=>q.shown(e)&&e.innerText.includes('Settings'))")
+def letters(h, lock, hold, text, names, tail=6):
+    """One letter at a time, over the end of the lock and `tail` seconds more. Records each change of the view and of the focus."""
+    seen = []; i = 0; stop = None
+    while i < len(text) and (stop is None or time.time() < stop):
+        x11.key(ord(text[i])); i += 1; v = view(h); st = [names.get(v[0], "terminal" if str(v[0]).startswith("shell:") else v[0]), h.js(FOCUS)]
+        if not seen or seen[-1][1:-1] != st: seen.append([round(time.time() - lock["since"], 2)] + st + [i])
+        if stop is None and time.time() - lock["since"] > hold: lock["free"](); stop = time.time() + tail
+        time.sleep(.1 if hold < 20 else .22)
+    assert stop, "GAP: the text ended before the lock"; return text[:i], seen
+def numbers(s): return "text " + s + " " + "".join("%03d." % i for i in range(90))
+def in_strip(h, row, bad, sid, label="terminal_tab", shown=False):
+    """The terminal has one tab. It is active only when that is right."""
+    k = key_of(h, sid); n = h.a.db("select count(*) from workspace_tabs where tab_key=?", k)[0][0] if k else 0; row[label] = {"key": bool(k), "in_strip": bool(k and shell_at(h, k)), "rows": n, "active": bool(k) and active(h) == k}
+    if not (k and shell_at(h, k) and n == 1): bad("%s: the terminal has no tab: %s" % (label, row[label]))
+    if row[label]["active"] != shown: bad("%s: the tab is %sactive" % (label, "" if row[label]["active"] else "not "))
+    return k
+def use(h, row, bad, k, typed=""):
+    """A click on the tab opens the terminal. It works, and none of the typed text is at its prompt."""
+    if not k or not shell_at(h, k): return
+    hit(h, shell_at(h, k)); time.sleep(2.5); t = screen_text(h); row["prompt"] = t.strip()[-200:]; found = [x for x in typed.split(".") if len(x) == 3 and x + "." in t]
+    if active(h) != k or not h.js("return " + PANES): bad("a click on its tab does not open the terminal")
+    if not t.strip(): bad("GAP: the text of the terminal cannot be read")
+    if found: bad("typed text is at the shell prompt: %s" % found[:5])
+    chord(CTRL, ord("u")); time.sleep(.3); works(h, row, bad)
+
+
+def caseA(h, hold):
+    a = h.a; row, bad, note = make("A Open in tab, then B and type, lock of %s s" % hold); ca, cb = pair(h); names = {ca: "A", cb: "B"}; sid = SHELLS.pop(0); s = tok("s", "p"); p = spot(h, cb)
+    with held(a) as lock:
+        tree_menu(h, sid, "Open in tab"); time.sleep(.8); hit(h, p); views(h, 1.2, names, lambda v: v[0] == "B"); box(h); typed, seen = letters(h, lock, hold, numbers(s), names)
+    row["lock_s"] = lock["for"]; time.sleep(3); a.shot(s + "-after"); got = h.ui()["box"] or ""; row["view_and_focus"] = seen; row["typed"] = len(typed); row["B_has"] = len(got) if active(h) == cb else None; end = names.get(active(h), active(h)); row["result"] = "typed %d, B has %s, at the end the view is on %s" % (len(typed), row["B_has"], end)
+    if [x for x in seen if x[1] != "B" or x[2] != "composer"] or end != "B": bad("the view or the keyboard left B: %s, at the end %s" % (seen, end))
+    k = in_strip(h, row, bad, sid)
+    if active(h) != cb: show(h, cb); time.sleep(1.5); got = h.ui()["box"] or ""; row["B_has"] = len(got)
+    if got != typed: bad("B has %d of %d letters%s" % (len(got), len(typed), "" if len(got) != len(typed) else ", in another order"))
+    use(h, row, bad, k, typed); a.shot(s + "-terminal"); show(h, cb); time.sleep(1)
+    if (h.ui()["box"] or "") != typed: bad("B lost its text after the terminal was opened: %r" % h.ui()["box"])
+    show(h, ca); time.sleep(1)
+    if h.ui()["box"]: bad("A has %r" % h.ui()["box"])
+    show(h, cb); h.fill("", clear=True); time.sleep(.6); done(h, row)
+
+
+def caseC(h, hold):
+    a = h.a; row, bad, note = make("C Open in tab, to B and back to A, lock of %d s" % hold); ca, cb = pair(h); names = {ca: "A", cb: "B"}; sid = SHELLS.pop(0); s = tok("s", "p"); pa, pb = spot(h, ca), spot(h, cb)
+    with held(a) as lock:
+        tree_menu(h, sid, "Open in tab"); time.sleep(.8); hit(h, pb); vs = views(h, 1.5, names); hit(h, pa); vs += views(h, 1, names); row["visits"] = [v[1] for v in vs]; back = view(h)[0] == ca; left_s = hold - (time.time() - lock["since"]); box(h); typed, seen = letters(h, lock, hold, numbers(s), names)
+    row["lock_s"] = lock["for"]; row["back_in_A_before_the_end_s"] = round(left_s, 1); time.sleep(3); a.shot(s + "-after"); row["view_and_focus"] = seen; end = names.get(active(h), active(h))
+    if "B" not in row["visits"] or not back: bad("GAP: the view did not go to B and back")
+    if [x for x in seen if x[1] != "A" or x[2] != "composer"] or end != "A": bad("the view or the keyboard left A: %s, at the end %s" % (seen, end))
+    k = in_strip(h, row, bad, sid); show(h, ca) if active(h) != ca else None; got = h.ui()["box"] or ""; row["result"] = "typed %d, A has %d, at the end the view is on %s" % (len(typed), len(got), end)
+    if got != typed: bad("A has %d of %d letters" % (len(got), len(typed)))
+    use(h, row, bad, k, typed); show(h, ca); h.fill("", clear=True); time.sleep(.6); done(h, row)
+
+
+def caseD(h, hold):
+    a = h.a; row, bad, note = make("D Open in tab, then Settings, lock of %d s" % hold); ca = warm(h); tidy(h, ca); sid = SHELLS.pop(0); shut = []
+    with held(a) as lock:
+        tree_menu(h, sid, "Open in tab"); time.sleep(.8); assert not settings(h); chord(CTRL, ord(",")); a.until(lambda: settings(h), 6, "Settings"); row["settings_open_at_s"] = round(time.time() - lock["since"], 2)
+        while time.time() - lock["since"] < hold + 8:
+            if time.time() - lock["since"] > hold: lock["free"]()
+            if not settings(h) or active(h) != ca: shut.append([round(time.time() - lock["since"], 2), settings(h), active(h) == ca])
+            time.sleep(.1)
+    row["lock_s"] = lock["for"]; a.shot("settings-after"); row["result"] = "Settings stayed open: %s" % (not shut)
+    if shut: bad("Settings closed or the tab behind it changed: %s" % shut[0])
+    k = in_strip(h, row, bad, sid); x11.key(ESCAPE); time.sleep(1.2); a.shot("settings-closed"); row["settings_closed"] = not settings(h)
+    if settings(h): bad("GAP: Escape did not close Settings")
+    if active(h) != ca: bad("after Settings, the open tab is %s" % active(h))
+    use(h, row, bad, k); show(h, ca); done(h, row)
+
+
+def caseE(h, hold):
+    a = h.a; row, bad, note = make("E Open in tab on two terminals, lock of %d s" % hold); ca = warm(h); tidy(h, ca); one, two = SHELLS.pop(0), SHELLS.pop(0)
+    with held(a) as lock:
+        tree_menu(h, one, "Open in tab"); time.sleep(.8); tree_menu(h, two, "Open in tab"); row["second_request_at_s"] = round(time.time() - lock["since"], 2); vs = views(h, left(lock, hold), {ca: "A"})
+    assert row["second_request_at_s"] < hold, "GAP: the second request was after the lock"
+    row["lock_s"] = lock["for"]; vs += views(h, 8, {ca: "A"}); a.shot("two-terminals"); k2 = in_strip(h, row, bad, two, "last", shown=True); k1 = in_strip(h, row, bad, one, "first"); row["views"] = [{k1: "first", k2: "last"}.get(v[1], v[1]) for v in vs]; row["result"] = "views: %s" % row["views"]
+    if "first" in row["views"]: bad("the first terminal came on the screen")
+    if active(h) == k2:
+        works(h, row, bad)
+        if not row["terminal_types_without_a_click"]: bad("the last terminal is on the screen without the keyboard")
+    use(h, row, bad, k1); show(h, ca); done(h, row)
+
+
+def caseF(h, hold):
+    """A record for both builds: the user stays in A and types. The terminal takes the keyboard at the end."""
+    a = h.a; row, bad, note = make("F Open in tab, stay in A and type, lock of %s s" % hold); ca = warm(h); tidy(h, ca); names = {ca: "A"}; sid = SHELLS.pop(0); s = tok("s", "p")
+    with held(a) as lock: tree_menu(h, sid, "Open in tab"); time.sleep(.8); box(h); typed, seen = letters(h, lock, hold, numbers(s), names)
+    row["lock_s"] = lock["for"]; time.sleep(3); a.shot(s + "-after"); row["view_and_focus"] = seen; k = key_of(h, sid); end = "terminal" if k and active(h) == k else names.get(active(h), active(h)); t = screen_text(h).replace("\n", "") if end == "terminal" else ""; row["terminal_text"] = t.strip()[-300:]
+    if end == "terminal": chord(CTRL, ord("u")); time.sleep(.3); show(h, ca); time.sleep(1.5)
+    got = h.ui()["box"] or ""; rest_ = typed[len(got):] if typed.startswith(got) else None; n = next((len(rest_) - i for i in range(len(rest_)) if rest_[i:] in t), 0) if rest_ else 0
+    row.update(typed=len(typed), A_has=len(got), shell_has=n, nowhere=len(typed) - len(got) - n); row["result"] = "typed %d: A has %d, the shell %d, nowhere %d; at the end the view is on %s" % (len(typed), len(got), n, row["nowhere"], end)
+    if rest_ is None: bad("A has letters in another order")
+    if not CONTROL and end != "terminal": bad("the terminal did not come on the screen")
+    h.fill("", clear=True); time.sleep(.6); done(h, row)
+
+
+def caseH(h, hold):
+    """Dot covers the terminals as Settings does. The page of Dot is blocked on this machine, so only the panel of the app shows."""
+    a = h.a; row, bad, note = make("H Open in tab, then Dot, lock of %d s" % hold); ca = warm(h); tidy(h, ca); sid = SHELLS.pop(0); shut = []; dot = lambda: h.js("const e=document.querySelector('.dot-panel');return !!e&&e.getBoundingClientRect().height>0")
+    p = h.js("return [...document.querySelectorAll('.dot-shortcut-button')].filter(q.shown).map(q.rect)[0]??null"); assert p, "GAP: no Dot button"
+    with held(a) as lock:
+        tree_menu(h, sid, "Open in tab"); time.sleep(.8); hit(h, p); a.until(dot, 6, "Dot"); row["dot_open_at_s"] = round(time.time() - lock["since"], 2)
+        while time.time() - lock["since"] < hold + 8:
+            if time.time() - lock["since"] > hold: lock["free"]()
+            if not dot() or active(h) != ca: shut.append([round(time.time() - lock["since"], 2), dot(), active(h) == ca])
+            time.sleep(.1)
+    row["lock_s"] = lock["for"]; a.shot("dot-after"); row["focus_under_dot"] = h.js(FOCUS); row["result"] = "Dot stayed open: %s" % (not shut)
+    if row["dot_open_at_s"] >= hold: bad("GAP: Dot opened after the lock")
+    if shut: bad("Dot closed or the tab behind it changed: %s" % shut[0])
+    if row["focus_under_dot"] == "terminal": bad("the terminal has the keyboard under Dot")
+    k = key_of(h, sid); hit(h, row_at(h, ca)); time.sleep(2); a.shot("dot-closed"); row["dot_closed"] = not dot()
+    if dot(): bad("GAP: a click on the conversation did not close Dot")
+    k = in_strip(h, row, bad, sid); use(h, row, bad, k); show(h, ca); done(h, row)
+
+
+def gH(h): guard(h, caseH, 8)
+def gA(h): [guard(h, caseA, t) for t in (3.5, 8, 32) * 2]
+def gB(h): [guard(h, case8, t) for t in (3.5, 8, 32) * 2]
+def gC(h): guard(h, caseC, 8)
+def gD(h): guard(h, caseD, 8)
+def gE(h): guard(h, caseE, 8)
+def gF(h): [guard(h, caseF, t) for t in (3.5, 8) * 2]
+def gG(h): [guard(h, case1, 32, e) for e in ("after the lock", "during the lock")]; guard(h, case2, 32, "during the lock"); guard(h, case5, 32)
 def g1(h): [guard(h, case1, t, e) for t, e in ((8, "after the lock"), (8, "during the lock"), (32, "after the lock"), (32, "during the lock"))]
 def g2(h): [guard(h, case2, t, w) for t, w in ((0, "before the lock"), (8, "before the lock"), (32, "during the lock"))]
 def g3(h): guard(h, case3, 32)
@@ -391,21 +523,22 @@ def g9(h): guard(h, case9, 8); guard(h, case3, 32, True)
 def g10(h): [guard(h, case10, t, w) for w in ("new", "run") for t in (0, 13, 32)]
 def g13(h): guard(h, case13, 20)
 def g12(h): [guard(h, case12, t) for t in (3.5, 8, 32)]
-GROUPS = {"1": g1, "2": g2, "3": g3, "4": g4, "5": g5, "6": g6, "7": g7, "8": g8, "9": g9, "10": g10, "12": g12, "13": g13}
+GROUPS = {"1": g1, "2": g2, "3": g3, "4": g4, "5": g5, "6": g6, "7": g7, "8": g8, "9": g9, "10": g10, "12": g12, "13": g13, "A": gA, "B": gB, "C": gC, "D": gD, "E": gE, "F": gF, "G": gG, "H": gH}
 
 
 def prepare(h):
     """Setup only: shells without a tab, a Run action and a long history. The terminal tabs are off while the shells open, so the app does not put them in tabs."""
     a = h.a
-    if any(x in ONLY for x in ("8", "10", "12")):
+    if any(x in ONLY for x in ("8", "10", "12", "A", "B", "C", "D", "E", "F", "H")):
         env = a.ajs("const i=window.__TAURI_INTERNALS__.invoke,l=await i('local_environment_list',{projectId:1});const e=l[0];await i('local_environment_approve',{projectId:1,configPath:e.configPath,contentSha256:e.contentSha256});return e"); a.js("localStorage.setItem('halv.localEnvironment.v2.1',arguments[0])", env["configPath"])
         def again(): a.js("setTimeout(()=>location.reload(),50);return 1"); time.sleep(7); a.until(lambda: a.js("return document.body.innerText.length>20"), 30, "page"); h.hook()
+        if "H" in ONLY: say("dot", a.ajs("return (await window.__TAURI_INTERNALS__.invoke('preferences_set_show_dot_shortcut',{showDotShortcut:true})).showDotShortcut"))
         FLAGS = "halv.feature-flags.v1"; old = a.js("return localStorage.getItem(arguments[0])", FLAGS); a.js("localStorage.setItem(arguments[0],JSON.stringify({...JSON.parse(arguments[1]??'{}'),shellTabs:false}))", FLAGS, old); again()
         for _ in range(7): SHELLS.append(a.ajs("return (await window.__TAURI_INTERNALS__.invoke('terminal_open',{projectId:1,workspaceId:null,cols:100,rows:24,executionProfile:'full_access'})).id"))
         a.js("localStorage.setItem('halv.tab-adoption.v1',JSON.stringify({version:1,terminals:arguments[0],conversations:[]}))", SHELLS); a.js("arguments[1]===null?localStorage.removeItem(arguments[0]):localStorage.setItem(arguments[0],arguments[1])", FLAGS, old); again()
         say("shells", a.ajs("return (await window.__TAURI_INTERNALS__.invoke('terminal_list',{})).map(t=>[t.id,t.status,t.shellTabId??null,t.cwd])")); say("strip", strip(h), "tree", tree(h)); a.shot("prepared"); a.until(lambda: all(row_at(h, s) for s in SHELLS), 15, "the rows of the shells")
     w = tok("h", "p"); h.new() if not h.js("return !!q.box()") else None; h.fill("hello " + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); time.sleep(2); c = conv(a, w)
-    if "2" in ONLY: a.quit(); sql(a, "update conversations set title='%s' where id='%s'" % (LEDGER, c)); h.start(); time.sleep(2)
+    if "2" in ONLY or "G" in ONLY: a.quit(); sql(a, "update conversations set title='%s' where id='%s'" % (LEDGER, c)); h.start(); time.sleep(2)
     if "7" in ONLY:
         c = warm(h); sql(a, "with recursive n(i) as (select 1 union all select i+1 from n where i<3000) insert into messages(id,conversation_id,role,content,created_at) select 'qa-long-'||i,'%s',case when i%%2 then 'user' else 'assistant' end,case when i=3000 then '%s' else 'Line '||i||' of a long history. '||hex(randomblob(200)) end,strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ','now','+'||(i/1000.0)||' seconds') from n" % (c, LONG))
 
