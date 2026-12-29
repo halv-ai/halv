@@ -12,24 +12,25 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
-    name: ${{ matrix.os }} ${{ matrix.what }}
+    name: ${{ matrix.os }} ${{ matrix.build }} ${{ matrix.what }}
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
-          - { os: windows-2025, what: all }
-          - { os: windows-2022, what: start }
+          - { os: windows-2025, what: all, build: pr500, sha: 351cf161e615d59dae28277f21cfd8a826df4fd8, app: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8 }
+          - { os: windows-2022, what: start, build: pr500, sha: 351cf161e615d59dae28277f21cfd8a826df4fd8, app: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8 }
+          - { os: windows-2025, what: continue, build: main, sha: c13a0392dbe1e0892cad7815030da098122b16c1, app: qa-silent-exit-app-c13a0392dbe1e0892cad7815030da098122b16c1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
-      APP_REF: 351cf161e615d59dae28277f21cfd8a826df4fd8
+      APP_REF: ${{ matrix.sha }}
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: app
         with:
           path: pkg
-          key: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8
+          key: ${{ matrix.app }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.app.outputs.cache-hit != 'true'
         with:
@@ -77,7 +78,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: pkg
-          key: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8
+          key: ${{ matrix.app }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: driver
@@ -111,5 +112,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: out-${{ matrix.os }}
+          name: out-${{ matrix.os }}-${{ matrix.build }}
           path: out

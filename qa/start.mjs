@@ -1,13 +1,13 @@
 // Drives the real Halv app on Windows through the WebView2 debugging port:
 // each terminal program starts, with and without a pane, and gets only typed text.
-// Usage: node start.mjs <all|start>
+// Usage: node start.mjs <all|start|continue>. `continue` tries again when a terminal does not start.
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 
-const what = process.argv[2] ?? "all", N = what === "all" ? 5 : 3;
+const what = process.argv[2] ?? "all", N = what === "all" ? 5 : 3, tries = what === "continue" ? 10 : 1;
 const root = process.cwd(), out = path.join(root, "out"), bin = path.join(root, "bin"), home = os.homedir();
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = Date.now();
@@ -53,7 +53,10 @@ const raw = async (id) => (await invoke("terminal_attach", { sessionId: id })).s
 const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() > end) return v; await sleep(100); } };
 const type = async (id, text) => { await pane(id).locator(".xterm-screen").click({ timeout: 6000 }); await page.keyboard.type(text, { delay: 25 }); await page.keyboard.press("Enter"); await sleep(1500); };
 async function reload() { await page.reload(); await page.waitForSelector(".project-tree-root", { timeout: 30000 }); await sleep(3500); }
-async function closeAll() { for (const s of await list().catch(() => [])) { await invoke("terminal_close", { sessionId: s.id }).catch(() => {}); await sleep(300); await invoke("terminal_forget", { sessionId: s.id }).catch(() => {}); } await sleep(500); }
+async function closeAll() { for (const s of await list().catch(() => [])) { await invoke("terminal_close", { sessionId: s.id }).catch(() => {}); await sleep(300); await invoke("terminal_forget", { sessionId: s.id }).catch(() => {}); } await sleep(500);
+  const { rows = [] } = await invoke("workspace_tabs_snapshot").catch(() => ({}));
+  if (rows.length) await invoke("workspace_tabs_apply", { ops: rows.map(({ key }) => ({ type: "deleteTab", key })) });
+  await page.setViewportSize({ width: 1180, height: 760 }); await reload(); }
 async function newTab(item) {
   const before = new Set((await list()).map((s) => s.id));
   await page.getByRole("button", { name: "New tab", exact: true }).first().click({ timeout: 8000 });
@@ -79,7 +82,7 @@ const openConversation = (title) => page.locator(".workspace-tab:visible").filte
 const results = [];
 async function run(name, f) {
   const problems = [], row = {}, bad = (p) => problems.push(p), mark = sent.length, at = Date.now();
-  try { await f({ row, bad, name }); } catch (e) { bad((String(e.message ?? e).startsWith("GAP") ? "" : "GAP ") + String(e.message ?? e).slice(0, 400)); await dump(`${name}-gap`).catch(() => {}); }
+  try { await f({ row, bad, name }); } catch (e) { bad((String(e.message ?? e).match(/^(GAP|BLOCKED)/) ? "" : "GAP ") + String(e.message ?? e).slice(0, 400)); await dump(`${name}-gap`).catch(() => {}); }
   row.sent = sent.slice(mark).map((x) => ({ ...x, at: x.at - at })); row.agent = agent().filter((e) => e.at >= at).map((e) => ({ ...e, at: e.at - at }));
   fs.writeFileSync(path.join(out, `case-${name}.json`), JSON.stringify({ name, problems, ...row }, null, 1));
   results.push({ name, problems }); say(problems.length ? "FAIL" : "PASS", name, problems, JSON.stringify({ ...row, sent: undefined, agent: undefined }).slice(0, 1500));
@@ -111,11 +114,12 @@ async function main() {
   await invoke("preferences_set_headroom_enabled", { headroomEnabled: false }).catch(() => {});
   await reload(); await dump("ready"); say("lanes", JSON.stringify(await invoke("agent_session_lane_options")).slice(0, 400));
 
+  if (what !== "continue") {
   for (let i = 1; i <= N; i++) await run(`agent-later-${i}`, async (c) => {
     const title = `Later ${i}.`, other = `Other ${i}.`, target = await conversation(title); await conversation(other);
     await reload(); await openConversation(other); await sleep(1500);
     const from = agent().length, at = Date.now();
-    const s = await invoke("agent_terminal_create", { agentKind: "claude", lane: { kind: "claudeSubscription" }, cwd: project.rootPath, projectId: project.id, conversationId: target, cols: 100, rows: 24 });
+    const s = await invoke("agent_terminal_create", { agentKind: "claude", lane: { kind: "claudeSubscription" }, cwd: project.rootPath, projectId: project.id, conversationId: target, conversationTitle: title, model: "claude-sonnet-4-5", cols: 100, rows: 24 });
     let seen = false; while (Date.now() - at < 6000) { seen ||= await shows(s.id); await sleep(200); }
     if (seen) c.bad("GAP the pane was already open");
     const st = starts(from)[0]; c.row.startedMs = st ? st.at - at : null; if (!st) c.bad("the agent did not start without a pane");
@@ -138,17 +142,19 @@ async function main() {
     if (!(await raw(s.id)).includes("Microsoft Windows")) c.bad("the shell did not start without a pane");
     if (!(await shows(s.id))) await page.keyboard.press("Control+j");
     if (!await until(() => shows(s.id), 8000)) throw new Error("GAP the pane did not open");
-    await sleep(2000); await shot(`${c.name}-pane`); await useShell(s.id, "LATER", c); await closeAll(); await reload();
+    await sleep(2000); await shot(`${c.name}-pane`); await useShell(s.id, "LATER", c);
   });
   for (let i = 1; i <= N; i++) await run(`shell-now-${i}`, async (c) => {
     const id = await newTab("New Terminal"); if (!await until(async () => (await raw(id)).includes("Microsoft Windows"), 8000)) c.bad("the shell did not start");
     await until(() => shows(id), 5000); await sleep(1500); await useShell(id, "NOW", c);
   });
-  if (what !== "all") return;
+  }
+  if (what === "start") return;
 
   /** An agent ends and a shell goes on in its pane. */
   const goesOn = (end, lines, tall) => async (c) => {
-    const from = agent().length, id = await newTab("Claude"); if (!await agentStarted(from, c)) return;
+    let from, id, t = 0;
+    for (;;) { from = agent().length; id = await newTab("Claude"); if (await until(() => starts(from)[0], 8000)) break; c.row.agentBlocked = ++t; if (t >= tries) { c.bad("the agent did not start"); return; } await closeAll(); }
     await until(() => shows(id), 5000); await sleep(1500);
     for (let k = 1; k <= lines; k++) await type(id, `line${k}`);
     c.row.agentRows = (await list()).find((s) => s.id === id)?.rows;
@@ -159,18 +165,24 @@ async function main() {
     if (!shell) { await page.getByRole("button", { name: "Open shell here", exact: true }).first().click({ timeout: 6000 }); shell = await until(next, 8000); }
     if (!shell) throw new Error("GAP no shell after the agent");
     c.row.shellRows = shell.rows; await until(() => shows(shell.id), 6000); await sleep(3000); await shot(`${c.name}-shell`);
+    if (!(await raw(shell.id)).includes("Microsoft Windows")) throw new Error("BLOCKED the shell did not start");
     c.row.shellStart = await screen(shell.id);
     await useShell(shell.id, "ON", c);
     await page.keyboard.press("ArrowUp"); await sleep(800); const last = (await screen(shell.id)).filter(Boolean).at(-1); if (!last?.endsWith(">echo ON%OS%")) c.bad("the up arrow shows " + JSON.stringify(last)); await page.keyboard.press("Escape");
     // The whole history, from the top, as a user scrolls it.
-    await pane(shell.id).locator(".xterm-screen").hover(); const all = [];
-    await page.mouse.wheel(0, -20000); await sleep(700); await shot(`${c.name}-top`); all.push(await screen(shell.id));
-    for (let k = 0; k < 12; k++) { await page.mouse.wheel(0, 200); await sleep(200); all.push(await screen(shell.id)); }
+    await pane(shell.id).locator(".xterm-screen").hover(); const all = [await screen(shell.id)];
+    for (let k = 0, same = 0; k < 80 && same < 3; k++) { await page.mouse.wheel(0, -120); await sleep(150); const now = await screen(shell.id); same = JSON.stringify(now) === JSON.stringify(all.at(-1)) ? same + 1 : 0; if (!same) all.push(now); }
+    await shot(`${c.name}-top`); c.row.savedTextKeepsLine1 = (await raw(id).catch(() => "")).includes('GOT LINE "line1"');
     c.row.history = all; const flat = all.flat();
     const lost = ["QA-AGENT-READY", ...Array.from({ length: lines }, (_, k) => `GOT LINE "line${k + 1}"`)].filter((l) => !flat.includes(l)); if (lost.length) c.bad("lost from the history: " + lost.join(", "));
     if (!flat.some((l) => /Microsoft Windows/.test(l))) c.bad("the shell's first line is not in the history");
-    await page.setViewportSize({ width: 1180, height: 760 });
+    if (!flat.some((l) => /^\[Claude Code exited \d · shell\]$/.test(l))) c.bad("the marker line is not in the history");
   };
+  if (what === "continue") {
+    for (const [name, f] of [["continue-button", goesOn("fail", 3, false)], ["continue-taller-window-long", goesOn("fail", 14, true)]])
+      for (let t = 1; t <= 6; t++) { await run(`${name}-${t}`, f); if (!results.at(-1).problems.some((p) => /BLOCKED|did not start/.test(p))) break; }
+    return;
+  }
   await run("continue-automatic", goesOn("quit", 3, false));
   await run("continue-button", goesOn("fail", 3, false));
   await run("continue-taller-window", goesOn("fail", 3, true));
@@ -189,7 +201,8 @@ async function main() {
     for (let i = 0; i < c.row.tabs.length; i++) { await tabs.nth(i).click({ position: { x: 40, y: 10 }, timeout: 5000 }).catch(() => {}); await sleep(3000); await shot(`${c.name}-tab-${i}`);
       const again = page.getByRole("button", { name: /^(Resume|Restart)$/ }).first(); if (await again.isVisible().catch(() => false)) { c.row.pressed = [...c.row.pressed ?? [], [i, await again.innerText()]]; await again.click(); await sleep(5000); await shot(`${c.name}-tab-${i}-resumed`); } }
     const now = await list(); c.row.terminals = now.map((x) => ({ id: x.id, old: old.has(x.id), agent: x.agentKind ?? null, status: x.status }));
-    c.row.writesAfter = sent.slice(mark).filter((x) => x.cmd === "terminal_write"); if (c.row.writesAfter.length) c.bad("the app wrote to a terminal after the restart: " + JSON.stringify(c.row.writesAfter));
+    const isFocus = (x) => /"data":"\\u001b\[[IO]"/.test(x.body), writes = sent.slice(mark).filter((x) => x.cmd === "terminal_write");
+    c.row.focusReports = writes.filter(isFocus).length; c.row.writesAfter = writes.filter((x) => !isFocus(x)); if (c.row.writesAfter.length) c.bad("the app wrote to a terminal after the restart: " + JSON.stringify(c.row.writesAfter));
     c.row.restarted = starts(k).length; if (!c.row.restarted) c.bad("GAP the agent did not start again");
     if (keys(k)) c.bad("the new agent read " + JSON.stringify(keys(k)));
     for (const x of now.filter((y) => y.status === "running")) { const isAgent = Boolean(x.agentKind);
