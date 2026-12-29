@@ -996,7 +996,10 @@ jobs:
 
       # A pull request runs the agent auto-continue visual specs, and the two
       # restore specs when it touches code that resumes or restores a saved
-      # tab or terminal (the restore specs take about a minute). The whole
+      # tab or terminal (the restore specs take about a minute). It runs the
+      # tests of the terminal attach spec for a message that the terminal did
+      # not take when it touches code that can lose that message. The @main-only
+      # tests of that spec would add more than a minute to a job. The whole
       # suite runs on main. Both are split across two runners to stay inside
       # the pull request CI budget.
       - name: Pick the visual specs of a pull request
@@ -1006,11 +1009,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FILES: ${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
           RESTORE_PATHS: ^(src/(App\.tsx|ipc\.ts|(terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?)|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
+          ATTACH_PATHS: ^(src/(App\.tsx|ipc\.ts|(terminal[A-Za-z]*|agentSessions|heldQueue|sendReceipt)\.tsx?)|src/components/(Terminal[A-Za-z]*|AgentSession[A-Za-z]*|ChatComposer)\.tsx|src/harness/|tests/visual/(terminal-attach|terminalReplayProbe|continueInTerminal))
         run: |
           specs="tests/visual/agent-auto-continue.visual.spec.ts"
           changed="$(gh api "repos/$FILES" --paginate --jq '.[].filename')"
           if grep -Eq "$RESTORE_PATHS" <<< "$changed"; then
             specs="$specs tests/visual/workspace-tab-restore.visual.spec.ts tests/visual/terminal-restore.visual.spec.ts"
+          fi
+          if grep -Eq "$ATTACH_PATHS" <<< "$changed"; then
+            specs="$specs tests/visual/terminal-attach.visual.spec.ts"
           fi
           echo "specs=$specs" >> "$GITHUB_OUTPUT"
 
@@ -1021,7 +1028,7 @@ jobs:
           SPECS: ${{ steps.specs.outputs.specs }}
         run: |
           read -ra selected <<< "$SPECS"
-          node .github/ci/run.mjs test:visual "${selected[@]}" --fully-parallel --shard=${{ matrix.shard }}/2
+          node .github/ci/run.mjs test:visual "${selected[@]}" --grep-invert @main-only --fully-parallel --shard=${{ matrix.shard }}/2
 
       - name: Run the visual suite
         if: github.event_name == 'push'

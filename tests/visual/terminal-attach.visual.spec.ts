@@ -30,7 +30,7 @@ async function openInterruptedCodexPane(page: Page, failEveryAttempt: boolean) {
   return pane;
 }
 
-test("a stalled Codex snapshot reconnects to the same pane", async ({ page }) => {
+test("a stalled Codex snapshot reconnects to the same pane", { tag: "@main-only" }, async ({ page }) => {
   const pane = await openInterruptedCodexPane(page, false);
   const sessionId = await pane.getAttribute("data-terminal-session-id");
 
@@ -41,7 +41,7 @@ test("a stalled Codex snapshot reconnects to the same pane", async ({ page }) =>
   await expect(pane.getByText("Opening terminal…")).toHaveCount(0);
 });
 
-test("a Codex pane reports snapshots that time out twice", async ({ page }) => {
+test("a Codex pane reports snapshots that time out twice", { tag: "@main-only" }, async ({ page }) => {
   const pane = await openInterruptedCodexPane(page, true);
 
   await page.clock.fastForward(10_500);
@@ -53,7 +53,7 @@ test("a Codex pane reports snapshots that time out twice", async ({ page }) => {
 });
 
 for (const pending of ["attach", "replay", "attach timeout", "replay timeout"] as const) {
-  test(`a new Codex tab shows its exit while ${pending} is pending`, async ({ page }) => {
+  test(`a new Codex tab shows its exit while ${pending} is pending`, { tag: "@main-only" }, async ({ page }) => {
     await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");
     await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
     if (pending.endsWith("timeout")) await page.clock.install();
@@ -163,7 +163,7 @@ async function startReplayProbe(page: Page) {
   return { pane, state };
 }
 
-test("a missing xterm replay callback times out and releases the shell", async ({ page }) => {
+test("a missing xterm replay callback times out and releases the shell", { tag: "@main-only" }, async ({ page }) => {
   const { pane, state } = await startReplayProbe(page);
   await page.clock.fastForward(10_500);
   await expect.poll(async () => (await state()).errors).toEqual(["The terminal view did not finish drawing the terminal output in time."]);
@@ -176,7 +176,7 @@ test("a missing xterm replay callback times out and releases the shell", async (
   expect((await state()).attached).toEqual([]);
 });
 
-test("a callback from a replaced xterm cannot drain or complete the new replay", async ({ page }) => {
+test("a callback from a replaced xterm cannot drain or complete the new replay", { tag: "@main-only" }, async ({ page }) => {
   const { pane, state } = await startReplayProbe(page);
   // A saved view that becomes live again recreates xterm within the same React pane.
   await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").render("Saved output"));
@@ -241,7 +241,7 @@ async function openCodexTabThatExits(page: Page, when: "before attach" | "after 
   return { sessionId, body: page.locator('[data-workspace-tab-body][data-active="true"]') };
 }
 
-test("a Codex tab whose agent exits with 1 before the attach shows the exit", async ({ page }) => {
+test("a Codex tab whose agent exits with 1 before the attach shows the exit", { tag: "@main-only" }, async ({ page }) => {
   const { sessionId, body } = await openCodexTabThatExits(page, "before attach");
   const pane = body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
   await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
@@ -250,7 +250,7 @@ test("a Codex tab whose agent exits with 1 before the attach shows the exit", as
   await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
 });
 
-test("a Codex tab whose agent exits with 1 after the replay shows the exit", async ({ page }) => {
+test("a Codex tab whose agent exits with 1 after the replay shows the exit", { tag: "@main-only" }, async ({ page }) => {
   const { sessionId, body } = await openCodexTabThatExits(page, "after replay");
   const pane = body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
   await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
@@ -332,14 +332,14 @@ async function switchGuiConversationWithEndedTerminal(page: Page, newTerminalExi
   return { body, pane: body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`) };
 }
 
-test("the GUI → terminal switch opens a new terminal after an earlier one exited", async ({ page }) => {
+test("the GUI → terminal switch opens a new terminal after an earlier one exited", { tag: "@main-only" }, async ({ page }) => {
   const { body, pane } = await switchGuiConversationWithEndedTerminal(page, false);
   await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
   await expect(pane.locator(".terminal-exit-card")).toHaveCount(0);
   await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
 });
 
-test("the GUI → terminal switch shows the exit of its new terminal after an earlier one exited", async ({ page }) => {
+test("the GUI → terminal switch shows the exit of its new terminal after an earlier one exited", { tag: "@main-only" }, async ({ page }) => {
   const { body, pane } = await switchGuiConversationWithEndedTerminal(page, true);
   await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
   await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
