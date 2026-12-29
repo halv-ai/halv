@@ -28,6 +28,15 @@ def drag(h, p, q):
     time.sleep(.2); button(1, 0)
 
 
+def real_at(h):
+    """WebDriver refuses a control without pointer events, such as the close button of a tab before the pointer is on the tab.
+    A user points first and clicks then, and so does this."""
+    def at(a, el, click=True):
+        o = {KEY: el}; h.js("arguments[0].scrollIntoView({block:'nearest'})", o); r = lambda: h.js("return q.rect(arguments[0])", o); x11.move(*h.screen(r())); time.sleep(.3)
+        if click: hit(h, r())
+    return at
+
+
 # --- the page
 def spot(h, cid):
     p = tab_at(h, cid) or row_at(h, cid); assert p, "%s is not on the screen" % cid; return p
@@ -44,10 +53,15 @@ def close_tab(h, cid):
     b = h.js("const e=[...document.querySelectorAll('[data-workspace-tab-key]')].find(e=>e.getAttribute('data-workspace-tab-key').endsWith(arguments[0])&&q.shown(e));const b=e?.closest('.workspace-tab-item')?.querySelector('.workspace-tab-close');return b??null", cid)
     assert b, "no close button on " + cid; h.a.at(b[KEY])
 def tidy(h, *keep):
-    for k in strip(h):
-        if k not in keep and not k.startswith("shell:"): close_tab(h, k); time.sleep(.5)
-    left = [k for k in strip(h) if k not in keep and not k.startswith("shell:")]
-    if left: say("GAP tabs left open", left)
+    """Closes the other tabs with their close button. The strip can hide tabs that do not fit, so it looks again."""
+    tried = set()
+    while True:
+        k = next((k for k in strip(h) if k not in keep and k not in tried), None)
+        if k is None: break
+        tried.add(k); close_tab(h, k); time.sleep(.7)
+    left = [k for k in strip(h) if k not in keep]
+    if any(k.startswith("shell:") for k in left): say("NOTE terminal tabs left open", left, alerts(h))
+    left = [k for k in left if not k.startswith("shell:")]; assert not left, "tabs left open: %s" % left
 
 
 # --- rows
@@ -196,7 +210,8 @@ def case9(h, hold):
 
 
 # 4. Close, move, open again and delete
-def tree_menu(h, cid, name): p = row_at(h, cid); assert p, "no row of " + cid; hit(h, p, 3); time.sleep(.3); item(h, name)
+def tree(h): return h.js("return [...document.querySelectorAll('.project-tree-root [role=treeitem]')].map(e=>(q.shown(e)?'':'hidden ')+e.dataset.treeKey)")
+def tree_menu(h, cid, name): p = row_at(h, cid); assert p, "no row of %s in %s" % (cid, tree(h)); hit(h, p, 3); time.sleep(.3); item(h, name)
 def delete(h, cid, wait=20):
     a = h.a; title = a.db("select title from conversations where id=?", cid)[0][0]; tree_menu(h, cid, "Archive"); q = "//button[starts-with(normalize-space(.),'Archived (')]"
     a.until(lambda: a.find(q), wait, "the Archived list"); h.js("const e=arguments[0];if(e.getAttribute('aria-expanded')!=='true')e.click()", {KEY: a.find(q)[0]}); time.sleep(.5)
@@ -293,10 +308,10 @@ FOCUS = "const f=document.activeElement;return f?.closest('.terminal-xterm-host,
 def active(h): return view(h)[0]
 def works(h, row, bad):
     """The terminal on the screen takes typed text. The shell writes a file."""
-    f = h.a.home + "/" + tok("f", "p"); x11.type("echo ok > " + f); x11.key(RETURN); time.sleep(1.5); row["terminal_types_without_a_click"] = os.path.exists(f)
+    f = h.a.home + "/" + tok("f", "p"); x11.type("touch " + f); x11.key(RETURN); time.sleep(1.5); row["terminal_types_without_a_click"] = os.path.exists(f)
     if not row["terminal_types_without_a_click"]:
         p = h.js("return [...document.querySelectorAll('.terminal-xterm-host,.terminal-pane')].filter(q.shown).map(q.rect)[0]??null")
-        if p: hit(h, p); time.sleep(.3); x11.type("echo ok > " + f); x11.key(RETURN); time.sleep(1.5)
+        if p: hit(h, p); time.sleep(.3); x11.type("touch " + f); x11.key(RETURN); time.sleep(1.5)
         if not os.path.exists(f): bad("the terminal does not take text")
 def gaps(h, seconds, act=None, free=None):
     """The pointer moves each 40 ms and the page records each move. A gap of more than 400 ms is a frozen window."""
@@ -309,7 +324,7 @@ def gaps(h, seconds, act=None, free=None):
 
 
 def case8(h, hold):
-    a = h.a; row, bad, note = make("8 Open in tab on a terminal, %s" % ("lock of %d s" % hold if hold else "no lock")); ca = warm(h); sid = SHELLS.pop(0); before = set(strip(h))
+    a = h.a; row, bad, note = make("8 Open in tab on a terminal, %s" % ("lock of %d s" % hold if hold else "no lock")); ca = warm(h); tidy(h, ca); sid = SHELLS.pop(0); before = set(strip(h))
     with held(a, bool(hold)) as lock:
         t = time.time(); tree_menu(h, sid, "Open in tab"); row["freeze"] = gaps(h, max(hold, 4) + 12, None, (max(0, hold - time.time() + t), lock["free"]) if hold else None)
     row["lock_s"] = lock.get("for"); time.sleep(1); a.shot("open-in-tab"); n = [k for k in strip(h) if k.startswith("shell:") and k not in before]; row["tabs"] = len(n); row["active_is_terminal"] = active(h) in n; row["panes"] = h.js("return " + PANES); row["db"] = a.db("select count(*) from workspace_tabs where tab_key in (%s)" % ",".join("?" * len(n)), *n)[0][0] if n else 0; row["result"] = "terminal in a tab: %s" % (len(n) == 1 and row["active_is_terminal"] and bool(row["panes"]))
@@ -320,7 +335,7 @@ def case8(h, hold):
 
 def case10(h, hold, how):
     """10 and 11. A new terminal tab, by shortcut or by a Run action, and the freeze of the window."""
-    a = h.a; row, bad, note = make("10+11 %s, %s" % ("Run action" if how == "run" else "new terminal", "lock of %d s" % hold if hold else "no lock")); ca = warm(h); f = a.home + "/qa-run.txt"; os.path.exists(f) and os.remove(f); before = set(strip(h)); box(h)
+    a = h.a; row, bad, note = make("10+11 %s, %s" % ("Run action" if how == "run" else "new terminal", "lock of %d s" % hold if hold else "no lock")); ca = warm(h); tidy(h, ca); f = a.home + "/qa-run.txt"; os.path.exists(f) and os.remove(f); before = set(strip(h)); box(h)
     run = lambda: h.js("return [...document.querySelectorAll('button[aria-label=\"Run QA\"]')].filter(q.shown).map(q.rect)[0]??null")
     if how == "run": p = run(); assert p, "no Run button"
     with held(a, bool(hold)) as lock:
@@ -365,12 +380,15 @@ GROUPS = {"1": g1, "2": g2, "3": g3, "4": g4, "5": g5, "6": g6, "7": g7, "8": g8
 
 
 def prepare(h):
-    """Setup only: shells without a tab, a Run action and a long history. The first strip has no tab, so the app does not adopt the shells yet."""
+    """Setup only: shells without a tab, a Run action and a long history. The terminal tabs are off while the shells open, so the app does not put them in tabs."""
     a = h.a
     if any(x in ONLY for x in ("8", "10", "12")):
         env = a.ajs("const i=window.__TAURI_INTERNALS__.invoke,l=await i('local_environment_list',{projectId:1});const e=l[0];await i('local_environment_approve',{projectId:1,configPath:e.configPath,contentSha256:e.contentSha256});return e"); a.js("localStorage.setItem('halv.localEnvironment.v2.1',arguments[0])", env["configPath"])
+        def again(): a.js("setTimeout(()=>location.reload(),50);return 1"); time.sleep(7); a.until(lambda: a.js("return document.body.innerText.length>20"), 30, "page"); h.hook()
+        FLAGS = "halv.feature-flags.v1"; old = a.js("return localStorage.getItem(arguments[0])", FLAGS); a.js("localStorage.setItem(arguments[0],JSON.stringify({...JSON.parse(arguments[1]??'{}'),shellTabs:false}))", FLAGS, old); again()
         for _ in range(7): SHELLS.append(a.ajs("return (await window.__TAURI_INTERNALS__.invoke('terminal_open',{projectId:1,workspaceId:null,cols:100,rows:24,executionProfile:'full_access'})).id"))
-        a.js("localStorage.setItem('halv.tab-adoption.v1',JSON.stringify({version:1,terminals:arguments[0],conversations:[]}))", SHELLS); a.js("setTimeout(()=>location.reload(),50);return 1"); time.sleep(7); h.hook(); say("shells", SHELLS, "strip", strip(h)); a.shot("prepared")
+        a.js("localStorage.setItem('halv.tab-adoption.v1',JSON.stringify({version:1,terminals:arguments[0],conversations:[]}))", SHELLS); a.js("arguments[1]===null?localStorage.removeItem(arguments[0]):localStorage.setItem(arguments[0],arguments[1])", FLAGS, old); again()
+        say("shells", a.ajs("return (await window.__TAURI_INTERNALS__.invoke('terminal_list',{})).map(t=>[t.id,t.status,t.shellTabId??null,t.cwd])")); say("strip", strip(h), "tree", tree(h)); a.shot("prepared"); a.until(lambda: all(row_at(h, s) for s in SHELLS), 15, "the rows of the shells")
     w = tok("h", "p"); h.new() if not h.js("return !!q.box()") else None; h.fill("hello " + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); time.sleep(2); c = conv(a, w)
     if "2" in ONLY: a.quit(); sql(a, "update conversations set title='%s' where id='%s'" % (LEDGER, c)); h.start(); time.sleep(2)
     if "7" in ONLY:
@@ -384,7 +402,7 @@ if __name__ == "__main__":
         subprocess.run(["git", "-C", r, "add", "."], check=True); subprocess.run(["git", "-C", r, "-c", "user.name=qa", "-c", "user.email=qa@example.invalid", "commit", "-qm", "env"], check=True); return self
     lib.App.fresh = with_action
     try:
-        h = es.profile(); a = h.a; prepare(h)
+        h = es.profile(); a = h.a; lib.App.at = real_at(h); prepare(h)
         for name in ONLY: say("=====", name); GROUPS[name](h)
         check("integrity_check", a.db("pragma integrity_check") == [("ok",)])
     except Exception:
