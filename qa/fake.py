@@ -44,7 +44,7 @@ def begin(text, **k):
     job = dict(k, token=tok, i=0, count=200 if tok.endswith("l") else 90 if tok.endswith("m") else 30 if long else 4, gap=.2 if tok.endswith(("l", "m")) else .12 if long else .03, due=time.time() + (.2 if long else .05), text="", n=n)
 def steered(text):
     """A message in the middle of an answer joins the running turn."""
-    part = parts(text); found = re.findall(r"qa3848[a-z0-9]+", part["body"]); note("prompt", token=(found or ["?"])[-1], tokens=found, chars=len(text), text=text[:4000], steer=True, during=job["token"], images=0, quoted="Quoted conversation" in text, **part)
+    part = parts(text); found = re.findall(r"qa3848[a-z0-9]+", part["body"]); note("prompt", token=(found or ["?"])[-1], tokens=found, chars=len(text), text=text[:4000], steer=True, during=job["token"], session=job.get("thread") or sid, images=0, quoted="Quoted conversation" in text, **part)
 def piece():
     global job
     j = job; j["i"] += 1; end = j["i"] == j["count"]
@@ -88,6 +88,7 @@ def codex(m):
         begin(" ".join(x.get("text", "") for x in p.get("input") or []), thread=p.get("threadId"), turn=turn, images=sum("mage" in (x.get("type") or "") for x in p.get("input") or [])); return
     elif meth == "turn/steer":
         if not job: out({"id": mid, "error": {"code": -32600, "message": "no active turn"}}); return
+        if os.path.exists(HOME + "/.fake-steer-refuse"): note("steer refused", token=job["token"]); out({"id": mid, "error": {"code": -32600, "message": "qa refused: the steer"}}); return
         steered(" ".join(x.get("text", "") for x in p.get("input") or [])); out({"id": mid, "result": {"turnId": job["turn"]}}); return
     elif meth == "turn/interrupt":
         note("control", kind="interrupt", token=job and job["token"]); out({"id": mid, "result": {}})
