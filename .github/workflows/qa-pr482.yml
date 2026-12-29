@@ -1,0 +1,119 @@
+name: QA PR 482 rebased spec
+
+on:
+  push:
+    branches:
+      - qa/pr482-rebased-spec
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    name: plan-terminal-replace (${{ matrix.side }}, ${{ matrix.start }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [pr]
+        # cold: the config of the repository. warm: the page loads once before the first test.
+        start: [cold, warm]
+        include:
+          - side: pr
+            sha: f94d8c5d6dac132454931bd1e247b646e29322d5
+    env:
+      SHA: ${{ matrix.sha }}
+      PR: f94d8c5d6dac132454931bd1e247b646e29322d5
+      SPEC: tests/visual/plan-terminal-replace.visual.spec.ts
+      CONFIG: ${{ matrix.start == 'warm' && 'playwright.warm.config.ts' || 'playwright.config.ts' }}
+      OUT: ${{ github.workspace }}/out
+      HALV_VISUAL_PORT: 1495
+    steps:
+      - name: Checkout the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install dependencies and Chromium
+        working-directory: app
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      # main does not have this spec. It gets the file of the pull request and nothing else.
+      - name: Add the spec to main
+        if: matrix.side == 'main'
+        working-directory: app
+        run: git show "$PR:$SPEC" > "$SPEC"
+
+      - name: Write the warm config
+        if: matrix.start == 'warm'
+        working-directory: app
+        run: |
+          cat > warm.setup.ts <<'SETUP'
+          import { chromium } from "@playwright/test";
+          export default async function () {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            const start = Date.now();
+            await page.goto(`http://127.0.0.1:${process.env.HALV_VISUAL_PORT}/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs&sidebar=projects&ghostty=off`);
+            await page.waitForFunction(() => document.documentElement.dataset.visualReady !== undefined, undefined, { timeout: 90_000 });
+            console.log(`Warm-up: the page was ready after ${Date.now() - start} ms`);
+            await browser.close();
+          }
+          SETUP
+          cat > playwright.warm.config.ts <<'CONFIG'
+          import base from "./playwright.config.ts";
+          export default { ...base, globalSetup: "./warm.setup.ts", use: { ...base.use, screenshot: process.env.CAPTURE ? "on" : "off" } };
+          CONFIG
+
+      - name: Run the spec
+        working-directory: app
+        run: |
+          mkdir -p "$OUT"
+          git status --short | tee "$OUT/changed-files.txt"
+          set -o pipefail
+          pnpm exec playwright test "$SPEC" --config "$CONFIG" --reporter=list 2>&1 | tee "$OUT/spec.log"
+
+      - name: Keep the Playwright results
+        if: always()
+        working-directory: app
+        run: |
+          mkdir -p "$OUT"
+          if [ -d test-results/playwright ]; then cp -R test-results/playwright "$OUT/results"; fi
+
+      # A second pass, only for the images of the pull request description.
+      - name: Capture the end of each case
+        if: always() && matrix.side == 'pr' && matrix.start == 'warm'
+        continue-on-error: true
+        working-directory: app
+        env:
+          CAPTURE: 1
+        run: |
+          pnpm exec playwright test "$SPEC" --config "$CONFIG" --output test-results/capture --reporter=list 2>&1 | tee "$OUT/capture.log"
+          cp -R test-results/capture "$OUT/capture"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-pr482-${{ matrix.side }}-${{ matrix.start }}
+          path: out/**
