@@ -38,6 +38,7 @@ import {
   readTerminalPalette,
   resolveTerminalMinimumContrastRatio,
   terminalContinuationPrelude,
+  terminalPlainText,
 } from "../terminalSurface";
 import {
   calculateTerminalFit,
@@ -139,16 +140,7 @@ export function detachedScrollbackPreview(
   raw: string,
   maxLines = 14,
 ): string {
-  const plain = raw
-    // OSC sequences (title, colour queries) terminated by BEL or ST.
-    .replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, "")
-    // CSI sequences (colours, cursor moves, private modes, queries).
-    .replace(/\x1b\[[0-9;?>=! ]*[@-~]/g, "")
-    // Other escapes (charset select, save/restore cursor, index, etc.).
-    .replace(/\x1b[()#][0-9A-Za-z]?|\x1b[=>78McDEHM]/g, "")
-    // Remaining control bytes except newline and tab.
-    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-  const lines = plain
+  const lines = terminalPlainText(raw)
     .split("\n")
     .map((line) => line.replace(/\s+$/, ""))
     .filter((line) => line.trim().length > 0);

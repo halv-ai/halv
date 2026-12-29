@@ -170,6 +170,27 @@ export function eventsAfterTerminalSnapshot<T extends { sequence: number }>(
   );
 }
 
+// A sequence can be cut at the end of a chunk, so the end of the text also
+// ends a sequence.
+const TERMINAL_CONTROLS = new RegExp(
+  [
+    // OSC, DCS, SOS, PM and APC strings (titles, colour and mode queries).
+    String.raw`\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b)|$)`,
+    // CSI sequences (colours, cursor moves, private modes, queries).
+    String.raw`\x1b\[[0-?]*[ -/]*(?:[@-~]|$)`,
+    // Other escapes (charset select, save/restore cursor, index, etc.).
+    String.raw`\x1b[ -/]*(?:[0-~]|$)`,
+    // Remaining control bytes except newline and tab.
+    String.raw`[\x00-\x08\x0b-\x1f\x7f]`,
+  ].join("|"),
+  "g",
+);
+
+/** The text of a terminal stream without its control sequences. */
+export function terminalPlainText(raw: string): string {
+  return raw.replace(TERMINAL_CONTROLS, "");
+}
+
 type TerminalChunkWrite = (chunk: string, callback: () => void) => void;
 
 export function createTerminalReplayGuard(write: TerminalChunkWrite) {
