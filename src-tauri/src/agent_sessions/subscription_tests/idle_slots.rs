@@ -229,6 +229,63 @@ fn a_chat_with_work_keeps_its_session() {
     assert!(!desk.is_live(&chats[protect.len()]));
 }
 
+/// A command that the agent left running, such as a dev server, ends with the
+/// process of its session. `events` start the command and then end it.
+fn assert_a_background_command_keeps_its_session(
+    agent: (AgentKind, SessionLane, &'static str),
+    events: impl Fn(&str) -> [Value; 2],
+) {
+    let desk = Desk::new(agent);
+    let chats = desk.fill();
+    let reply = |event: &Value| {
+        let connections = desk.transport.connections.lock().unwrap();
+        connections[0].reply(event.clone());
+        // The chat is still the one that is idle for the longest time.
+        connections[0].session.record.lock().unwrap().last_active_at =
+            "2026-01-01T12:00:00Z".to_string();
+    };
+    let [started, ended] = events(&native_id(&chats[0]));
+
+    reply(&started);
+    desk.turn(&desk.conversation(), "One more");
+    assert!(desk.is_live(&chats[0]), "the command still runs");
+    assert!(!desk.is_live(&chats[1]));
+
+    reply(&ended);
+    desk.turn(&desk.conversation(), "Another one");
+    assert!(!desk.is_live(&chats[0]), "the command ended");
+    assert!(desk.is_live(&chats[2]));
+}
+
+#[test]
+fn a_claude_background_command_keeps_its_session() {
+    assert_a_background_command_keeps_its_session(CLAUDE, |session| {
+        let watcher = json!({"task_id": "w1", "task_type": "local_bash", "ambient": true});
+        let server = json!({"task_id": "b1", "task_type": "local_bash"});
+        [json!([watcher.clone(), server]), json!([watcher])].map(|tasks| {
+            json!({"type": "system", "subtype": "background_tasks_changed",
+                "session_id": session, "tasks": tasks})
+        })
+    });
+}
+
+#[test]
+fn a_codex_background_command_keeps_its_session() {
+    // Its turn is over, so the parser has no active turn for these items.
+    assert_a_background_command_keeps_its_session(CODEX, |thread| {
+        [
+            ("item/started", "inProgress"),
+            ("item/completed", "completed"),
+        ]
+        .map(|(method, status)| {
+            json!({"method": method, "params": {
+                "threadId": thread, "turnId": "ended-turn",
+                "item": {"type": "commandExecution", "id": "exec-1", "status": status}
+            }})
+        })
+    });
+}
+
 #[test]
 fn a_send_is_refused_when_every_session_has_work() {
     let desk = Desk::new(CLAUDE);

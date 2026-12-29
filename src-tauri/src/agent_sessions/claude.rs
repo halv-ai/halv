@@ -675,6 +675,12 @@ pub(super) struct ClaudeAdapterState {
     usage_before: Option<TurnUsage>,
 }
 
+impl ClaudeAdapterState {
+    pub(super) fn has_background_work(&self) -> bool {
+        self.parser.background_work
+    }
+}
+
 pub(super) struct ClaudeAdapter {
     kind: AgentKind,
 }
@@ -1819,6 +1825,9 @@ struct ClaudeEventParser {
     /// The current turn got an assistant message with `"error":"rate_limit"`.
     /// Its text is a notice of the CLI, not an answer of the model.
     rate_limited_message: bool,
+    /// A command or a subagent still runs after the answer. It ends with the
+    /// process of the CLI.
+    background_work: bool,
 }
 
 impl ClaudeEventParser {
@@ -1840,6 +1849,17 @@ impl ClaudeEventParser {
                 ) =>
             {
                 vec![uncertain_tool_activity()]
+            }
+            // Each event has the full list of live tasks, not a change to it.
+            Some("system")
+                if value.get("subtype").and_then(Value::as_str)
+                    == Some("background_tasks_changed") =>
+            {
+                self.background_work = value
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .is_some_and(|tasks| tasks.iter().any(|task| task["ambient"] != true));
+                Vec::new()
             }
             Some("system") => self.parse_system(&value).into_iter().collect(),
             Some("assistant") => self.parse_assistant(&value),

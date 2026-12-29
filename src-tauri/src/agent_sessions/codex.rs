@@ -394,6 +394,9 @@ struct CodexEventParser {
     /// process. The process runs one account, so the snapshot is of the
     /// account of the turn.
     rate_limits: Option<Value>,
+    /// Commands without an `item/completed`. They can outlive their turn, and
+    /// they end with the app-server process.
+    running_commands: HashSet<String>,
 }
 
 impl CodexEventParser {
@@ -670,6 +673,8 @@ impl CodexEventParser {
             }
             return Vec::new();
         }
+        // A command can end after its turn, so this comes before the turn check.
+        self.track_command(method, params);
         let unrecognized_item_activity = method.starts_with("item/")
             && !matches!(
                 method,
@@ -837,6 +842,23 @@ impl CodexEventParser {
             cli_session_id,
             model,
         })
+    }
+
+    fn track_command(&mut self, method: &str, params: &Value) {
+        let item = &params["item"];
+        let (Some("commandExecution"), Some(id)) = (item["type"].as_str(), item["id"].as_str())
+        else {
+            return;
+        };
+        match method {
+            "item/started" => {
+                self.running_commands.insert(id.to_string());
+            }
+            "item/completed" => {
+                self.running_commands.remove(id);
+            }
+            _ => {}
+        }
     }
 
     fn parse_item_started(&mut self, params: &Value) -> Option<AgentEvent> {
@@ -1021,6 +1043,10 @@ pub(super) struct CodexAdapterState {
 }
 
 impl CodexAdapterState {
+    pub(super) fn has_background_work(&self) -> bool {
+        !self.parser.running_commands.is_empty()
+    }
+
     pub(super) fn subscription_rejection(&self) -> Option<&'static str> {
         match self.parser.subscription_check {
             SubscriptionCheck::Rejected(message) => Some(message),

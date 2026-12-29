@@ -501,7 +501,9 @@ impl AdapterState {
             && self.active_turn_id().is_none()
             && match self {
                 Self::Acp(state) => state.is_idle_and_resumable(),
-                Self::Claude(_) | Self::Codex(_) | Self::Google(_) | Self::Kimi(_) => true,
+                Self::Claude(state) => !state.has_background_work(),
+                Self::Codex(state) => !state.has_background_work(),
+                Self::Google(_) | Self::Kimi(_) => true,
             }
     }
 
