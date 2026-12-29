@@ -3,7 +3,7 @@ import type { WalletState } from "../../src/accountWallet";
 import type { TurnStop } from "../../src/agentHandoff";
 import type { HarnessPendingHandoff } from "../../src/harness/mock-ipc";
 import type { PendingHandoff } from "../../src/ipc";
-import type { ConversationSummary, StoredMessage } from "../../src/types";
+import type { ConversationSummary, StoredMessage, WorkspaceStatus } from "../../src/types";
 import { activeTab, openFromSearch, stripTab, treeRow } from "./workspaceTabsProbe";
 
 const SETTING = "halv.agent-auto-continue.v1";
@@ -562,6 +562,7 @@ async function reopenSavedChat(
   const summary = rows.find((row) => row.id === conversationId)!;
   expect(summary).toBeDefined();
   const messages = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  const worktree = await invoke<WorkspaceStatus | null>(page, "workspace_current", { conversationId });
   await page.route("**/src/harness/mock-ipc.ts*", async (route) => {
     const response = await route.fetch();
     const source = await response.text();
@@ -570,6 +571,8 @@ async function reopenSavedChat(
     await route.fulfill({ response, body: source.replace(marker, `${marker}
       state.conversations.push(${JSON.stringify(summary)});
       state.messages[${JSON.stringify(conversationId)}] = ${JSON.stringify(messages)};
+      const worktree = ${JSON.stringify(worktree)};
+      if (worktree && !state.worktrees.some((item) => item.id === worktree.id)) state.worktrees.push(worktree);
     `) });
   });
   await page.reload();
@@ -1394,6 +1397,112 @@ for (const outcome of ["success", "error"] as const) {
     expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, FOLLOW_UP]);
   });
 }
+
+/** A busy workspace refuses a message, and its retry in a new worktree goes
+ *  to the second subscription. The retry waits for the returned function. */
+async function retryInWorktreeOnSecondSubscription(page: Page) {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  const wallet = { ...WALLET, claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] } };
+  await openHarness(page, "dark", ENABLED, wallet);
+  await openClaudeChat(page);
+  await sendPrompt(page, FOLLOW_UP);
+  await waitForReply(page);
+  await page.clock.setFixedTime(RESETS_AT - 59_000);
+  const gate = await page.evaluateHandle(async ({ stop, wallet, prompt }) => {
+    const ipcPath = "/src/ipc.ts";
+    const limitsPath = "/src/agentAutoContinue.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+    usageLimitMemory.record(stop, wallet);
+    const state = { requests: [] as Array<string | null>, release: () => {} };
+    const send = ipc.chat.send;
+    ipc.chat.send = async (request) => {
+      if (request.text !== prompt) return send(request);
+      state.requests.push(request.conversationId);
+      if (state.requests.length === 1) throw new Error("workspace is busy in another conversation");
+      await new Promise<void>((resolve) => { state.release = resolve; });
+      return send(request);
+    };
+    return state;
+  }, { stop: limit("claude", CLAUDE_WORK, "worktree-first-route").turnStop, wallet, prompt: PROMPT });
+  await scriptTurns(page, { error: FIRST_ROUTE_ERROR, deltas: [] });
+  await sendPrompt(page);
+  await page.locator('[data-message-action="run-in-new-worktree"]').click();
+  await expect.poll(() => gate.evaluate((state) => state.requests.length)).toBe(2);
+  const [source, conversationId] = await gate.evaluate((state) => state.requests);
+  expect(conversationId).toEqual(expect.any(String));
+  expect(conversationId).not.toBe(source);
+  return { source: String(source), conversationId: conversationId!, release: () => gate.evaluate((state) => state.release()) };
+}
+
+async function expectFailedTurnInTab(page: Page, conversationId: string) {
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${conversationId}`);
+  await expect(activeTab(page)).not.toHaveAttribute("data-draft", "true");
+  await expect(activeTab(page)).toHaveText(PROMPT);
+  await expect(page.locator("article[data-message-id]").getByText(PROMPT, { exact: true })).toHaveCount(1);
+  await expect(page.getByText(FIRST_ROUTE_ERROR, { exact: false }).first()).toBeVisible();
+  const workspaceId = String((await savedConversation(page, conversationId))?.workspaceId);
+  await expect(page.locator(`[data-tree-key="workspace:${workspaceId}"]`)
+    .locator(`[data-tree-key="conversation:${conversationId}"]`)).toBeVisible();
+  return workspaceId;
+}
+
+for (const start of ["in a new worktree", "in an open workspace"] as const) {
+  test(`first subscription route: a failed first reply ${start} keeps its tab and its draft after a restart`, async ({ page }) => {
+    let conversationId: string;
+    if (start === "in a new worktree") {
+      const retry = await retryInWorktreeOnSecondSubscription(page);
+      conversationId = retry.conversationId;
+      await retry.release();
+    } else {
+      conversationId = await firstSubscriptionTurn(page, "error", FIRST_ROUTE_MODEL);
+    }
+    const workspaceId = await expectFailedTurnInTab(page, conversationId);
+    const composer = page.getByRole("textbox", { name: "Message" });
+    if (start === "in a new worktree") {
+      expect(workspaceId).toMatch(/^audit-wt-[0-9a-f]{8}$/);
+      await expect(composer).toHaveValue("");
+    } else {
+      expect(workspaceId).toBe(WORKSPACE_ID);
+      // A saved chat offers the text of its failed message again.
+      await expect(composer).toHaveValue(PROMPT);
+    }
+    await composer.fill(FOLLOW_UP);
+    await expect.poll(async () => (await savedConversation(page, conversationId))?.draft).toBe(FOLLOW_UP);
+    await page.screenshot({ path: test.info().outputPath("failed-first-reply.png") });
+
+    await reopenSavedChat(page, conversationId, PROMPT);
+    expect(await expectFailedTurnInTab(page, conversationId)).toBe(workspaceId);
+    await expect(composer).toHaveValue(FOLLOW_UP);
+    await page.screenshot({ path: test.info().outputPath("failed-first-reply-reopened.png") });
+  });
+}
+
+test("first subscription route: a failed first reply in a new worktree leaves another conversation on screen", async ({ page }) => {
+  const { source, conversationId, release } = await retryInWorktreeOnSecondSubscription(page);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  const expectSource = async () => {
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${source}`);
+    await expect(composer).toHaveValue("Draft of the other conversation");
+    const messages = page.locator("article[data-message-id]");
+    await expect(messages.getByText(FOLLOW_UP, { exact: true })).toHaveCount(1);
+    await expect(messages.getByText(PROMPT, { exact: true })).toHaveCount(0);
+  };
+  await treeRow(page, `conversation:${source}`).click();
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${source}`);
+  await composer.fill("Draft of the other conversation");
+  await expectSource();
+
+  await release();
+  await expect.poll(async () => (await savedConversation(page, conversationId))?.messageCount).toBe(2);
+  const attention = page.locator('[data-attention-list="dock"]').getByText(PROMPT, { exact: true });
+  await expect(attention).toBeVisible();
+  await expectSource();
+  await page.screenshot({ path: test.info().outputPath("other-conversation.png") });
+
+  await attention.click();
+  await expectFailedTurnInTab(page, conversationId);
+});
 
 const SYNTHETIC_ROUTE_ERROR = "Fixture: first subscription attempt ended before transport";
 const RESTRICTED_ROUTE = {

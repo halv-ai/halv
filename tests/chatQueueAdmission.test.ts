@@ -1007,6 +1007,56 @@ test("a provider error after the worktree accepts the message does not bring it 
   assert.deepEqual(await saved(), ["TAIL"]);
 });
 
+for (const [name, change] of Object.entries({
+  "opens with the text that the composer has": { typed: "TYPED", shown: "TYPED" },
+  "opens with its own draft when the composer is empty": { own: "OWN", shown: "OWN" },
+  "stays off the screen after the user leaves": { leave: true },
+  "stays closed when storage did not get the message": { messageCount: 0 },
+}) as [string, { typed?: string; own?: string; shown?: string; leave?: boolean; messageCount?: number }][]) {
+  test(`a new conversation whose first reply fails on another subscription ${name}`, async (t) => {
+    const { app, rows, flush } = busyWorkspace(t, 2, [], () => ({ draft: "", draftRevision: 0, drafts: {}, rows: [] }));
+    const { scope } = app;
+    const opened: string[] = [];
+    const loaded: string[] = [];
+    const reads = { lists: 0 };
+    Object.assign(scope, {
+      agentBackendForModel: () => "claude_session",
+      automaticTargets: () => [{}],
+      handoffLaunch: () => ({ agentBackend: "claude_session", model: "fixture", accountId: "other" }),
+      modelsRef: { current: [{ id: "fixture", agentBackend: "claude_session", defaultEffort: "low", reasoningEfforts: [] }] },
+      loadConversations: () => { reads.lists += 1; return Promise.resolve(rows); },
+      openConversation: (id: string) => {
+        opened.push(id);
+        scope.currentConversationIdRef.current = id;
+        return Promise.resolve(null);
+      },
+      loadMessages: (id: string) => { loaded.push(id); return Promise.resolve(); },
+      resolvePendingNewTurnConversation: (turn: { conversationId: string | null }, id: string) => { turn.conversationId = id; },
+    });
+    scope.currentConversationIdRef.current = null;
+    app.flags.agentChat = true;
+    void app.rebuild().sendMessage("FIRST", null);
+    await flush();
+    const id = app.calls[0].conversationId;
+    assert.ok(id);
+    rows.push({ id, projectId: 1, messageCount: change.messageCount ?? 2, workflowMode: "build", draft: change.own ?? "" } as typeof rows[number]);
+    scope.draftRef.current = change.typed ?? "";
+    if (change.leave) {
+      scope.currentConversationIdRef.current = "b";
+      scope.draftRef.current = "OTHER";
+    }
+    reads.lists = 0;
+    app.calls[0].result.reject(new Error("provider failed"));
+    await flush();
+    assert.equal(reads.lists, 1);
+    assert.deepEqual(opened, change.shown ? [id] : []);
+    assert.deepEqual(loaded, opened);
+    assert.equal(scope.currentConversationIdRef.current, change.leave ? "b" : change.shown ? id : null);
+    assert.equal(scope.draftRef.current, change.leave ? "OTHER" : change.shown ?? "");
+    assert.equal(app.held.has(id), true, "the route still needs its proof");
+  });
+}
+
 for (const accepted of [true, false]) {
   test(`the first conversation can send while the worktree works (${accepted ? "after" : "before"} storage accepts)`, async (t) => {
     const { app, handlers, flush, saved, queued, commit } = await refusedNext(t, 2);
