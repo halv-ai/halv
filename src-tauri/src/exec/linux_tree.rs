@@ -12,6 +12,10 @@
 use std::{collections::HashMap, fs, thread, time::Duration};
 
 const MAX_STOP_ROUNDS: usize = 64;
+/// A scan reads the processes one by one, so it is not a snapshot. A process
+/// can fork a child with a PID that the scan already passed, and then show as
+/// stopped in that same scan. The next scan finds such a child.
+const QUIET_SCANS: usize = 2;
 const STOP_POLL: Duration = Duration::from_millis(1);
 
 /// Names one process. The start time tells it apart from a later process with
@@ -147,14 +151,14 @@ impl Root {
             }
             return;
         };
-        kill(identity, &stop(identity));
+        kill(identity, &stop(identity, process_table));
     }
 }
 
-/// Stops the root and then its descendants, until a scan finds no new process
-/// and every process that got the signal obeyed it. A process can complete a
-/// fork after it gets the signal, so one quiet scan is not sufficient.
-fn stop(root: Identity) -> Vec<Identity> {
+/// Stops the root and then its descendants, until `QUIET_SCANS` scans in
+/// sequence find no new process and show that every process that got the
+/// signal obeyed it. A process can complete a fork after it gets the signal.
+fn stop(root: Identity, mut scan: impl FnMut() -> HashMap<i32, Process>) -> Vec<Identity> {
     let mut members = Members {
         known: HashMap::from([(root.pid, root)]),
         order: Vec::new(),
@@ -163,8 +167,9 @@ fn stop(root: Identity) -> Vec<Identity> {
     if signal_if_current(root, libc::SIGSTOP) {
         signaled.push(root);
     }
+    let mut quiet_scans = 0;
     for _ in 0..MAX_STOP_ROUNDS {
-        let table = process_table();
+        let table = scan();
         let found = members.extend_from(&table);
         if found.is_empty() {
             let halted = signaled.iter().all(|member: &Identity| {
@@ -173,10 +178,15 @@ fn stop(root: Identity) -> Vec<Identity> {
                     .is_none_or(|process| process.identity != *member || process.is_halted())
             });
             if halted {
-                break;
+                quiet_scans += 1;
+                if quiet_scans == QUIET_SCANS {
+                    break;
+                }
+                continue;
             }
             thread::sleep(STOP_POLL);
         }
+        quiet_scans = 0;
         signaled.extend(
             found
                 .into_iter()
@@ -288,7 +298,7 @@ mod tests {
     fn a_stopped_shell_does_not_exit_when_its_child_dies() {
         let (mut child, root, printed) = start("sleep 60 & echo $!; wait $!", 1);
         let identity = root.identity.unwrap();
-        let descendants = stop(identity);
+        let descendants = stop(identity, process_table);
         assert_eq!(descendants, printed);
         assert!(signal_if_current(printed[0], libc::SIGKILL));
         wait_until("the child did not die", || state(printed[0]) == Some('Z'));
@@ -299,20 +309,129 @@ mod tests {
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
     }
 
+    fn assert_ends(identity: Identity) {
+        wait_until("a process survived", || {
+            matches!(state(identity), None | Some('Z'))
+        });
+    }
+
     /// The script prints a child, a process that lost its parent, a child with
-    /// its own session, and a grandchild in that session.
+    /// its own session, and in that session a grandchild and a process that
+    /// lost its parent.
     #[test]
     fn no_descendant_survives_the_end_of_the_command() {
         let script = "sleep 60 & echo $!; (sleep 60 & echo $!); \
-                      setsid sh -c 'sleep 60 & echo $$ $!; wait' & wait";
-        let (mut child, root, printed) = start(script, 4);
+                      setsid sh -c 'sleep 60 & echo $$ $!; (sleep 60 & echo $!); wait' & wait";
+        let (mut child, root, printed) = start(script, 5);
         root.terminate();
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
         for identity in printed {
-            wait_until("a descendant survived", || {
-                matches!(state(identity), None | Some('Z'))
+            assert_ends(identity);
+        }
+    }
+
+    /// Hides the child of the root from the scans until `is_shown` accepts the
+    /// table, then makes sure that the child dies with the command. The child
+    /// has its own session, so the signal to the group does not reach it.
+    fn assert_a_late_child_ends(mut is_shown: impl FnMut(&mut Process) -> bool) {
+        let (mut child, root, printed) = start("setsid sh -c 'echo $$; exec sleep 60' & wait", 1);
+        let identity = root.identity.unwrap();
+        let descendants = stop(identity, || {
+            let mut table = process_table();
+            if !is_shown(table.get_mut(&identity.pid).unwrap()) {
+                table.remove(&printed[0].pid);
+            }
+            table
+        });
+        kill(identity, &descendants);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_ends(printed[0]);
+    }
+
+    /// The root forks during a scan and shows as stopped in that same scan.
+    #[test]
+    fn a_child_that_the_first_quiet_scan_misses_dies() {
+        let mut was_halted = false;
+        assert_a_late_child_ends(|root| std::mem::replace(&mut was_halted, root.is_halted()));
+    }
+
+    /// The root is in a fork when it gets the signal, and completes it later.
+    #[test]
+    fn a_child_of_a_fork_that_ends_after_the_signal_dies() {
+        let mut scans = 0;
+        assert_a_late_child_ends(|root| {
+            scans += 1;
+            if scans <= 10 {
+                root.state = 'R';
+            }
+            scans > 10
+        });
+    }
+
+    /// Each process of the command starts more processes, each with its own
+    /// session, so the signal to the group of the root does not reach them. The
+    /// large string makes each fork slow. The command starts 340 processes at
+    /// most.
+    #[test]
+    fn a_command_that_forks_stops_and_ends_with_all_its_processes() {
+        for round in 0..20 {
+            let marker = format!("halv-fork-storm-{}-{round}", std::process::id());
+            let script = format!(
+                r#"exec perl -MPOSIX -e '
+                    $| = 1;
+                    my $large = "x" x 32_000_000;
+                    my $depth = 0;
+                    my $children = 0;
+                    while ($children < 4) {{
+                        my $pid = fork();
+                        last if !defined $pid;
+                        if ($pid == 0) {{
+                            POSIX::setsid();
+                            $children = 0;
+                            POSIX::_exit(0) if ++$depth > 3;
+                        }} else {{
+                            $children++;
+                            print "$$\n" if $depth == 0 && $children == 1;
+                        }}
+                    }}
+                    sleep 60;
+                ' {marker}"#
+            );
+            let (mut child, root, _) = start(&script, 1);
+            let identity = root.identity.unwrap();
+            let descendants = stop(identity, process_table);
+            let running: Vec<Process> = processes_with_argument(&marker)
+                .into_iter()
+                .filter(|process| !process.is_halted())
+                .collect();
+            kill(identity, &descendants);
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+            assert!(running.is_empty(), "round {round}: {running:?}");
+            wait_until("a process of the command survived", || {
+                processes_with_argument(&marker).is_empty()
             });
         }
+    }
+
+    fn processes_with_argument(argument: &str) -> Vec<Process> {
+        process_table()
+            .into_values()
+            .filter(|process| process.state != 'Z')
+            .filter(|process| {
+                fs::read(format!("/proc/{}/cmdline", process.identity.pid)).is_ok_and(|line| {
+                    line.split(|byte| *byte == 0)
+                        .any(|part| part == argument.as_bytes())
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_signal_to_the_group_kills_a_child_that_no_scan_found() {
+        let (mut child, root, printed) = start("sleep 60 & echo $!; wait", 1);
+        kill(root.identity.unwrap(), &[]);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_ends(printed[0]);
     }
 
     #[test]
@@ -321,9 +440,7 @@ mod tests {
         assert!(child.wait().unwrap().success());
         assert!(!matches!(state(printed[0]), None | Some('Z')));
         root.terminate();
-        wait_until("the process survived", || {
-            matches!(state(printed[0]), None | Some('Z'))
-        });
+        assert_ends(printed[0]);
     }
 
     #[test]

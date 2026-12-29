@@ -9181,6 +9181,69 @@ mod tests {
         }
     }
 
+    /// Bubblewrap exits normally when the command in the sandbox ends before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_reports_the_signal_of_a_stopped_command_and_leaves_no_process() {
+        use std::{io::Read, os::unix::process::ExitStatusExt};
+
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let project = HomeProject::new();
+        let echo = project.run("echo hi", &[&project.home], None);
+        if linux_bwrap_blocked_by_outer_environment(&echo) {
+            skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+            return;
+        }
+        let roots = WorkspaceRoots::new(vec![project.home.clone()]);
+        let duration = format!("60.{}", std::process::id());
+        let script = format!("sleep {duration} & setsid sleep {duration} & echo ready; wait");
+        let running = || {
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+                .filter(|line| String::from_utf8_lossy(line).contains(&duration))
+                .count()
+        };
+        let wait_for = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while running() != count {
+                assert!(Instant::now() < deadline, "{} processes run", running());
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        for round in 0..10 {
+            let mut command = Command::new(bwrap::BWRAP_PATH);
+            command
+                .args(bwrap::bubblewrap_args(
+                    SandboxMode::WorkspaceWrite,
+                    &roots,
+                    &[],
+                    None,
+                ))
+                .args([BASH_PATH, "-c", &script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped());
+            bwrap::harden_command_environment(&mut command);
+            configure_process_group(&mut command);
+            let mut child = command.spawn().unwrap();
+            let family = ProcessFamily::attach(&child, None).unwrap();
+            let mut ready = [0; 6];
+            let mut stdout = child.stdout.take().unwrap();
+            stdout.read_exact(&mut ready).unwrap();
+            assert_eq!(&ready, b"ready\n");
+            // Two bubblewrap processes, the shell and its two children.
+            wait_for(5);
+
+            family.terminate();
+            let status = child.wait().unwrap();
+            assert_eq!(status.signal(), Some(libc::SIGKILL), "round {round}");
+            wait_for(0);
+        }
+    }
+
     /// The app data folder is behind a link, and the project contains the
     /// link.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
