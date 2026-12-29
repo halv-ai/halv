@@ -19,14 +19,24 @@ git("init", "-q", "-b", "main"); git("add", "."); git("-c", "user.name=qa", "-c"
 fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "qa@halv-qa.invalid", organizationUuid: "00000000-0000-4000-8000-000000000000", organizationName: "Halv QA fixture" } }));
 
 const log = fs.openSync(path.join(out, "app.log"), "a");
-const app = spawn(path.join(root, "pkg", "halv.exe"), [], {
+const start = () => { const a = spawn(path.join(root, "pkg", "halv.exe"), [], {
   cwd: root, stdio: ["ignore", log, log],
   env: { ...process.env, PATH: path.join(root, "bin") + ";" + process.env.PATH, QA_AGENT_LOG: path.join(out, "agent.log"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222", RUST_BACKTRACE: "1" },
-});
-app.on("exit", (c, s) => say("app exit", c, s));
-let browser;
-for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null); }
-if (!browser) { say("no debugging port"); process.exit(2); }
+}); a.on("exit", (c, s) => say("app exit", c, s)); return a; };
+const ps = (c) => { try { return execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8", timeout: 40000 }); } catch (e) { return String(e).slice(0, 400); } };
+const connect = async (n) => { for (let i = 0; i < n; i++) { await sleep(500); const b = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null); if (b) return b; } };
+let app = start();
+let browser = await connect(50);
+if (!browser) {
+  say("no debugging port; processes:");
+  fs.writeFileSync(path.join(out, "processes.txt"), ps("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'halv|webview' } | Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-String -Width 2000; Get-NetTCPConnection -State Listen | Where-Object LocalAddress -eq '127.0.0.1' | Out-String; Get-WinEvent -LogName Application -MaxEvents 15 | Format-List TimeCreated,ProviderName,Message | Out-String -Width 400"));
+  ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${path.join(out, "desktop.png")}')`);
+  console.log(fs.readFileSync(path.join(out, "processes.txt"), "utf8").slice(0, 6000));
+  app.kill(); await sleep(2000);
+  say("policy", ps("New-Item -Force -Path 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments' | Out-Null; New-ItemProperty -Force -Path 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments' -Name '*' -Value '--remote-debugging-port=9222' | Out-String"));
+  app = start(); browser = await connect(60);
+}
+if (!browser) { say("no debugging port with the policy"); app.kill(); process.exit(2); }
 let page;
 for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url())); if (!page) await sleep(500); }
 say("page", page.url());
@@ -47,6 +57,30 @@ async function dump(label) {
   const d = await page.evaluate(() => ({ text: document.body.innerText.slice(0, 3000), ctl: [...document.querySelectorAll("button,textarea,input,a,[role]")].filter((e) => e.offsetParent).map((e) => [e.tagName, e.getAttribute("role"), e.getAttribute("aria-label") || (e.innerText || "").slice(0, 60), e.disabled === true]) }));
   fs.writeFileSync(path.join(out, `dump-${label}.json`), JSON.stringify(d, null, 1));
   return d;
+}
+// The agent ends, and a shell continues in its pane.
+async function continued() {
+  await page.getByRole("button", { name: "New tab", exact: true }).first().click();
+  await page.getByRole("menuitem").filter({ hasText: "Claude" }).first().click();
+  await sleep(4000);
+  const all = async () => await invoke("terminal_list", {});
+  const agent = (await all()).find((s) => s.agentKind); say("agent", agent?.id, agent?.status);
+  const type = async (t) => { await page.keyboard.type(t, { delay: 20 }); await page.keyboard.press("Enter"); await sleep(1500); };
+  await page.locator(`.terminal-pane[data-terminal-session-id="${agent.id}"]`).click();
+  for (const line of ["one", "two", "three"]) await type(line);
+  await shot("agent"); await type("quit"); await sleep(5000); await shot("ended");
+  let shell = (await all()).find((s) => s.continuedFrom === agent.id);
+  if (!shell) { const b = page.getByRole("button", { name: /shell/i }); say("no shell yet; buttons", await b.allInnerTexts()); await b.first().click({ timeout: 4000 }).catch(() => {}); await sleep(5000); shell = (await all()).find((s) => s.continuedFrom === agent.id); }
+  say("shell", shell?.id, shell?.status, shell?.rows); if (!shell) { await dump("no-shell"); return; }
+  const text = async (label) => { await shot(label); const a = await invoke("terminal_attach", { sessionId: shell.id, qa: true }); say(label, { status: a.session.status, rows: a.session.rows, scrollback: a.scrollback.slice(0, 700), prelude: Boolean(a.prelude) }); };
+  await text("shell-start");
+  const box = page.locator(`.terminal-pane[data-terminal-session-id="${shell.id}"]`);
+  await box.click(); await type("echo QA-%OS%"); await text("shell-echo");
+  await box.hover(); await page.mouse.wheel(0, -3000); await sleep(600); await shot("shell-scrolled-up");
+  await page.mouse.wheel(0, 3000); await type("dir C:\\Windows\\System32\\drivers"); await text("shell-dir");
+  const mark = sent.length; await page.reload(); await sleep(6000); await shot("reopened");
+  for (const x of sent.slice(mark)) say("after reopen", x.cmd, x.body);
+  await text("reopened-text");
 }
 async function main() {
   await page.waitForFunction(() => document.body?.innerText.trim().length > 0, null, { timeout: 60000 });
@@ -76,6 +110,7 @@ async function main() {
   };
   const probe = kind === "agent" ? await invoke("agent_session_probe") : null; if (probe) say("probe", JSON.stringify(probe).slice(0, 300));
   const lanes = kind === "agent" ? await invoke("agent_session_lane_options") : null; if (lanes) say("lanes", JSON.stringify(lanes).slice(0, 400));
+  if (pane === "continue") return await continued();
   for (const action of ["none", "focus", "resize", "key", "focus", "resize", "key"]) {
     const before = await list(), mark = sent.length, at = Date.now();
     let id;
@@ -94,7 +129,8 @@ async function main() {
     if (pane === "later") {
       await sleep(6000);
       const r = await rows(id); say("CASE", action, "before the pane: ready=" + r.some((x) => x.ready), "request=" + r.some((x) => x.request));
-      if (!(await shows(id))) await page.keyboard.press("Control+j");
+      if (kind === "agent") await page.getByText("alpha", { exact: true }).last().click({ timeout: 5000 }).catch((e) => say("row", String(e).slice(0, 150)));
+      else if (!(await shows(id))) await page.keyboard.press("Control+j");
       for (let i = 0; i < 80 && !(await shows(id)); i++) await sleep(50);
     }
     const shown = await shows(id); const paneAt = Date.now();

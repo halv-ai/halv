@@ -18,5 +18,6 @@ fn main() {
         let Ok(line) = line else { break };
         note(&format!("line {line:?}"));
         println!("GOT {line:?}");
+        if line.trim() == "quit" { note("quit"); return; }
     }
 }
