@@ -1,0 +1,92 @@
+name: QA of the draft under a terminal (Linux, chromium)
+
+# Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/draft-under-terminal]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-draft-under-terminal
+  cancel-in-progress: true
+
+env:
+  BASE: c18976dc6022936d5fd865d62aca93939d4a937e
+
+jobs:
+  qa:
+    name: ${{ matrix.run }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [with fix main-only, with fix others, without fix, types, lint, unit 1/3, unit 2/3, unit 3/3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Put back the source of the base
+        if: matrix.run == 'without fix'
+        run: |
+          git rm -rq src
+          git checkout "$BASE" -- src
+          git diff --cached --stat HEAD
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        if: startsWith(matrix.run, 'with')
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the spec
+        if: startsWith(matrix.run, 'with fix')
+        env:
+          HALV_VISUAL_PORT: 1495
+          RUN: ${{ matrix.run }}
+        run: |
+          filter=--grep; [ "$RUN" = "with fix others" ] && filter=--grep-invert
+          pnpm exec playwright test tests/visual/terminal-attach.visual.spec.ts "$filter" @main-only --reporter=list --timeout=60000
+
+      - name: Run the new tests on the old source
+        if: matrix.run == 'without fix'
+        env:
+          HALV_VISUAL_PORT: 1495
+        run: pnpm exec playwright test tests/visual/terminal-attach.visual.spec.ts -g "the composer (stays while|that the user empties)|queued messages stay" --retries=0 --reporter=list --timeout=60000
+
+      - name: Types
+        if: matrix.run == 'types'
+        run: pnpm exec tsc -p tsconfig.json --noEmit
+
+      - name: Lint
+        if: matrix.run == 'lint'
+        run: |
+          status=0
+          pnpm lint:install || status=1
+          for tool in lint knip deps; do node "tools/lint/$tool.mjs" || status=1; done
+          pnpm test:i18n || status=1
+          exit "$status"
+
+      - name: Unit tests
+        if: startsWith(matrix.run, 'unit')
+        env:
+          RUN: ${{ matrix.run }}
+        run: node --experimental-strip-types --test --test-timeout=120000 --test-shard="${RUN#unit }" --test-reporter=spec "tests/*.test.ts"
