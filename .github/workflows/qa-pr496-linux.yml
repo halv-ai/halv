@@ -1,21 +1,21 @@
-name: QA of a stopped message of PR 492 (Linux app)
+name: QA of a locked draft of PR 496 (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr492-stopped-message]
-    paths: [qa/**, .github/workflows/qa-pr492-linux.yml]
+    branches: [qa/pr496-locked-draft]
+    paths: [qa/**, .github/workflows/qa-pr496-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr492-linux-${{ github.run_id }}
+  group: qa-pr496-linux-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 28444bc8cd146783ff190dfde75acc966b500509
+  HEAD_UNDER_TEST: 065f5e4bcbab15737084924bd1574a604846d0f8
 
 jobs:
   build:
@@ -24,19 +24,23 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include:
           - build: main
-            sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853
+            sha: c13a0392dbe1e0892cad7815030da098122b16c1
           - build: head
-            sha: 28444bc8cd146783ff190dfde75acc966b500509
+            sha: 065f5e4bcbab15737084924bd1574a604846d0f8
+          # The head without its last commit: a control for step 8.
+          - build: previous
+            sha: e7322997f6e6d4160ee93e77eee13823497afe16
     steps:
       - name: Restore the built app
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr492-linux-${{ matrix.sha }}
+          key: qa-pr496-linux-${{ matrix.sha }}
 
       - name: Checkout the tested commit
         if: steps.app.outputs.cache-hit != 'true'
@@ -105,7 +109,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr492-linux-${{ matrix.sha }}
+          key: qa-pr496-linux-${{ matrix.sha }}
 
   drive:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
@@ -114,18 +118,28 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: failure, only: "failure", sha: 28444bc8cd146783ff190dfde75acc966b500509 }
-          - { build: head, control: 0, cli: codex, part: failure, only: "failure", sha: 28444bc8cd146783ff190dfde75acc966b500509 }
-          - { build: main, control: 1, cli: claude, part: failure, only: "failure", sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
-          - { build: main, control: 1, cli: codex, part: failure, only: "failure", sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853 }
+          - { build: head, control: 0, cli: claude, part: a, only: "1,2,3,8", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: head, control: 0, cli: codex, part: a, only: "1,2,3,8", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: main, control: 1, cli: claude, part: a, only: "1,2,3,8", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: codex, part: a, only: "1,2,3,8", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: head, control: 0, cli: claude, part: b, only: "4,6,7", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: head, control: 0, cli: codex, part: b, only: "4,6,7", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: main, control: 1, cli: claude, part: b, only: "4,6,7", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: codex, part: b, only: "4,6,7", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: head, control: 0, cli: claude, part: c, only: "5,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: head, control: 0, cli: codex, part: c, only: "5,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: main, control: 1, cli: claude, part: c, only: "5,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: codex, part: c, only: "5,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: previous, control: 1, cli: claude, part: step8, only: "8", sha: e7322997f6e6d4160ee93e77eee13823497afe16 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr492-linux-${{ matrix.sha }}
+          key: qa-pr496-linux-${{ matrix.sha }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
@@ -155,7 +169,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: stopped_message.py
+          QA_SCRIPT: locked_draft.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
