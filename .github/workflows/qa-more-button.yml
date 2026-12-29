@@ -1,14 +1,14 @@
-name: QA of the more tabs button (macOS, chromium)
+name: QA of the more tabs button (Linux, chromium)
 on:
   push:
-    branches: [qa/more-button-check]
+    branches: [qa/more-button-linux]
 permissions:
   contents: read
 env:
   HALV_VISUAL_PORT: 1495
 jobs:
   cause:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,7 +23,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install chromium
+      - run: pnpm exec playwright install --with-deps chromium
       - name: Probe the fit after each resize
         run: pnpm test:visual tests/visual/qa-tab-fit-probe.visual.spec.ts
       - name: New check
@@ -41,12 +41,12 @@ jobs:
           if-no-files-found: ignore
 
   repeat:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,9 +60,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install chromium
+      - run: pnpm exec playwright install --with-deps chromium
       - name: Twenty runs of each test
-        run: pnpm test:visual tests/visual/workspace-desktop-fit.visual.spec.ts --repeat-each=20 --fully-parallel --shard=${{ matrix.shard }}/2
+        run: pnpm test:visual tests/visual/workspace-desktop-fit.visual.spec.ts --repeat-each=20 --fully-parallel --shard=${{ matrix.shard }}/4
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
