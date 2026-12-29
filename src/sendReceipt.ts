@@ -30,3 +30,11 @@ export function holdForSend({ clear, discard, giveBack }: SendPlace): SendReceip
   clear?.();
   return { stored: end(discard), refused: end(giveBack) };
 }
+
+/** The reason why storage kept a message that Stop ended before the CLI had it. */
+export function takeBackFailure(error: unknown): string | null {
+  if (typeof error !== "object" || error === null ||
+      !("code" in error) || error.code !== "takeBackFailed" ||
+      !("message" in error) || typeof error.message !== "string") return null;
+  return error.message;
+}

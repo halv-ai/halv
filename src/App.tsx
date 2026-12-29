@@ -526,7 +526,7 @@ import {
   withFailedFirst,
   withMessageAfterFailedFirst,
 } from "./heldQueue";
-import { holdForSend } from "./sendReceipt";
+import { holdForSend, takeBackFailure } from "./sendReceipt";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   addNoticeSession,
@@ -9798,6 +9798,11 @@ function App() {
       if (!composerIsEmpty(id) || (submittedReferences.length > 0 && !isOpen)) {
         setQueueHeld(id, true);
         queueUnsentMessage(queuedMessageId(), id);
+        // Storage put the message in the draft. The saved queue has it now.
+        void heldQueueWriter.flush(id).then((saved) => {
+          if (!saved || deletedConversationIdsRef.current.has(id)) return;
+          scheduleConversationDraftSave(id, draftsByConversationRef.current.get(id) ?? "");
+        });
         return;
       }
       restoreComposerDraftLocally(id, unsentText, attachments);
@@ -9875,6 +9880,9 @@ function App() {
         ...queueArgs,
         ...(queueConversationId && queueConversationId !== startingConversationId
           ? { heldQueueConversationId: queueConversationId } : {}),
+        // The goal, a handoff, the review card and the queue of a saved message keep their own copy.
+        ...(handoff || options.origin === "goal" || options.waitForDelivery || queuedAdmission?.durable ? {}
+          : { unsentDraft: (!options.outcome && unsentText) || trimmedText }),
         conversationId: firstSubscriptionId ?? startingConversationId,
         ...(chatDispatch ? { dispatchId: chatDispatch.id } : {}),
         text: trimmedText,
@@ -9939,6 +9947,8 @@ function App() {
         if (options.outcome) options.outcome.accepted = true;
         // Release the reservation before the finally block drains the next item.
         queuedAdmission?.accept();
+      } else if (startingConversationId) {
+        returnUnsentMessage(startingConversationId);
       }
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
@@ -10006,7 +10016,10 @@ function App() {
         responseConversationId ??
         pendingNewTurn?.conversationId ??
         startingConversationId;
-      const message = rejection?.message ?? errorMessage(error);
+      const takeBackError = takeBackFailure(error);
+      const message = rejection?.message ?? (takeBackError === null ? errorMessage(error)
+        : t("The agent did not get the message. Halv could not remove it from the conversation: {error}", { error: takeBackError }));
+      if (takeBackError !== null) holdQueueBehindUnsent(requestConversationId);
       if (opensTerminalForSend) {
         updateTerminalOpening(
           responseConversationId ??
@@ -10102,8 +10115,7 @@ function App() {
       let busyRetry: WorkspaceBusyRetryRequest | null = null;
       if (
         chatErrorVisit === currentChatVisit() &&
-        !failedTurnState?.cancelAndRevertTurn &&
-        !failedTurnState?.cancelRequested &&
+        (takeBackError !== null || (!failedTurnState?.cancelAndRevertTurn && !failedTurnState?.cancelRequested)) &&
         turnIsVisible(requestConversationId) &&
         (!requestConversationId ||
           !deletedConversationIdsRef.current.has(requestConversationId))

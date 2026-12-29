@@ -190,6 +190,27 @@ for (const { conversation, place } of [
   });
 }
 
+test("a stopped message that storage cannot give back shows the error", async ({ page }) => {
+  const text = "Stop before the CLI has this message";
+  await openChat(page);
+  const turn = await holdTurn(page, false);
+  await page.evaluate(() => Reflect.set(window, "__harnessStopBeforePrompt", "storageFails"));
+  await composer(page).fill(text);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(() => turn.evaluate((state) => state.sent)).toEqual([text]);
+  await page.getByRole("button", { name: "Stop response" }).first().click();
+
+  const error = page.getByText(
+    "The agent did not get the message. Halv could not remove it from the conversation: database is locked",
+  );
+  await expect(error).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(error).toBeVisible();
+  await expect(composer(page)).toHaveValue(text);
+  await expect(page.locator(".markdown-body-user").filter({ hasText: text })).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("take-back-failed.png") });
+});
+
 test("a Stop before the CLI has the message keeps the text typed after Send", async ({ page }) => {
   await openChat(page);
   const turn = await holdTurn(page, false);

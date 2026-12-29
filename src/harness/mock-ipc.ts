@@ -540,6 +540,7 @@ type ActiveStream = {
   // As in Rust, a handoff holds its conversation until the stream ends.
   handoff?: PendingHandoff;
   handoffFinished?: boolean;
+  unsentDraft?: string | null;
   resolve: (response: ChatSendResponse) => void;
   reject: (reason: unknown) => void;
   revertibleFiles: number;
@@ -4597,6 +4598,7 @@ export class FixtureTransport implements Transport {
         snapshotTurnDiffs,
         persistHandoff,
         handoff: isHandoff ? { attemptId: crypto.randomUUID(), requestId, text: stringArg(args, "text") } : undefined,
+        unsentDraft: nullableStringArg(args, "unsentDraft"),
         resolve,
         reject,
         revertibleFiles: 0,
@@ -5126,12 +5128,21 @@ export class FixtureTransport implements Transport {
     if (revert) {
       this.state.turnDiffs[conversationId] = clone(task.snapshotTurnDiffs);
     }
-    if (!revert && (window as HarnessChatStreamWindow).__harnessStopBeforePrompt) {
+    const stopBeforePrompt = (window as HarnessChatStreamWindow).__harnessStopBeforePrompt;
+    if (!revert && stopBeforePrompt) {
       // Mirrors Rust `take_back_message`: the CLI did not get the prompt.
+      if (stopBeforePrompt === "storageFails") {
+        void this.emitChatDelta({ conversationId, kind: "done" });
+        task.reject({ code: "takeBackFailed", message: "database is locked" });
+        return 0;
+      }
       this.state.messages[conversationId]?.pop();
       syncConversationSummary(this.state, conversationId);
       const conversation = this.requireConversation(conversationId);
       conversation.draftOnly = conversation.messageCount === 0;
+      if (task.unsentDraft) {
+        conversation.draft = [...new Set([task.unsentDraft, conversation.draft])].filter(Boolean).join("\n\n");
+      }
       void this.emitChatDelta({ conversationId, kind: "done" });
       task.resolve({ conversationId, assistantMessage: "", promptNotDelivered: true });
       return 0;
@@ -5995,7 +6006,7 @@ function clonePullRequest(pullRequest: PullRequestStatus): PullRequestStatus {
 type HarnessChatStreamWindow = typeof window & {
   __harnessHoldLiveHandoff?: boolean;
   __harnessHoldOrdinaryChat?: boolean;
-  __harnessStopBeforePrompt?: boolean;
+  __harnessStopBeforePrompt?: boolean | "storageFails";
   __harnessChatStreamFailures?: Array<HarnessChatStreamFailure | null>;
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
   __harnessStreamTurnDiff?: string | null;

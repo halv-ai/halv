@@ -285,6 +285,8 @@ export type ChatSendArgs = {
   heldQueueId?: string;
   /** The conversation that holds the queued message, if it is not the one that sends it. */
   heldQueueConversationId?: string;
+  /** The draft that storage saves if Stop ends the turn before the CLI has the prompt. */
+  unsentDraft?: string;
   conversationId: string | null;
   text: string;
   model: string;

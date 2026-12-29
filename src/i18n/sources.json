@@ -1956,6 +1956,7 @@
   "The Headroom proxy failed to start or stopped",
   "The agent and how you signed in (app, API key, or CLI)",
   "The agent could not restore the previous context after restart. Your chat history is still here.",
+  "The agent did not get the message. Halv could not remove it from the conversation: {error}",
   "The agent is waiting for your answer in its terminal. Answer it there before you send review feedback.",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.",
   "The agent ran on {models}, not on the routed model.",

@@ -15,7 +15,7 @@ import {
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
-import { holdForSend } from "../src/sendReceipt.ts";
+import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
   IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
@@ -59,7 +59,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const held = new Set<string | null>();
   const heldQueueStateRef = { current: { ...emptyHeldQueueState, held: new Set<string>() } };
 
-  const calls: Array<{ heldQueueId?: string; heldQueueConversationId?: string; workspaceId?: string | null; text: string; conversationId: string | null; result: ReturnType<typeof deferred<ChatResult>> }> = [];
+  const calls: Array<{ unsentDraft?: string; heldQueueId?: string; heldQueueConversationId?: string; workspaceId?: string | null; text: string; conversationId: string | null; result: ReturnType<typeof deferred<ChatResult>> }> = [];
   const dispatches = new Map<string, ReturnType<typeof createChatDispatch>>();
   const cancelled = new Set<string>();
   const remoteStops: string[] = [];
@@ -70,7 +70,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     getMessages: ({ conversationId }: { conversationId: string }) => Promise.resolve(transcripts.get(conversationId) ?? []),
     setConversationAgentBackend: (route: { conversationId: string; agentBackend: string | null; agentSessionModel: string | null }) =>
       Promise.resolve({ ...route, id: route.conversationId }),
-    setConversationDraft: ({ draft }: { draft: string }) => {
+    setConversationDraft: ({ draft }: { conversationId: string; draft: string }): Promise<object | null> => {
       return Promise.resolve(database?.({ draft }) ?? null);
     },
     createConversationDraft({ conversationId, draft }: { conversationId: string; draft: string }) {
@@ -124,19 +124,19 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     messages: [], setDraftState: noOp, setDraftAttachmentsState: noOp,
     draftAttachmentsByConversationRef: { current: new Map() }, draftAttachmentsRef: { current: [] },
     composerDraftOwnerRef: { current: null },
-    NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
+    NEW_THREAD, GOAL_KICKOFF_TEXT: "Start working toward the goal.", queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     draftsByConversationRef: { current: composerDrafts },
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
     restoreComposerDraftLocally: (_id: string, _text: string) => {}, scheduleConversationDraftSave: noOp,
     setReferenceIds: noOp as (change: string[] | ((current: string[]) => string[])) => void,
     persistConversationDraft: (_id: string, _text: string) => Promise.resolve(null), setComposerFocusSignal: noOp,
     queuedMessageId: () => database ? crypto.randomUUID() : `queued-${++queuedIds}`,
-    createQueuedAdmission, holdForSend, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
+    createQueuedAdmission, holdForSend, takeBackFailure, heldQueueWriter, sendingHeldRef: { current: new Set<string>() },
     markFailedHead, parseHeldQueue, queuedMessageIsSaved, restoredQueueAppends, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
     setHeldQueueConversationIds: noOp, createChatDispatch,
-    ipc: { storage, chat: { send({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
+    ipc: { storage, chat: { send({ conversationId, text, unsentDraft, heldQueueId, heldQueueConversationId, workspaceId }: Omit<typeof calls[number], "result">) {
       const result = deferred<ChatResult>();
-      calls.push({ conversationId, text, heldQueueId, heldQueueConversationId, workspaceId, result });
+      calls.push({ conversationId, text, unsentDraft, heldQueueId, heldQueueConversationId, workspaceId, result });
       return result.promise;
     } }, workspace: { bindConversation: () => Promise.resolve() } },
     workspaceBusy: false, setWorkspaceBusy: noOp, removeDraftConversation: noOp as (id: string) => void,
@@ -219,7 +219,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     featureFlagStore: { getSnapshot: () => flags }, autoContinueSetting: { getSnapshot: () => ({ enabled: true }) },
     walletStore: { getSnapshot: () => ({ state: null }) }, usageLimitMemory: { isLimited: () => true },
     automaticTargets: (): object[] => [], handoffLaunch: (): object | null => null, SYSTEM_ACCOUNT_ID: "system",
-    t: (text: string) => text,
+    t: (text: string, params: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (slot, name: string) => params[name] ?? slot),
     agentTerminalMode: () => "terminal_embedded", agentTerminalAppStore: { getSnapshot: () => "built-in" },
     probeForGhostty: () => null, connectGateProbe: null, effectivePolicy: () => "read_only",
     composerProject: { id: 1 }, projects: [{ id: 1 }],
@@ -1086,6 +1086,25 @@ test("a background retry that storage refuses is not queued when the draft has i
   assert.deepEqual(app.workspaceErrors, [`${RETRY_REFUSED} Error: storage refused the message`]);
 });
 
+test("a background retry that Stop ends before the CLI has it goes back to its first conversation", async (t) => {
+  const { app, flush, drafts, queued, saved, retry } = await leftRetry(t, { typed: "NEWER" });
+  const cleared: string[] = [];
+  app.storage.setConversationDraft = ({ conversationId }) => { cleared.push(conversationId); return Promise.resolve(null); };
+  await retry();
+  assert.equal(app.calls[1].unsentDraft, "FIRST");
+  const rows = app.scope.conversationsRef.current;
+  app.storage.listConversations = () => Promise.resolve([
+    ...rows, { id: "w", workspaceId: "worktree", draftOnly: true, draft: app.calls[1].unsentDraft },
+  ]);
+  app.calls[1].result.resolve({ conversationId: "w", promptNotDelivered: true });
+  await flush();
+  assert.equal(drafts.get("a"), "NEWER");
+  assert.deepEqual(queued(), ["FIRST"]);
+  assert.deepEqual(await saved(), ["FIRST"]);
+  assert.deepEqual(cleared, ["w"], "the message is not also a draft in the worktree");
+  assert.deepEqual(app.workspaceErrors, [RETRY_REFUSED]);
+});
+
 for (const change of ["text", "picture"] as const) {
   test(`a background retry that storage refuses is queued after the user removes the ${change} from the draft`, async (t) => {
     const { app, flush, drafts, draftAttachments, queued, retry } = await leftRetry(t, { attachments: [PICTURE] });
@@ -1416,6 +1435,126 @@ test("Stop after the CLI has the message leaves the composer empty and sends the
   await flush();
   assert.equal(composer().text, "");
   assert.deepEqual(app.calls.map((call) => call.text), ["FIRST", "TAIL"]);
+});
+
+const TAKE_BACK_FAILED = "The agent did not get the message. Halv could not remove it from the conversation: database is locked";
+const takeBackFailed = { code: "takeBackFailed", message: "database is locked" };
+
+for (const messageCount of [0, 2]) {
+  test(`a stopped message that storage cannot give back shows why: ${messageCount ? "an ongoing" : "a new"} conversation`, async (t) => {
+    const { app, handlers, send, composer, queued, flush } = stoppedChat(t, messageCount, ordinary("TAIL"));
+    void send("FIRST");
+    await setImmediate();
+    app.transcripts.set("a", [{ role: "user", content: "FIRST", createdAt: new Date().toISOString() }]);
+    await handlers.handleCancel();
+    app.calls[0].result.reject(takeBackFailed);
+    await flush();
+    assert.deepEqual(app.notices.filter(Boolean), [TAKE_BACK_FAILED]);
+    assert.equal(composer().text, messageCount ? "FIRST" : "", "the text is in the history of a new conversation");
+    // TAIL would go out before the message that the user stopped, and hide the error.
+    assert.deepEqual(app.calls.map((call) => call.text), ["FIRST"]);
+    assert.deepEqual(queued(), ["TAIL"]);
+    assert.equal(app.heldQueues.has("a"), true);
+  });
+}
+
+test("a stopped queued message that storage cannot give back shows why and stays only in the history", async (t) => {
+  const { app, handlers, drafts, queued, commit, flush } = stoppedChat(t, 2, ordinary("NEXT", "TAIL"));
+  drafts.set("a", "");
+  handlers.setQueueHeld("a", true);
+  handlers.setQueueHeld("a", false);
+  handlers.dispatchNextQueuedMessage("a");
+  await flush();
+  await commit(0);
+  await handlers.handleCancel();
+  app.calls[0].result.reject(takeBackFailed);
+  await flush();
+  assert.deepEqual(app.notices.filter(Boolean), [TAKE_BACK_FAILED]);
+  assert.deepEqual(app.calls.map((call) => call.text), ["NEXT"]);
+  assert.deepEqual(queued(), ["TAIL"]);
+});
+
+test("an ordinary failure after Stop stays silent", async (t) => {
+  const { app, handlers, send, flush } = stoppedChat(t, 2);
+  void send("FIRST");
+  await setImmediate();
+  await handlers.handleCancel();
+  app.calls[0].result.reject("Chat request cancelled");
+  await flush();
+  assert.deepEqual(app.notices.filter(Boolean), []);
+});
+
+test("a send gives storage the draft to save, unless another place keeps the message", async (t) => {
+  const { app, handlers, drafts, send, flush } = stoppedChat(t, 2, ordinary("NEXT"));
+  void send("  FIRST  ");
+  await setImmediate();
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await flush();
+  app.calls[1].result.resolve({ conversationId: "a" });
+  await flush();
+  // A message of references alone has no text in the composer.
+  drafts.set("a", "");
+  void handlers.sendMessage("QUOTE", "a", { clearComposerDraft: true, referenceIds: ["reference"] });
+  await flush();
+  app.calls[2].result.resolve({ conversationId: "a" });
+  await flush();
+  for (const [index, options] of [{ origin: "goal" }, { waitForDelivery: true }].entries()) {
+    void handlers.sendMessage("OWN COPY", "a", options);
+    await flush();
+    app.calls[3 + index].result.resolve({ conversationId: "a" });
+    await flush();
+  }
+  assert.deepEqual(app.calls.map((call) => [call.text, call.unsentDraft]), [
+    ["FIRST", "  FIRST  "], ["NEXT", undefined], ["QUOTE", "QUOTE"], ["OWN COPY", undefined], ["OWN COPY", undefined],
+  ]);
+});
+
+test("the queue gets a stopped message at once, and then the draft keeps only the newer text", async (t) => {
+  const { app, drafts, saved, flush } = stoppedChat(t, 2);
+  const scheduled: string[] = [];
+  Object.assign(app.scope, {
+    isSessionBackend: () => true,
+    agentTerminalMode: () => "gui",
+    // The session list does not answer during the test.
+    agentSessionStore: { refreshSessions: () => deferred<void>().promise },
+    scheduleConversationDraftSave: (_id: string, text: string) => { scheduled.push(text); },
+  });
+  const handlers = app.rebuild();
+  drafts.set("a", "FIRST");
+  void handlers.sendMessage("FIRST", "a", { clearComposerDraft: true });
+  await flush();
+  drafts.set("a", "TYPED");
+  await handlers.handleCancel();
+  app.calls[0].result.resolve({ conversationId: "a", promptNotDelivered: true });
+  await flush();
+  assert.deepEqual(await saved(), ["FIRST"]);
+  assert.deepEqual(scheduled, ["TYPED"]);
+});
+
+for (const options of [{ origin: "goal" }, { waitForDelivery: true }]) {
+  test(`Stop before the CLI has a message with its own copy does not send the queue: ${Object.keys(options)[0]}`, async (t) => {
+    const { app, handlers, stop, queued, flush } = stoppedChat(t, 2, ordinary("TAIL"));
+    void handlers.sendMessage("OWN COPY", "a", options);
+    await flush();
+    await stop("backend");
+    assert.deepEqual(app.calls.map((call) => call.text), ["OWN COPY"]);
+    assert.deepEqual(queued(), ["TAIL"]);
+  });
+}
+
+test("a queued goal message that did not reach the CLI stays in its queue", async (t) => {
+  const { app, handlers, drafts, stop, queued, saved, flush } = stoppedChat(t, 2, [
+    { ...ordinary("NEXT")[0], origin: "goal" }, ...ordinary("TAIL"),
+  ]);
+  drafts.set("a", "");
+  handlers.setQueueHeld("a", true);
+  handlers.setQueueHeld("a", false);
+  handlers.dispatchNextQueuedMessage("a");
+  await flush();
+  await stop("backend");
+  assert.deepEqual(app.calls.map((call) => call.heldQueueId), ["NEXT"]);
+  assert.deepEqual(queued(), ["NEXT", "TAIL"]);
+  assert.deepEqual(await saved(), ["NEXT", "TAIL"]);
 });
 
 type StorageState = { draft: string; draftRevision: number; drafts: Record<string, string>; rows: { conversationId: string; queue: string }[] };

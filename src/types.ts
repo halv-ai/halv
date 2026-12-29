@@ -1453,7 +1453,10 @@ export type ChatSendResponse = {
   skippedMentions?: string[];
   serviceTier?: string;
   fastModeFallback?: boolean;
-  /** Stop ended the turn before the CLI had the prompt. Storage does not have the message. */
+  /**
+   * Stop ended the turn before the CLI had the prompt. After a send, storage gave the message back.
+   * After a Retry, the message stays in the history.
+   */
   promptNotDelivered?: boolean;
 };
 
