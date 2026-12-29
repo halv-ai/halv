@@ -2743,5 +2743,7 @@
   "Failed turns": "Mislukte beurten",
   "An agent's turn ended with an error.": "De beurt van een agent is met een fout geëindigd.",
   "Halv could not load the phone notifications.": "Halv kon de telefoonmeldingen niet laden.",
-  "Halv could not save the phone notifications: {error}": "Halv kon de telefoonmeldingen niet opslaan: {error}"
+  "Halv could not save the phone notifications: {error}": "Halv kon de telefoonmeldingen niet opslaan: {error}",
+  "Sends when the agent finishes its turn in the terminal.": "Wordt verzonden wanneer de agent zijn beurt in de terminal afrondt.",
+  "Send queue": "Wachtrij verzenden"
 }

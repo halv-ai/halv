@@ -2743,5 +2743,7 @@
   "Failed turns": "실패한 턴",
   "An agent's turn ended with an error.": "에이전트의 턴이 오류로 종료되었습니다.",
   "Halv could not load the phone notifications.": "Halv가 휴대폰 알림 설정을 불러오지 못했습니다.",
-  "Halv could not save the phone notifications: {error}": "Halv가 휴대폰 알림 설정을 저장하지 못했습니다: {error}"
+  "Halv could not save the phone notifications: {error}": "Halv가 휴대폰 알림 설정을 저장하지 못했습니다: {error}",
+  "Sends when the agent finishes its turn in the terminal.": "터미널에서 에이전트의 턴이 끝나면 전송됩니다.",
+  "Send queue": "대기열 보내기"
 }

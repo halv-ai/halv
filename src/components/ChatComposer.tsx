@@ -169,6 +169,8 @@ type ChatComposerProps = {
   onWorkflowModeChange: (mode: WorkflowMode) => Promise<void>;
   onSteer: (text: string, mentions?: string[]) => Promise<void>;
   onEditQueued: (id: string) => void;
+  /** Sends a queue that waits for the user. Without it, only a new message does. */
+  onSendQueue?: () => void;
   onRemoveQueued: (id: string) => void;
   onSend: (mentions?: string[], attachments?: ImageAttachment[]) => void;
   onCancel: () => void;
@@ -345,6 +347,8 @@ function queueNoteLabel(wait: QueueWait | null, t: Translate) {
       return t("The first message did not send. The queue waits until you send again.");
     case "held":
       return t("The queue waits until you send again.");
+    case "terminal":
+      return t("Sends when the agent finishes its turn in the terminal.");
     case null:
       return t("Sends after the current response. Press Esc to stop and continue with the next item.");
   }
@@ -521,6 +525,7 @@ export function ChatComposer({
   onWorkflowModeChange,
   onSteer,
   onEditQueued,
+  onSendQueue,
   onRemoveQueued,
   onSend,
   onCancel,
@@ -1962,8 +1967,17 @@ export function ChatComposer({
                 </div>
               ))}
             </div>
-            <div className="px-1 text-meta text-content-muted">
-              {queueNoteLabel(queueWait, t)}
+            <div className="flex items-center gap-2 px-1 text-meta text-content-muted">
+              <span>{queueNoteLabel(queueWait, t)}</span>
+              {onSendQueue && (queueWait === "held" || queueWait === "first-failed") ? (
+                <button
+                  className="shrink-0 rounded-full px-1.5 font-semibold text-accent transition-colors duration-150 hover:bg-surface-panel"
+                  onClick={onSendQueue}
+                  type="button"
+                >
+                  {t("Send queue")}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

@@ -2743,5 +2743,7 @@
   "Failed turns": "Fehlgeschlagene Durchläufe",
   "An agent's turn ended with an error.": "Der Durchlauf eines Agenten ist mit einem Fehler beendet.",
   "Halv could not load the phone notifications.": "Halv konnte die Telefon-Mitteilungen nicht laden.",
-  "Halv could not save the phone notifications: {error}": "Halv konnte die Telefon-Mitteilungen nicht speichern: {error}"
+  "Halv could not save the phone notifications: {error}": "Halv konnte die Telefon-Mitteilungen nicht speichern: {error}",
+  "Sends when the agent finishes its turn in the terminal.": "Wird gesendet, wenn der Agent seinen Durchlauf im Terminal beendet.",
+  "Send queue": "Warteschlange senden"
 }

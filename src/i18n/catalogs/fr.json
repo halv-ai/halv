@@ -2743,5 +2743,7 @@
   "Failed turns": "Tours en échec",
   "An agent's turn ended with an error.": "Le tour d’un agent s’est terminé par une erreur.",
   "Halv could not load the phone notifications.": "Halv n’a pas pu charger les notifications du téléphone.",
-  "Halv could not save the phone notifications: {error}": "Halv n’a pas pu enregistrer les notifications du téléphone : {error}"
+  "Halv could not save the phone notifications: {error}": "Halv n’a pas pu enregistrer les notifications du téléphone : {error}",
+  "Sends when the agent finishes its turn in the terminal.": "Envoi lorsque l'agent termine son tour dans le terminal.",
+  "Send queue": "Envoyer la file"
 }

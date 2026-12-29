@@ -1,5 +1,6 @@
 import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
+import type { AgentStatusEntry } from "../../src/agentPaneStatus";
 import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc";
 import type { ConversationSummary } from "../../src/types";
 
@@ -432,6 +433,65 @@ test("a message waits under its terminal when the agent exits while another conv
   await expect(page.getByText("Check the release notes").filter({ visible: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toBeVisible();
   await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(1);
+});
+
+/** Reports the turn of an agent, as its hooks do. */
+async function reportTurn(page: Page, sessionId: string, status: AgentStatusEntry["status"], turnSeq: number) {
+  await page.evaluate((entry) => {
+    (window as Window & { __harnessSetAgentStatus?: (entry: AgentStatusEntry) => void }).__harnessSetAgentStatus!(entry);
+  }, { sessionId, status, turnSeq, source: "hook", updatedAt: Date.now(), unread: false, waitSeq: 0 } satisfies AgentStatusEntry);
+}
+
+test("queued messages stay in view under the terminal and go out one turn at a time", async ({ page }) => {
+  const ended = await sendToSilentAgent(page, "Check the release notes");
+  await openConversation(page, "Streaming markdown polish");
+  await exitAgent(page, ended);
+  await expect.poll(() => page.evaluate(async (path) => {
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    return (await ipc.storage.listHeldQueues()).map((item) => item.queue).join();
+  }, "/src/ipc.ts")).toContain("Check the release notes");
+  await page.evaluate(async (path) => {
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const { attach, write } = ipc.terminal;
+    const sent: string[] = [];
+    Reflect.set(window, "__sent", sent);
+    ipc.terminal.attach = async (args) => ({ ...await attach(args), sequence: 1, scrollback: "Ready" });
+    ipc.terminal.write = (args) => {
+      if (args.data !== "\r") sent.push(args.data);
+      return write(args);
+    };
+  }, "/src/ipc.ts");
+  // The conversation opens again with a new terminal, which takes the queue.
+  await openConversation(page, "Audit agent refactor");
+  const pane = page.locator(`.terminal-pane:not([data-terminal-session-id="${ended}"])`);
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  const agent = (await pane.getAttribute("data-terminal-session-id"))!;
+  const sent = () => page.evaluate(() => Reflect.get(window, "__sent") as string[]);
+  const queued = page.getByRole("button", { name: "Edit queued message", exact: true });
+  const waits = page.getByText("Sends when the agent finishes its turn in the terminal.", { exact: true });
+  const sendQueue = page.getByRole("button", { name: "Send queue", exact: true });
+
+  for (const text of ["Write the changelog", "Tag the release"]) {
+    await composerField(page).fill(text);
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+  }
+  await expect.poll(sent).toEqual(["Check the release notes"]);
+  await reportTurn(page, agent, "working", 1);
+  await expect(queued).toHaveCount(2);
+  await expect(waits).toBeVisible();
+  await expect(sendQueue).toHaveCount(0);
+
+  await reportTurn(page, agent, "done", 1);
+  await expect.poll(sent).toEqual(["Check the release notes", "Write the changelog"]);
+  await expect(queued).toHaveCount(1);
+  await reportTurn(page, agent, "working", 2);
+  await reportTurn(page, agent, "interrupted", 2);
+  await expect(page.getByText("The queue waits until you send again.", { exact: true })).toBeVisible();
+  expect(await sent()).toHaveLength(2);
+
+  await sendQueue.click();
+  await expect.poll(sent).toEqual(["Check the release notes", "Write the changelog", "Tag the release"]);
+  await expect(composerField(page)).toHaveCount(0);
 });
 
 const RETURNED = "Check the release notes";

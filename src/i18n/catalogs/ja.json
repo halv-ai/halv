@@ -2743,5 +2743,7 @@
   "Failed turns": "失敗したターン",
   "An agent's turn ended with an error.": "エージェントのターンがエラーで終了しました。",
   "Halv could not load the phone notifications.": "Halv はスマートフォンへの通知設定を読み込めませんでした。",
-  "Halv could not save the phone notifications: {error}": "Halv はスマートフォンへの通知設定を保存できませんでした: {error}"
+  "Halv could not save the phone notifications: {error}": "Halv はスマートフォンへの通知設定を保存できませんでした: {error}",
+  "Sends when the agent finishes its turn in the terminal.": "ターミナルでエージェントのターンが終わると送信されます。",
+  "Send queue": "キューを送信"
 }
