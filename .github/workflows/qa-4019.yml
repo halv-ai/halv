@@ -1,0 +1,56 @@
+name: QA process identity test on macOS
+on:
+  push:
+    branches: ["qa/4019-*"]
+permissions:
+  contents: read
+concurrency:
+  group: qa-4019-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: macos-15-intel
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: node scripts/fetch-rtk.mjs
+      - run: node scripts/fetch-crux.mjs
+      - run: node scripts/build-supervisor.mjs
+      - name: Build both versions
+        env:
+          BASE: bd6c870fd410d24318e0557cb87fb2d449185aee
+        run: |
+          file=src-tauri/src/exec/process_tree.rs
+          bins="$RUNNER_TEMP/bins"; mkdir -p "$bins"
+          cp "$file" "$RUNNER_TEMP/after.rs"
+          git fetch -q --depth 1 origin "$BASE"
+          git show "$BASE:$file" > "$RUNNER_TEMP/before.rs"
+          diff "$RUNNER_TEMP/before.rs" "$RUNNER_TEMP/after.rs" || true
+          for version in before after; do
+            cp "$RUNNER_TEMP/$version.rs" "$file"
+            python3 .github/qa-4019/hook.py "$file"
+            (cd src-tauri && cargo test --locked --lib --no-run --message-format=json) > "$RUNNER_TEMP/build.json"
+            binary=$(python3 -c '
+          import json, sys
+          found = [m["executable"] for m in map(json.loads, open(sys.argv[1])) if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "halv_lib"]
+          assert len(found) == 1, found
+          print(found[0])' "$RUNNER_TEMP/build.json")
+            cp "$binary" "$bins/$version"
+          done
+          shasum "$bins"/*
+      - name: Measure
+        working-directory: src-tauri
+        run: python3 ../.github/qa-4019/measure.py "$RUNNER_TEMP/bins/before" "$RUNNER_TEMP/bins/after"
