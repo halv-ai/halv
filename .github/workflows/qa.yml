@@ -1,0 +1,58 @@
+name: QA of the input typed during a first reply
+
+# Temporary workflow. It has read access only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/typing-hides-new-conversation]
+permissions:
+  contents: read
+jobs:
+  specs:
+    name: ${{ matrix.source }} ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [before, head]
+        part: [route, composer]
+        include:
+          - { source: head, part: drafts-1 }
+          - { source: head, part: drafts-2 }
+          - { source: head, part: drafts-3 }
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Use the source of the previous head
+        if: matrix.source == 'before'
+        run: |
+          git fetch -q --depth=1 origin 090cba6686940ccb02d3f0ffee5bdb49329760a6
+          git checkout -q 090cba6686940ccb02d3f0ffee5bdb49329760a6 -- src/App.tsx src/conversationTurnStore.ts src/draftStash.ts
+      - name: Run the specs
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = route ]; then
+            pnpm exec playwright test tests/visual/agent-auto-continue.visual.spec.ts -g "first subscription route" --retries=0
+          elif [ "${PART#drafts-}" != "$PART" ]; then
+            pnpm exec playwright test $(grep -lE "draft" tests/visual/*.spec.ts | grep -vE "agent-auto-continue|composer-queue-project") --retries=0 --ignore-snapshots --shard="${PART#drafts-}/3"
+          else
+            pnpm exec playwright test tests/visual/composer-queue-project.visual.spec.ts --retries=0
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.source }}-${{ matrix.part }}
+          path: test-results/playwright
+          retention-days: 7
