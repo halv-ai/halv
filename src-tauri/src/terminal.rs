@@ -30,9 +30,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use tauri::Manager;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(any(windows, test))]
 mod cursor_request;
@@ -902,6 +900,9 @@ pub struct TerminalManager {
     /// in the app data folder before each isolated open.
     #[cfg(unix)]
     unconfirmed_opens: Arc<UnconfirmedOpenJournal>,
+    /// Plain opens run on blocking threads. One at a time counts the running
+    /// terminals and starts its own, so two opens never pass the limit.
+    plain_open: Arc<Mutex<()>>,
     // Set when the app quits. A late continuation shell must not start a
     // supervisor during the quit.
     stopping: Arc<AtomicBool>,
@@ -1481,6 +1482,8 @@ impl TerminalManager {
         self.list()
             .into_iter()
             .filter(|row| self.can_publish(row, storage))
+            // The check can wait for the database. Report the state after it.
+            .filter_map(|row| self.session(&row.id).ok())
             .collect()
     }
 
@@ -2544,12 +2547,22 @@ impl TerminalManager {
     }
 }
 
+/// Runs the body of a command that can wait for the database or for the
+/// supervisor. A synchronous command runs on the app main thread, so the same
+/// wait there freezes the window.
+async fn on_blocking_thread<T: Send + 'static>(
+    action: &str,
+    body: impl FnOnce() -> TerminalResult<T> + Send + 'static,
+) -> TerminalResult<T> {
+    tauri::async_runtime::spawn_blocking(body)
+        .await
+        .map_err(|error| format!("failed to {action}: {error}"))?
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn terminal_open(
+pub async fn terminal_open(
     app: AppHandle,
-    manager: tauri::State<'_, TerminalManager>,
-    storage: tauri::State<'_, Storage>,
     project_id: i64,
     workspace_id: Option<String>,
     conversation_id: Option<String>,
@@ -2558,6 +2571,34 @@ pub fn terminal_open(
     rows: u16,
     execution_profile: Option<String>,
 ) -> TerminalResult<TerminalSession> {
+    on_blocking_thread("open the terminal", move || {
+        open_project_terminal(
+            app,
+            project_id,
+            workspace_id,
+            conversation_id,
+            shell_tab_id,
+            cols,
+            rows,
+            execution_profile,
+        )
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_project_terminal(
+    app: AppHandle,
+    project_id: i64,
+    workspace_id: Option<String>,
+    conversation_id: Option<String>,
+    shell_tab_id: Option<String>,
+    cols: u16,
+    rows: u16,
+    execution_profile: Option<String>,
+) -> TerminalResult<TerminalSession> {
+    let manager = app.state::<TerminalManager>().inner().clone();
+    let storage = app.state::<Storage>();
     let execution_profile = execution_profile.as_deref().unwrap_or("full_access").trim();
     if execution_profile != "full_access" {
         return Err(
@@ -2591,9 +2632,9 @@ pub fn terminal_open(
         projects::validate_registered_project(&project)?
     };
 
-    spawn_terminal(
-        app,
-        manager.inner(),
+    spawn_plain_terminal(
+        app.clone(),
+        &manager,
         TerminalSpawnRequest {
             id: None,
             project_id: Some(project_id),
@@ -2804,6 +2845,18 @@ pub(crate) fn continue_with_shell(
         }
     }
     Ok(session)
+}
+
+fn spawn_plain_terminal(
+    app: AppHandle,
+    manager: &TerminalManager,
+    request: TerminalSpawnRequest,
+) -> TerminalResult<TerminalSession> {
+    let _one_at_a_time = manager
+        .plain_open
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    spawn_terminal(app, manager, request)
 }
 
 pub(crate) fn spawn_terminal(
@@ -4201,11 +4254,19 @@ pub(crate) fn terminal_restore_shell(
 }
 
 #[tauri::command]
-pub(crate) fn terminal_list(
-    manager: tauri::State<'_, TerminalManager>,
-    storage: tauri::State<'_, Storage>,
+pub(crate) async fn terminal_list(
+    app: AppHandle,
     restore: Option<TerminalRestoreRequest>,
 ) -> TerminalResult<TerminalList> {
+    on_blocking_thread("list the terminals", move || list_terminals(&app, restore)).await
+}
+
+fn list_terminals(
+    app: &AppHandle,
+    restore: Option<TerminalRestoreRequest>,
+) -> TerminalResult<TerminalList> {
+    let manager = app.state::<TerminalManager>();
+    let storage = app.state::<Storage>();
     if let Some(restore) = restore {
         if restore.scope.trim().is_empty() {
             return Err("terminal restore scope cannot be empty".to_string());
@@ -4549,7 +4610,7 @@ pub fn terminal_supervisor_restart(
 /// Opens a plain shell next to any pane: a live session of any kind, or a
 /// restored pane that `scope` saved.
 #[tauri::command]
-pub(crate) fn terminal_open_shell(
+pub(crate) async fn terminal_open_shell(
     app: AppHandle,
     manager: tauri::State<'_, TerminalManager>,
     session_id: String,
@@ -4557,12 +4618,12 @@ pub(crate) fn terminal_open_shell(
     cols: u16,
     rows: u16,
 ) -> TerminalResult<TerminalSession> {
-    let source = shell_source_for(manager.inner(), &session_id, scope.as_deref())?;
-    spawn_terminal(
-        app,
-        manager.inner(),
-        plain_shell_request(source, cols, rows),
-    )
+    let manager = manager.inner().clone();
+    on_blocking_thread("open the shell", move || {
+        let source = shell_source_for(&manager, &session_id, scope.as_deref())?;
+        spawn_plain_terminal(app, &manager, plain_shell_request(source, cols, rows))
+    })
+    .await
 }
 
 /// "Open shell here" on an ended agent pane. The automatic path after a

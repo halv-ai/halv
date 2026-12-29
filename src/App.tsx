@@ -2945,7 +2945,21 @@ function App() {
 
   // The first shell of a new shell tab, and the command that a Run action
   // types into it. The panel opens the shell when it mounts.
-  const firstShellRequestsRef = useRef(new Map<TabKey, { input: string | null }>());
+  const firstShellRequestsRef = useRef(
+    new Map<TabKey, { input: string | null; saved: boolean }>(),
+  );
+  // A refused save takes the new tab away. A close drops the request first.
+  useEffect(() => {
+    const { rows } = workspaceTabsSnapshot.tabs;
+    for (const [key, request] of firstShellRequestsRef.current) {
+      if (key in rows) {
+        request.saved ||= workspaceTabsStore.isSaved(key);
+        continue;
+      }
+      firstShellRequestsRef.current.delete(key);
+      if (!request.saved) setTabCloseError(t("The terminal tab could not open."));
+    }
+  }, [t, workspaceTabsSnapshot]);
 
   // Cmd+T, Ctrl+Shift+T and "+" > New Terminal: a shell tab after the
   // visible tab. A Run action names the tab and types its command.
@@ -2957,7 +2971,7 @@ function App() {
     if (nav.kind !== "workspace") return null;
     const key = shellTabKey(window.crypto.randomUUID());
     const view = visibleStrip();
-    firstShellRequestsRef.current.set(key, { input: options.input ?? null });
+    firstShellRequestsRef.current.set(key, { input: options.input ?? null, saved: false });
     const outcome = workspaceTabsStore.open({
       key,
       shellWorkspaceId: nav.workspaceId,
@@ -3409,8 +3423,8 @@ function App() {
           : { kind: "shell", key, workspaceId: home, title: row.customTitle, index },
       );
     }
-    workspaceTabsStore.close(key);
     firstShellRequestsRef.current.delete(key);
+    workspaceTabsStore.close(key);
     // A closed tab does not come back by itself (ADR 0020).
     if (parsed.kind === "conversation") rememberAdoption({ conversations: [parsed.id] });
     if (wasVisible) {
@@ -4703,10 +4717,17 @@ function App() {
       reportChatError(errorMessage(error));
     }
   }
+  const terminalListTicketRef = useRef({ sent: 0, shown: 0 });
   const refreshTerminalSessions = useCallback(async () => {
+    const tickets = terminalListTicketRef.current;
+    const ticket = ++tickets.sent;
     const sessions = await ipc.terminal.list();
     await resolvePanelLoginIds(sessions);
-    setTerminalSessions(sessions);
+    // Two lists can answer out of order. An older list never replaces a newer one.
+    if (ticket > tickets.shown) {
+      tickets.shown = ticket;
+      setTerminalSessions(sessions);
+    }
     return sessions;
   }, []);
   const updateTerminalPanelSessions = useCallback(
@@ -5513,7 +5534,8 @@ function App() {
     workspaceTabsSnapshot.tabs,
   ]);
   // The shell tab bodies that stay mounted: the visible one, every one with
-  // a running shell, and every one that closes now (retention v1).
+  // a running shell or with a first shell that did not open yet, and every
+  // one that closes now (retention v1).
   const tabBodyShells = useMemo(() => {
     if (!shellTabsOn) return [];
     const rows = Object.values(workspaceTabsSnapshot.tabs.rows).filter(
@@ -5525,7 +5547,10 @@ function App() {
         keys: rows.map((row) => row.key),
         visibleKey: navigationTabKey(navigation, workspaceTabsSnapshot),
         liveConversationIds: new Set(),
-        liveShellTabIds,
+        liveShellTabIds: new Set([
+          ...liveShellTabIds,
+          ...[...firstShellRequestsRef.current.keys()].flatMap((key) => parseTabKey(key)?.id ?? []),
+        ]),
         closingKeys: closingTabKeys,
       }),
     );
@@ -15311,6 +15336,7 @@ function App() {
                         projects={projects}
                         shellExitRules
                         shellTabId={shellTabId}
+                        shellTabSaved={workspaceTabsStore.isSaved(row.key)}
                         shortcutOverrides={shortcutOverrides}
                         visible={active}
                         workspaceId={row.shellWorkspaceId}

@@ -236,6 +236,10 @@ export function createWorkspaceTabsStore(options: {
       if (!pumping && queue.length === 0) return Promise.resolve();
       return new Promise((resolve) => idleWaiters.add(resolve));
     },
+    /** True when Rust stored the tab. A new tab shows before that. */
+    isSaved(key: TabKey): boolean {
+      return key in disk.rows;
+    },
 
     // Intents. Only explicit user actions call these.
     open(intent: Omit<OpenTabIntent, "now">) {

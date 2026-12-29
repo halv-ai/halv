@@ -218,6 +218,9 @@ type TerminalPanelProps = {
   /** A shell tab body (ADR 0010): the panel shows the shells of this shell
    *  tab only, and its new shells belong to it. */
   shellTabId?: string | null;
+  /** False until Rust stored the shell tab. Rust refuses a shell for a tab
+   *  that it does not know, so the first shell waits. */
+  shellTabSaved?: boolean;
   /** A new shell tab: the panel opens one shell when it finds no pane. */
   openShellOnMount?: boolean;
   /** The shell that `openShellOnMount` opened. */
@@ -555,6 +558,7 @@ export function TerminalPanel({
   claimScope = false,
   startingLabel = null,
   shellTabId = null,
+  shellTabSaved = true,
   openShellOnMount = false,
   onShellOpenedOnMount,
   shellExitRules = false,
@@ -1313,7 +1317,7 @@ export function TerminalPanel({
   // A new shell tab opens its first shell once, when the panel has read its
   // scope and found no pane. A reload of an empty tab shows "Open shell".
   const [firstShellKey, setFirstShellKey] = useState<string | null>(null);
-  const firstShellPending = openShellOnMount && firstShellKey !== storageKey;
+  const firstShellPending = openShellOnMount && shellTabSaved && firstShellKey !== storageKey;
   useEffect(() => {
     if (
       !firstShellPending ||
@@ -2089,8 +2093,29 @@ export function TerminalPanel({
         shellTabId,
       },
     );
+    return keepOpenedShell(session);
+  }
+
+  // The panel can close while Rust still opens the shell. The close did not
+  // see that shell, so it stops here.
+  async function keepOpenedShell(session: TerminalSession): Promise<TerminalSession | null> {
+    if (closingGuardRef.current) {
+      dismissedSessionIdsRef.current.add(session.id);
+      await stopSessionForTabClose(session);
+      return null;
+    }
     expectedTerminalSessionIds.add(session.id);
     return session;
+  }
+
+  function stopSessionForTabClose(session: TerminalSession) {
+    return stopTerminalSessionForTabClose(session, {
+      killAgent: (sessionId) => agentSessionStore.kill(sessionId),
+      closeTerminal: (sessionId) => ipc.terminal.close({ sessionId }),
+      forgetTerminal: (sessionId) => ipc.terminal.forget({ sessionId }),
+      forgetAgent: forgetAgentSession,
+      refreshAgentSessions: () => agentSessionStore.refreshSessions(),
+    });
   }
 
   async function openTerminal(): Promise<TerminalSession | null> {
@@ -2123,8 +2148,7 @@ export function TerminalPanel({
       cols: 100,
       rows: 24,
     });
-    expectedTerminalSessionIds.add(session.id);
-    return session;
+    return keepOpenedShell(session);
   }
 
   // The header "+" and the "New shell" command split the active pane to
@@ -3446,17 +3470,7 @@ export function TerminalPanel({
       for (const paneId of Object.keys(snapshot.paneSessionIds)) {
         autoResumeClaimedPaneIds.add(paneId);
       }
-      await Promise.all(
-        live.map((session) =>
-          stopTerminalSessionForTabClose(session, {
-            killAgent: (sessionId) => agentSessionStore.kill(sessionId),
-            closeTerminal: (sessionId) => ipc.terminal.close({ sessionId }),
-            forgetTerminal: (sessionId) => ipc.terminal.forget({ sessionId }),
-            forgetAgent: forgetAgentSession,
-            refreshAgentSessions: () => agentSessionStore.refreshSessions(),
-          }),
-        ),
-      );
+      await Promise.all(live.map(stopSessionForTabClose));
       writeStoredLayout(payload.scope, payload.layout);
       await ipc.terminal.restoreWrite(payload);
       lastRestoreWriteRef.current = JSON.stringify(payload);
@@ -3908,7 +3922,7 @@ export function TerminalPanel({
           // launcher of the empty state has no use there.
           signInSessionId ||
           (fill && refreshedKey !== storageKey) ||
-          (shellTabId && (opening || firstShellPending)) ||
+          (shellTabId && (opening || firstShellPending || !shellTabSaved)) ||
           (agentEntry &&
             ["starting", "running", "waiting_input"].includes(agentEntry.session.status)) ? (
           // A tab that starts its agent, or a tab body that still reads
