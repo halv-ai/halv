@@ -26,7 +26,9 @@ jobs:
       matrix:
         include:
           - build: head
-            sha: 9b9bcb01793c85423fd5c2bc8399f2e5f1158b8a
+            sha: f801e0d6b8de6da035fbe2e71ffb652129442d91
+          - build: main # the head before the fix, as the control
+            sha: e7e6347bc411a7c638a6eb19c83018e0bf95167b
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: pkg
@@ -111,11 +113,14 @@ jobs:
       matrix:
         build: [head]
         part: [first, fresh, leftover, panel, burst, noid busy other, reopen, account]
+        include:
+          - { build: main, part: noid }
+          - { build: main, part: account }
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr482-linux-${{ matrix.build == 'main' && 'c13a0392dbe1e0892cad7815030da098122b16c1' || '9b9bcb01793c85423fd5c2bc8399f2e5f1158b8a' }}
+          key: qa-pr482-linux-${{ matrix.build == 'main' && 'e7e6347bc411a7c638a6eb19c83018e0bf95167b' || 'f801e0d6b8de6da035fbe2e71ffb652129442d91' }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
