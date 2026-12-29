@@ -40,13 +40,11 @@ for delay in ("0", "2", "5", "20", "100"):
     for name, binary in (("before", before), ("after", after)):
         repeat("cleanup %s delay=%sms" % (name, delay), binary, CLEANUP, 20, {"QA_READ_DELAY_MS": delay})
 repeat("guard after delay=100ms", after, GUARD, 20, {"QA_READ_DELAY_MS": "100"})
-for hold in ("0", "0.5"):
-    for delay in ("2", "5", "10", "20", "40", "80", "160", "320"):
-        repeat("tag hold=%s delay=%sms" % (hold, delay), after, TAG, 10, {"QA_READ_DELAY_MS": delay, "QA_PARENT_HOLD": hold})
 outer = ("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)")
-repeat("tag inside another sandbox", after, TAG, 100, wrap=outer)
-for delay in ("2", "5", "10", "20"):
-    repeat("tag inside another sandbox delay=%sms" % delay, after, TAG, 10, {"QA_READ_DELAY_MS": delay}, outer)
+for name, binary in (("before", before), ("after", after)):
+    for delay in ("0", "5", "20", "80", "320"):
+        repeat("tag %s delay=%sms" % (name, delay), binary, TAG, 20, {"QA_READ_DELAY_MS": delay})
+        repeat("tag inside another sandbox %s delay=%sms" % (name, delay), binary, TAG, 20, {"QA_READ_DELAY_MS": delay}, outer)
 
 bad = 0
 for loaded in (False, True):
@@ -57,7 +55,8 @@ for loaded in (False, True):
         seen = repeat("cleanup after %s" % word, after, CLEANUP, 1500)
         bad += sum(seen.values()) - seen["ok"]
         repeat("guard after %s" % word, after, GUARD, 300)
-        repeat("tag after %s" % word, after, TAG, 300)
+        seen = repeat("tag after %s" % word, after, TAG, 300)
+        bad += sum(seen.values()) - seen["ok"]
     finally:
         for child in load:
             child.kill()

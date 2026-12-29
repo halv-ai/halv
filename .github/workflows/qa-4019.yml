@@ -31,7 +31,7 @@ jobs:
       - run: node scripts/build-supervisor.mjs
       - name: Build both versions
         env:
-          BASE: bd6c870fd410d24318e0557cb87fb2d449185aee
+          BASE: d6d4476e1fedcf6785a0550c3f9180482591c3a1
         run: |
           file=src-tauri/src/exec/process_tree.rs
           bins="$RUNNER_TEMP/bins"; mkdir -p "$bins"
