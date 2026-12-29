@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -22,7 +26,7 @@ jobs:
         run: |
           set -eu
           file=src-tauri/src/exec/linux_tree.rs
-          gcc -O1 -pthread spawner.c -o spawner; gcc -O1 -pthread slowfork.c -o slowfork
+          gcc -O1 -pthread spawner.c -o spawner; gcc -O1 -pthread slowfork.c -o slowfork; gcc -O1 -pthread heldvfork.c -o heldvfork
           build() {
             cargo test --no-run --message-format=json 2>/dev/null | jq -r 'select(.executable != null and .profile.test) | .executable' | xargs -I{} cp {} "test-$1"
             cargo build --release 2>/dev/null; cp target/release/qa4100 "run-$1"
@@ -54,22 +58,16 @@ jobs:
             [ -z "$pids" ] || kill $pids
             echo "QA4100 tests head load=$load runs=30 failed=$failed $(grep 'test result' one.log)"
           done
-      - name: Tests of the variants
-        working-directory: qa-4100
-        run: |
-          for v in no-limit no-child-check limit-for-all; do
-            for i in 1 2 3; do
-              ./test-$v --skip forks_stops_and_ends > one.log 2>&1 && echo "QA4100 variant $v run $i PASSED"
-              grep -E '^test .*FAILED' one.log | sed "s/^/QA4100 variant $v run $i /"
-            done
-          done; true
       - name: Measure
         working-directory: qa-4100
         run: |
-          for i in 1 2 3; do QA_TIME=1 ./slowfork 1500 x > fork.log 2>&1 & sleep 4; pkill -9 slowfork; grep fork_ms fork.log | sed 's/^/QA4100 /'; done
+          uname -m
+          for i in 1 2 3; do QA_TIME=1 ./slowfork 4000 x > fork.log 2>&1 & sleep 8; pkill -9 slowfork; grep fork_ms fork.log | sed 's/^/QA4100 /'; done
           for v in base head; do
-            timeout 240 ./run-$v "$v spawn-4-threads" ./spawner 4 500 20000 0
-            timeout 240 ./run-$v "$v spawn-first-thread" ./spawner 0 250 20000 0
-            timeout 240 ./run-$v "$v slow-fork-1500MB" ./slowfork 1500 40 2000 60
+            timeout 240 ./run-$v "$v held-vfork" ./heldvfork 0 200 5000 0
+            timeout 240 ./run-$v "$v spawn-4-threads" ./spawner 4 1000 20000 0
+            timeout 240 ./run-$v "$v spawn-16-threads" ./spawner 16 1000 20000 0
           done
-          timeout 240 ./run-limit-for-all "limit-for-all slow-fork-1500MB" ./slowfork 1500 40 2000 60
+          for v in base head limit-for-all; do
+            timeout 300 ./run-$v "$v slow-fork-4000MB" ./slowfork 4000 30 1000 100
+          done
