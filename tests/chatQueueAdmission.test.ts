@@ -255,7 +255,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued, deliverTextToTerminal };
   `, Object.keys(scope)) as (...args: unknown[]) => {
     submitComposer: () => void;
     handleQueueMessage: (text: string, mentions: string[], attachments: [], id: string, waitForDelivery: boolean) => Promise<unknown>;
@@ -274,6 +274,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
+    deliverTextToTerminal: (session: string, id: string, text: string, report: (message: string) => void, justOpened?: boolean) => Promise<boolean>;
   };
   const rebuild = () => buildHandlers(...Object.values(scope));
   return {
@@ -2696,6 +2697,30 @@ test("a message comes back when the exit of its agent failed the opening before 
   assert.deepEqual(table.copies(), ["composer"]);
   assert.deepEqual(table.draftDrops, []);
   assert.equal(opening.current.a.phase, "error");
+});
+
+test("messages sent while a terminal opens go in as separate prompts, in order", async () => {
+  const { scope, rebuild } = queueFixture([]);
+  let typed = "";
+  const prompts: string[] = [];
+  Object.assign(scope.ipc, { terminal: {
+    attach: () => Promise.resolve({ session: { status: "running" }, sequence: 1, scrollback: "" }),
+    write: ({ data }: { data: string }) => {
+      if (data === "\r") prompts.push(typed);
+      typed = data === "\r" ? "" : typed + data;
+      return Promise.resolve();
+    },
+  } });
+  const { deliverTextToTerminal } = rebuild();
+  const send = (text: string, justOpened = false) =>
+    deliverTextToTerminal("session", "a", text, assert.fail, justOpened);
+  const first = [send("one", true), send("two"), send("three")];
+  await first[0];
+  // The first delivery ended, and the others are still in progress.
+  const last = send("four");
+  assert.deepEqual(await Promise.all([...first, last]), [true, true, true, true]);
+  assert.deepEqual(prompts, ["one", "two", "three", "four"]);
+  assert.equal(scope.firstTerminalDeliveriesRef.current.size, 0);
 });
 
 function memoryStorage() {

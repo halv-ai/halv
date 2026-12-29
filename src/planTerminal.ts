@@ -84,6 +84,8 @@ export type PlanTerminalSteps = {
   cannotResumeMessage: () => string;
   /** wallet_restart_check. Without an account, the target is the active one. */
   check: (sessionId: string, accountId?: string) => Promise<WalletRestartCheck>;
+  /** The account that Rust pins the terminal to, from the current session list. */
+  pinnedAccount: (sessionId: string) => Promise<string | undefined>;
   /** True when the user already selected Restart for this account switch. */
   restartChosen: (session: WalletStaleSession) => boolean;
   /** The error for a terminal whose account switch has no answer yet. */
@@ -105,18 +107,36 @@ function usesWalletAccount({ agentKind, laneKind }: AgentSession) {
 }
 
 /**
+ * Checks the account of a pinned Claude terminal. Rust gives the new process
+ * the same pin. It never starts a pinned terminal without its transcript, so
+ * a session that ran no turn cannot restart.
+ */
+async function pinnedPlanResume(
+  sessionId: string,
+  accountId: string | undefined,
+  steps: PlanTerminalSteps,
+): Promise<ResumePlan> {
+  if (!accountId) throw new Error(steps.cannotResumeMessage());
+  const check = await steps.check(sessionId, accountId);
+  const blocker = check.blocker ?? (check.fresh ? "transcriptMissing" : null);
+  if (blocker) throw new Error(steps.blockedMessage(blocker));
+  return {};
+}
+
+/**
  * Checks the account of the new process while the old one still runs. A
  * terminal that the user kept on its account stays on that account. A send
  * never answers an account switch for the user.
  */
 async function planResume(session: AgentSession, steps: PlanTerminalSteps): Promise<ResumePlan> {
-  // Rust keeps a pinned Claude pane on its account, and the check refuses it.
-  if (!usesWalletAccount(session) || session.pinnedAccountId) return {};
+  if (!usesWalletAccount(session)) return {};
+  if (session.pinnedAccountId) return pinnedPlanResume(session.id, session.pinnedAccountId, steps);
   let check = await steps.check(session.id).catch((cause: unknown) => {
     if (String(cause).replace(/^Error: /, "") === "claude_pane_has_pinned_account") return null;
     throw cause;
   });
-  if (!check) return {};
+  // The session of the caller can be older than the pin.
+  if (!check) return pinnedPlanResume(session.id, await steps.pinnedAccount(session.id), steps);
   // Before the blockers: they are about the active account, and the user can
   // still keep the old one.
   if (check.unansweredSwitch && !steps.restartChosen(check.unansweredSwitch)) {
