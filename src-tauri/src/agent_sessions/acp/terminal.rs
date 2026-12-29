@@ -500,20 +500,11 @@ impl Terminals {
             crate::process::hide_console(&mut command);
             crate::exec::configure_process_group(&mut command);
             prepare(&mut command);
-            let mut child = command
+            let child = command
                 .spawn()
                 .map_err(|e| error(INTERNAL_ERROR, format!("Failed to start the command: {e}")))?;
-            match ProcessFamily::for_agent(&child) {
-                Ok(family) => (child, family),
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(error(
-                        INTERNAL_ERROR,
-                        format!("Failed to watch the command: {e}"),
-                    ));
-                }
-            }
+            ProcessFamily::for_command(child)
+                .map_err(|e| error(INTERNAL_ERROR, format!("Failed to watch the command: {e}")))?
         } else {
             let line = shell_line(&request.command, &request.args);
             crate::exec::spawn_sandboxed_shell(&line, sandbox, roots, prepare).map_err(|e| {
@@ -544,9 +535,8 @@ impl Terminals {
                 drop(registry);
                 terminal.family.terminate();
                 // The caller holds the adapter state, which Stop needs, and
-                // nobody needs the end of this command. The thread only
-                // reaps it.
-                thread::spawn(move || child.wait());
+                // nobody needs the end of this command.
+                crate::exec::reap_killed(child);
                 return Err(refused);
             }
             registry.open.insert(id.clone(), terminal.clone());
@@ -822,6 +812,8 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::exec::held_process::HeldProcess;
     use std::{io::Write, sync::mpsc};
 
     fn folder(label: &str) -> PathBuf {
@@ -1214,16 +1206,27 @@ mod tests {
         }));
         let request =
             Request::parse(&dir, &json!({ "command": "ping -n 31 127.0.0.1 >nul" })).unwrap();
+        let refused = refused_while_held(&held, || {
+            terminals.create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(&dir),
+                &ON,
+            )
+        });
+        assert_eq!(refused.message, "The session is closing.");
+        remove_folder_of_refused(&dir);
+    }
+
+    /// Runs `create`, which sends the shell that it holds, and checks that
+    /// the refusal does not wait for the end of that shell.
+    #[cfg(windows)]
+    fn refused_while_held(
+        held: &mpsc::Receiver<(HeldProcess, Instant)>,
+        create: impl FnOnce() -> Result<Value, FsError> + Send,
+    ) -> FsError {
         thread::scope(|scope| {
-            let create = scope.spawn(|| {
-                let reply = terminals.create(
-                    request,
-                    SandboxMode::DangerFullAccess,
-                    &WorkspaceRoots::for_cwd(&dir),
-                    &ON,
-                );
-                (reply, Instant::now())
-            });
+            let create = scope.spawn(|| (create(), Instant::now()));
             let (shell, since) = held.recv_timeout(Duration::from_secs(60)).unwrap();
             shell.wait_until_ending();
             while !create.is_finished() {
@@ -1234,15 +1237,106 @@ mod tests {
                 thread::sleep(Duration::from_millis(5));
             }
             let (reply, returned) = create.join().unwrap();
-            assert_eq!(reply.unwrap_err().message, "The session is closing.");
             // The shell is still held, so a wait for it took all its time. A
             // wait on Windows can end some milliseconds early.
             let took = returned - since;
             let limit = END_AFTER_KILL - Duration::from_secs(1);
             assert!(took < limit, "the refusal took {took:?}");
             shell.release();
+            reply.unwrap_err()
+        })
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_failed_attach_does_not_wait_for_the_end_of_the_command() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let dir = folder("unattached-end");
+        let request =
+            Request::parse(&dir, &json!({ "command": "ping -n 3 127.0.0.1 >nul" })).unwrap();
+        let (hold, held) = mpsc::channel();
+        let refused = refused_while_held(&held, || {
+            ProcessFamily::fail_next_attach(move |shell| {
+                hold.send((HeldProcess::of(shell), Instant::now())).unwrap();
+            });
+            Terminals::default().create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(&dir),
+                &ON,
+            )
         });
+        assert_eq!(
+            refused.message,
+            "Failed to watch the command: the test refused the attach"
+        );
         remove_folder_of_refused(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_failed_attach_leaves_no_process() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let mut modes = vec![SandboxMode::DangerFullAccess];
+        if crate::exec::sandbox_available() {
+            modes.push(SandboxMode::WorkspaceWrite);
+        }
+        for (place, mode) in modes.into_iter().enumerate() {
+            let dir = folder("unattached");
+            // No other process sleeps for this time.
+            let sleep = format!("sleep {}{place}", 100_000 + std::process::id());
+            let command = format!("{sleep} & echo > started; wait");
+            let request = Request::parse(&dir, &json!({ "command": command })).unwrap();
+            let started = dir.join("started");
+            let (shell, shells) = mpsc::channel();
+            let name = sleep.clone();
+            ProcessFamily::fail_next_attach(move |child| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !started.exists() || !runs(&name) {
+                    assert!(Instant::now() < deadline, "the command did not start");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                shell.send(child.id()).unwrap();
+            });
+            let refused = Terminals::default()
+                .create(request, mode, &WorkspaceRoots::for_cwd(&dir), &ON)
+                .unwrap_err();
+            assert!(
+                refused.message.ends_with("the test refused the attach"),
+                "{}",
+                refused.message
+            );
+            let shell = shells.try_recv().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while runs(&sleep) || !is_reaped(shell) {
+                assert!(
+                    Instant::now() < deadline,
+                    "{mode:?}: runs {}, reaped {}",
+                    runs(&sleep),
+                    is_reaped(shell)
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// Whether a process has `text` in its command line.
+    #[cfg(unix)]
+    fn runs(text: &str) -> bool {
+        let found = Command::new("pgrep").args(["-f", text]).output().unwrap();
+        found.status.success()
+    }
+
+    #[cfg(unix)]
+    fn is_reaped(child: u32) -> bool {
+        // SAFETY: zeros are a valid `siginfo_t`, and it lives for the call.
+        let result = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            libc::waitid(libc::P_PID, child, &mut info, options)
+        };
+        result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
     }
 
     #[test]

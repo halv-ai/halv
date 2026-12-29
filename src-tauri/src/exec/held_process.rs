@@ -5,8 +5,9 @@
 use super::{job_processes, ProcessFamily};
 use std::{
     io,
-    os::windows::io::{AsRawHandle, OwnedHandle},
+    os::windows::io::{AsHandle, AsRawHandle, OwnedHandle},
     path::PathBuf,
+    process::Child,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -35,25 +36,12 @@ pub(crate) struct HeldProcess {
 }
 
 impl HeldProcess {
-    /// Waits until something stops the process. From then on it is held.
-    pub(crate) fn wait_until_ending(&self) {
-        self.ending
-            .recv_timeout(PATIENCE)
-            .expect("nothing stopped the process");
-        // SAFETY: the handle is open for the call.
-        let state = unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) };
-        assert_eq!(state, WAIT_TIMEOUT, "the process ended while held");
+    /// Holds the end of `child`, but not of the processes that it starts.
+    pub(crate) fn of(child: &Child) -> Self {
+        Self::hold(child.as_handle().try_clone_to_owned().unwrap())
     }
 
-    pub(crate) fn release(self) {
-        self.release.send(()).expect("the debugger is gone");
-    }
-}
-
-impl ProcessFamily {
-    /// Holds the end of the process of the job that runs `image`.
-    pub(crate) fn hold_end_of(&self, image: &str) -> HeldProcess {
-        let process = self.wait_for_process(image);
+    fn hold(process: OwnedHandle) -> Self {
         // SAFETY: the handle is open for the call.
         let id = unsafe { GetProcessId(process.as_raw_handle()) };
         let (attached, attach) = mpsc::channel();
@@ -85,11 +73,32 @@ impl ProcessFamily {
             .recv_timeout(PATIENCE)
             .expect("the debugger did not answer")
             .expect("the debugger did not attach");
-        HeldProcess {
+        Self {
             process,
             ending,
             release,
         }
+    }
+
+    /// Waits until something stops the process. From then on it is held.
+    pub(crate) fn wait_until_ending(&self) {
+        self.ending
+            .recv_timeout(PATIENCE)
+            .expect("nothing stopped the process");
+        // SAFETY: the handle is open for the call.
+        let state = unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) };
+        assert_eq!(state, WAIT_TIMEOUT, "the process ended while held");
+    }
+
+    pub(crate) fn release(self) {
+        self.release.send(()).expect("the debugger is gone");
+    }
+}
+
+impl ProcessFamily {
+    /// Holds the end of the process of the job that runs `image`.
+    pub(crate) fn hold_end_of(&self, image: &str) -> HeldProcess {
+        HeldProcess::hold(self.wait_for_process(image))
     }
 
     /// Waits until a process of the job runs `image`.
