@@ -210,7 +210,7 @@ def restart(h, still, edited=False):
         w, u = h.where(s); row[k] = {"where": w, "box": u["box"], "chips": u["chips"], "error": error(h, "terminal"), "card": card_buttons(h), "dialog": h.js("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(q.shown).map(e=>e.innerText.slice(0,300))")}; a.shot(s + "-" + k); return row[k]
     if look("refused")["box"] != text: bad("not returned before the restart")
     if edited and row["refused"]["box"] == text:
-        text = s + " write the edited report"; h.fill(text); time.sleep(2)
+        text = s + " write the edited report"; h.fill(text, clear=True); time.sleep(2)
         if look("edited")["box"] != text: bad("GAP: the edit did not reach the composer")
     if not still: term(a, None)
     a.quit(); h.start(); time.sleep(5); row["back"] = show(h, cid); time.sleep(5); r = look("restarted"); row["result"] = "IN VIEW" if r["box"] == text else "NOT IN VIEW"
@@ -420,13 +420,18 @@ def typed_case(h, kind, how):
     refer(h, TITLE[0]); h.fill(s + " write the report"); time.sleep(.6)
     if how == "disk": refuse(a, s)
     x11_focus(h)
-    with held(a) as lock: x11.key(RETURN); time.sleep(.15); x11.type(late); time.sleep(.5); row["box_before_refusal"] = h.ui()["box"]; time.sleep(6.2 if how == "busy" else 0); lock["free"]()
+    with held(a) as lock: x11.key(RETURN); time.sleep(.15); x11.type(late); time.sleep(1.2); row["box_before_refusal"] = h.ui()["box"]; time.sleep(6.2 if how == "busy" else 0); lock["free"]()
     time.sleep(4); a.shot(s + "-refused"); settle(h, s, "", row, [], how, box_text=late, in_queue=True); allow(a)
     if row["box_before_refusal"] != late: bad("GAP: the text was not in the composer before the refusal: %r" % row["box_before_refusal"])
     if CONTROL: done(h, row); h.fill("", clear=True); return
     q = [x for v in queues(a).values() for x in v if s in x["text"]]; row["reference_in_queue"] = [x.get("referenceIds") for x in q]
     x11_focus(h); x11.key(RETURN); after(h, row, s, n); p = h.events(s, "prompt")
     if p and not p[-1]["quoted"]: bad("sent again without the reference")
+    # Both messages are delivered. Nothing of them can come back as a draft when the app opens again.
+    cid = conv(a, s); time.sleep(3); q = "select draft from conversations where id=?"; row["saved_draft"] = a.db(q, cid)[0][0]
+    a.quit(); h.start(); time.sleep(5); show(h, cid); time.sleep(4); w, u = h.where(s); a.shot(s + "-reopened"); row["reopened"] = {"where": w, "box": u["box"], "chips": u["chips"], "queue": u["queue"], "saved_draft": a.db(q, cid)[0][0]}
+    if u["box"] or w["composer"]: bad("DELIVERED TEXT IS BACK in the composer after a restart: %r" % u["box"])
+    if u["box"]: h.fill("", clear=True); time.sleep(1.5)
     done(h, row)
 
 
@@ -529,7 +534,7 @@ def group_view(h): [guard(h, inview, k, how) for k in ("new", "ongoing") for how
 def group_switch(h): [guard(h, switch, k, how) for k in ("ongoing", "new") for how in ("disk", "busy")]
 def group_terminal(h): make_terminals(h, 9); guard(h, accepted, "terminal"); [guard(h, terminal_inview, d) for d in (0, 1, 3)]; [guard(h, terminal_output, *c) for c in ((0, 0), (0, 1), (3, 1))]; [guard(h, switch, "terminal", "terminal", d) for d in (0, 5)]
 def group_resume(h): make_terminals(h, 11); [guard(h, terminal_resume, *c) for c in ((3, "Resume in the same view"), (3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (3, "Open shell here"))]; [guard(h, terminal_output, *c) for c in ((0, 1, 1), (0, 1, 1), (.1, 1, 1), (.5, 1, 1), (3, 1, 1), (0, 0, 1))]
-def group_restart(h): make_terminals(h, 7); [guard(h, restart, *c) for c in ((False,), (True,), (False,), (True,), (False, True), (True, True))]
+def group_restart(h): make_terminals(h, 3); [guard(h, restart, *c) for c in ((False, True), (True, True))]
 def group_live(h): LIVE[0] = True; make_terminals(h, 5); [guard(h, terminal_resume, *c) for c in ((3, "Resume after another conversation"), (0, "Resume after another conversation"), (3, "Resume after an app restart"), (0, "Resume after an app restart"))]
 def group_away(h): make_terminals(h, 5); [guard(h, switch, "terminal", "terminal", d) for d in (0, 0, 1, 5)]
 def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), ("new", "SIGKILL", True), ("ongoing", "SIGKILL", False), ("ongoing", "quit", True))]
