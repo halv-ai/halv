@@ -1,5 +1,7 @@
+import type { WalletRestartBlocker, WalletRestartCheck } from "./accountWallet.ts";
 import type {
   AgentKind,
+  AgentResumeMissing,
   AgentSession,
   AgentSessionCreateInput,
   AgentSessionCreateLane,
@@ -9,6 +11,15 @@ import type {
 import { cliSessionResume } from "./cliSessionResume.ts";
 
 const LIVE_STATUSES = ["starting", "running", "waiting_input"];
+
+/** How the new process resumes. Without `accountId` it uses the active account. */
+type ResumePlan = { resumeMissing?: AgentResumeMissing; accountId?: string };
+
+/**
+ * The terminals that a restart stopped and did not open again, with the
+ * answer of the check before the stop. The next send resumes with it.
+ */
+export type UnfinishedPlanRestarts = Map<string, ResumePlan>;
 
 /**
  * The live embedded terminal that gets the next message of a conversation
@@ -25,7 +36,7 @@ export function conversationTerminalForSend<
   entries: Entry[],
   conversationId: string,
   agentKind: AgentKind,
-  unfinished: ReadonlySet<string>,
+  unfinished: Pick<UnfinishedPlanRestarts, "has">,
 ): { entry: Entry; restart: boolean } | null {
   const panes = entries.filter(
     ({ session }) =>
@@ -67,19 +78,50 @@ export type PlanTerminalSteps = {
   busyMessage: () => string;
   /** The error for a terminal that a new process cannot resume. */
   cannotResumeMessage: () => string;
+  /** wallet_restart_check. Without an account, the target is the active one. */
+  check: (sessionId: string, accountId?: string) => Promise<WalletRestartCheck>;
+  /** The error for an account that cannot resume the terminal. */
+  blockedMessage: (blocker: WalletRestartBlocker) => string;
   stop: (sessionId: string) => Promise<unknown>;
   waitForExit: (sessionId: string) => Promise<unknown>;
   create: (input: AgentSessionCreateInput) => Promise<AgentSession>;
   forget: (sessionId: string) => Promise<unknown>;
-  /** The terminals that a restart stopped and did not open again. */
-  unfinished: Set<string>;
+  unfinished: UnfinishedPlanRestarts;
 };
+
+function usesWalletAccount({ agentKind, laneKind }: AgentSession) {
+  return (
+    (agentKind === "claude" && laneKind === "claudeSubscription") ||
+    (agentKind === "codex" && laneKind === "codexChatGpt")
+  );
+}
+
+/**
+ * Checks the account of the new process while the old one still runs. A
+ * terminal that the user kept on its account stays on that account.
+ */
+async function planResume(session: AgentSession, steps: PlanTerminalSteps): Promise<ResumePlan> {
+  // Rust keeps a pinned Claude pane on its account, and the check refuses it.
+  if (!usesWalletAccount(session) || session.pinnedAccountId) return {};
+  let check = await steps.check(session.id).catch((cause: unknown) => {
+    if (String(cause).replace(/^Error: /, "") === "claude_pane_has_pinned_account") return null;
+    throw cause;
+  });
+  if (!check) return {};
+  const accountId = check.keptAccountId;
+  if (accountId) check = await steps.check(session.id, accountId);
+  if (check.blocker) throw new Error(steps.blockedMessage(check.blocker));
+  return {
+    resumeMissing: check.fresh ? "startFresh" : "fail",
+    ...(accountId ? { accountId } : {}),
+  };
+}
 
 /**
  * Opens the CLI conversation of a read-only Plan terminal again with the
  * saved permission. The old process ends first, because two processes must
  * not write to one transcript. A terminal that cannot resume stays open.
- * The restart owns the CLI session from the stop to the new terminal, so a
+ * The restart owns the CLI session from the check to the new terminal, so a
  * panel that mounts in between joins it and does not resume the session.
  */
 export async function restartPlanTerminal(
@@ -104,17 +146,21 @@ export async function restartPlanTerminal(
   // A panel can resume the session that a failed restart stopped.
   const panelResume = cliSessionResume.running(session.agentKind, cliSessionId);
   const resumedByPanel = panelResume ? await panelResume : null;
-  if (resumedByPanel?.planReadOnly) {
-    return restartPlanTerminal(resumedByPanel, launch, steps);
-  }
   const live = LIVE_STATUSES.includes(session.status);
-  if (!resumedByPanel && live && steps.busy(session.id)) throw new Error(steps.busyMessage());
-  const created = resumedByPanel ?? await cliSessionResume.run(
+  const refuseBusy = () => {
+    if (live && steps.busy(session.id)) throw new Error(steps.busyMessage());
+  };
+  if (!resumedByPanel) refuseBusy();
+  const replace = () => cliSessionResume.run(
     session.agentKind,
     cliSessionId,
     async () => {
+      let resume = steps.unfinished.get(session.id);
       if (live) {
-        steps.unfinished.add(session.id);
+        resume = await planResume(session, steps);
+        // A turn can start while the check runs.
+        refuseBusy();
+        steps.unfinished.set(session.id, resume);
         await steps.stop(session.id);
       }
       await steps.waitForExit(session.id);
@@ -132,11 +178,15 @@ export async function restartPlanTerminal(
         rows: 24,
         permissionMode: launch.permissionMode,
         resumeCliSessionId: cliSessionId,
+        ...resume,
         previousSessionId: session.id,
         titleState: restartTitleState(session, launch.fallbackTitle),
       });
     },
   );
+  const created = resumedByPanel?.planReadOnly
+    ? await restartPlanTerminal(resumedByPanel, launch, steps)
+    : resumedByPanel ?? await replace();
   steps.unfinished.delete(session.id);
   // The new terminal is open. A leftover row must not fail the send.
   await steps.forget(session.id).catch(() => undefined);

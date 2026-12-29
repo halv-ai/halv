@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { WalletRestartCheck } from "../src/accountWallet.ts";
 import type { AgentSession, AgentSessionCreateInput } from "../src/agentSessions.ts";
 import { cliSessionResume } from "../src/cliSessionResume.ts";
 import {
   conversationTerminalForSend,
   restartPlanTerminal,
+  type UnfinishedPlanRestarts,
 } from "../src/planTerminal.ts";
 
 function session(over: Partial<AgentSession> = {}): AgentSession {
@@ -37,7 +39,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const none = new Set<string>();
+const none: UnfinishedPlanRestarts = new Map();
 
 const entries = (...sessions: AgentSession[]) =>
   sessions.map((item) => ({ session: item }));
@@ -79,7 +81,10 @@ test("a send restarts only a read-only terminal of the conversation's agent", ()
   assert.equal(target?.restart, true);
 });
 
-function steps(busy: boolean) {
+const ready: WalletRestartCheck = { blocker: null, fresh: false };
+
+/** `checks` has the answer for each target. The key of the active account is "active". */
+function steps(busy: boolean, checks: Record<string, WalletRestartCheck | Error> = { active: ready }) {
   const calls: string[] = [];
   let launch: AgentSessionCreateInput | null = null;
   return {
@@ -89,6 +94,12 @@ function steps(busy: boolean) {
       busy: () => busy,
       busyMessage: () => "still planning",
       cannotResumeMessage: () => "cannot resume",
+      check: (id: string, accountId = "active") => {
+        calls.push(`check ${id} ${accountId}`);
+        const answer = checks[accountId];
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      },
+      blockedMessage: (blocker: string) => `blocked: ${blocker}`,
       stop: (id: string) => Promise.resolve(calls.push(`stop ${id}`)),
       waitForExit: (id: string) => Promise.resolve(calls.push(`exit ${id}`)),
       create: (input: AgentSessionCreateInput) => {
@@ -97,7 +108,7 @@ function steps(busy: boolean) {
         return Promise.resolve(session({ id: "writable", planReadOnly: undefined }));
       },
       forget: (id: string) => Promise.resolve(calls.push(`forget ${id}`)),
-      unfinished: new Set<string>(),
+      unfinished: new Map() as UnfinishedPlanRestarts,
     },
   };
 }
@@ -115,8 +126,12 @@ test("the restart ends the read-only process, then resumes with the saved permis
   const run = steps(false);
   const created = await restartPlanTerminal(session(), launch, run.steps);
   assert.equal(created.id, "writable");
-  assert.deepEqual(run.calls, ["stop plan-pane", "exit plan-pane", "create", "forget plan-pane"]);
+  assert.deepEqual(run.calls, [
+    "check plan-pane active", "stop plan-pane", "exit plan-pane", "create", "forget plan-pane",
+  ]);
   assert.equal(run.launch()?.permissionMode, "skip_all");
+  assert.equal(run.launch()?.resumeMissing, "fail");
+  assert.equal(run.launch()?.accountId, undefined);
   assert.equal(run.launch()?.resumeCliSessionId, "cli-1");
   assert.equal(run.launch()?.previousSessionId, "plan-pane");
   assert.equal(run.launch()?.titleState?.customTitle, "My plan");
@@ -126,6 +141,91 @@ test("a read-only turn that still runs refuses the send and keeps its terminal",
   const run = steps(true);
   await assert.rejects(restartPlanTerminal(session(), launch, run.steps), /still planning/);
   assert.deepEqual(run.calls, []);
+});
+
+const refusals: [string, Record<string, WalletRestartCheck | Error>, RegExp][] = [
+  ...(["signedOut", "accountFolderMissing", "transcriptMissing"] as const).map(
+    (blocker): [string, Record<string, WalletRestartCheck>, RegExp] => [
+      `the active account has ${blocker}`,
+      { active: { blocker, fresh: false } },
+      new RegExp(`blocked: ${blocker}`),
+    ],
+  ),
+  [
+    "the kept account is signed out",
+    { active: { ...ready, keptAccountId: "old" }, old: { blocker: "signedOut", fresh: false } },
+    /blocked: signedOut/,
+  ],
+  ["the check fails", { active: new Error("no answer") }, /no answer/],
+];
+for (const [name, checks, message] of refusals) {
+  test(`a send is refused and the terminal stays open when ${name}`, async () => {
+    const run = steps(false, checks);
+    await assert.rejects(restartPlanTerminal(session(), launch, run.steps), message);
+    assert.equal(run.calls.every((call) => call.startsWith("check ")), true);
+    assert.equal(run.steps.unfinished.size, 0);
+    assert.equal(cliSessionResume.running("claude", "cli-1"), null);
+  });
+}
+
+test("a turn that starts during the check refuses the send and keeps the terminal", async () => {
+  const run = steps(false);
+  let busy = false;
+  await assert.rejects(
+    restartPlanTerminal(session(), launch, {
+      ...run.steps,
+      busy: () => busy,
+      check: () => {
+        busy = true;
+        return Promise.resolve(ready);
+      },
+    }),
+    /still planning/,
+  );
+  assert.deepEqual(run.calls, []);
+});
+
+test("a terminal that ran no turn starts again, also on the send after a failed one", async () => {
+  const run = steps(false, { active: { blocker: null, fresh: true } });
+  await assert.rejects(
+    restartPlanTerminal(session(), launch, {
+      ...run.steps, create: () => Promise.reject(new Error("not now")),
+    }),
+    /not now/,
+  );
+  await restartPlanTerminal(session({ status: "exited" }), launch, run.steps);
+  assert.equal(run.launch()?.resumeMissing, "startFresh");
+});
+
+test("a terminal that the user kept on its account stays on that account", async () => {
+  const run = steps(false, {
+    active: { blocker: "transcriptMissing", fresh: false, keptAccountId: "old" },
+    old: ready,
+  });
+  await restartPlanTerminal(session(), launch, run.steps);
+  assert.deepEqual(run.calls.slice(0, 3), [
+    "check plan-pane active", "check plan-pane old", "stop plan-pane",
+  ]);
+  assert.equal(run.launch()?.accountId, "old");
+  assert.equal(run.launch()?.resumeMissing, "fail");
+});
+
+test("a pinned Claude terminal and a lane without a wallet account still restart", async () => {
+  const pinned = steps(false);
+  await restartPlanTerminal(session({ pinnedAccountId: "old" }), launch, pinned.steps);
+  const late = steps(false, { active: new Error("claude_pane_has_pinned_account") });
+  await restartPlanTerminal(session(), launch, late.steps);
+  const apiKey = steps(false, {});
+  await restartPlanTerminal(
+    session({ laneKind: "claudeApiKey" }),
+    { ...launch, lane: { kind: "claudeApiKey", credentialProfileId: "fixture" } },
+    apiKey.steps,
+  );
+  for (const run of [pinned, late, apiKey]) {
+    assert.deepEqual(run.calls.slice(-4), ["stop plan-pane", "exit plan-pane", "create", "forget plan-pane"]);
+    assert.equal(run.launch()?.resumeMissing, undefined);
+  }
+  assert.deepEqual([...pinned.calls, ...apiKey.calls].filter((call) => call.startsWith("check")), []);
 });
 
 const kimi = { agentKind: "kimi", laneKind: "kimiSubscription" } as const;
@@ -211,10 +311,14 @@ test("a send restarts the session that a panel resumed read-only", async () => {
   const run = steps(false);
   const resumed = cliSessionResume.run("claude", "cli-1", () =>
     Promise.resolve(session({ id: "panel" })));
+  run.steps.unfinished.set("plan-pane", {});
   const sent = restartPlanTerminal(session({ status: "exited" }), launch, run.steps);
   await resumed;
   assert.equal((await sent).id, "writable");
-  assert.deepEqual(run.calls, ["stop panel", "exit panel", "create", "forget panel"]);
+  assert.deepEqual(run.calls, [
+    "check panel active", "stop panel", "exit panel", "create", "forget panel", "forget plan-pane",
+  ]);
+  assert.equal(run.steps.unfinished.size, 0);
 });
 
 test("a panel and a send get the same error, and the next resume starts again", async () => {

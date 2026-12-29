@@ -69,7 +69,7 @@ for (const [name, reopen, entries, refused, sentFrom] of [
     const handlers = makeHandlers({
       navigationRef, currentConversationIdRef, navigationConversationId, conversationTerminalForSend,
       restartPlanTerminal, restartLaneForAgentSession, agentSessionTitle: () => "Fixture",
-      unfinishedPlanRestartsRef: { current: new Set() },
+      unfinishedPlanRestartsRef: { current: new Map() },
       draftsByConversationRef: { current: drafts },
       draftAttachmentsByConversationRef: { current: images },
       restoreComposerDraftLocally: (id: string, value: string, attachments: string[]) => {
