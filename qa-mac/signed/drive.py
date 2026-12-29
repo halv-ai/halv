@@ -280,12 +280,20 @@ def supervisors(): return [(p, c) for p, c in ps() if "supervisor" in c]
 
 def carry():
     """1.12.1 closes with a shell and a terminal agent open. Then the new app starts over it."""
-    for how in ("quit", "SIGKILL", "restart of the computer"):
-        log("=====", how); n = "open terminals, " + how
-        try: carry_one(how, n)
+    only = os.environ.get("CARRY_ONLY"); runs = [(how, b) for b in os.environ.get("CARRY_BUILDS", "new").split(",") for how in ("quit", "SIGKILL", "restart of the computer") if only in (None, how)]; assert runs, only
+    for how, build in runs:
+        log("=====", how, build); n = "open terminals, " + how + (", 1.12.1 again" if build == "old" else "")
+        try: carry_one(how, n, *((OLD, OLDV) if build == "old" else (DMG, NEWV)))
         except Exception as e: traceback.print_exc(); check(n + ": finished", False, str(e)); snap("error"); log(text()[:2500])
         sweep()
-def carry_one(how, n):
+def resume(m, k):
+    """The saved terminal waits for a click. Without a conversation to resume, Halv says so and offers a fresh start."""
+    n0 = len(agy()); t = text(); check(m + ": the stopped agent is a saved terminal with Resume", find("AXButton", "^Resume$") is not None, t[-400:]); must("AXButton", "^Resume$"); time.sleep(6); t = text(snap(k + "-agent-resume-pressed"))
+    told = "cannot tell which Antigravity conversation" in t; info(m + ": after Resume", {"Halv says it cannot tell the conversation": told, "new agent processes": len(agy()) - n0})
+    if told: check(m + ": Resume with no known conversation starts nothing", len(agy()) == n0, agy()); must("AXButton", "^Start fresh$"); time.sleep(6); snap(k + "-agent-fresh")
+    check(m + ": one agent process starts", len(agy()) == n0 + 1, agy())
+def typed_lines(): return [l.split(" typed ", 1)[1] for l in (read(H + "/.qa/agy.log") or "").splitlines() if " typed " in l]
+def carry_one(how, n, target, version):
     v = install(OLD, OLDV); check(n + ": 1.12.1 makes the profile", v == OLDV, v); profile(); start(); onboard(); open_item("Text conversation"); send(F); wait(lambda: db("select 1 from messages where role='assistant'"), 60, "answer"); time.sleep(3); fill(R); wait(lambda: db("select 1 from conversations where draft=?", R), 30, "saved draft")
     open_item("^(New )?Terminal"); time.sleep(6); terminal_line("MARK=qa4062; echo $$ > ~/shell.pid"); sh = int(wait(lambda: read(H + "/shell.pid"), 15, "pid of the shell")); shell_tab = titles()[-1]
     open_item("Antigravity"); wait(agy, 60, "terminal agent"); time.sleep(4); snap("old-terminals"); ag = agy()[-1]; n0 = titles(); r0 = rows(); info(n + ": before the close", {"tabs": n0, "shell": sh, "agent": ag, "supervisor": supervisors()})
@@ -293,17 +301,20 @@ def carry_one(how, n):
     else: quit_(keep=True)
     if how == "restart of the computer": sweep(); [os.kill(p, 9) for p in (sh, ag) if lives(p)]; time.sleep(1)
     kept = {"shell": lives(sh), "agent": lives(ag)}; info(n + ": after the close", {**kept, "supervisor": supervisors()})
-    v = install(DMG, NEWV); check(n + ": the update replaces the installed app", v == NEWV, v)
+    v = install(target, version); check(n + ": the installed app is replaced", v == version, v)
     for k in ("first", "second"):
         m = "%s, %s start" % (n, k); start(k + " start"); time.sleep(10); t = snap(k + "-start"); check(m + ": the same tabs", titles(t) == n0, {"before": n0, "after": titles(t)}); check(m + ": project, history and draft are the same", rows() == r0, rows())
         tab("^" + re.escape(shell_tab) + "$"); f = "%s/%s.txt" % (H, k); time.sleep(3); terminal_line("echo ${MARK:-new-shell}:$$ > ~/%s.txt" % k); r = read(f); snap(k + "-shell"); check(m + ": the shell takes a command", bool(r), r)
         if kept["shell"]: check(m + ": it is the same shell, with its variable", r == "qa4062:%d" % sh, [r, sh])
-        tab("Antigravity"); time.sleep(3); snap(k + "-agent"); last = agy()[-1]
+        tab("Antigravity"); time.sleep(3); snap(k + "-agent")
+        if not kept["agent"]: resume(m, k)
+        last = agy()[-1]
         if kept["agent"]: check(m + ": it is the same agent process", last == ag and lives(ag), [ag, agy()])
         else: check(m + ": the terminal agent runs again", lives(last), agy())
+        w = "QA-LINE-" + k; terminal_line(w); time.sleep(1); snap(k + "-agent-typed"); check(m + ": the terminal agent takes a typed line, once", typed_lines().count("%d %s" % (last, w)) == 1, typed_lines())
         alive(m)
         if k == "first": quit_(keep=True); kept = {"shell": kept["shell"] and lives(sh), "agent": lives(agy()[-1])}; ag = agy()[-1]; info(m + ": after the quit", kept)
-    version_shown(NEWV); check(n + ": integrity_check", db("pragma integrity_check") == [("ok",)] and db("pragma foreign_key_check") == []); quit_()
+    version_shown(version); check(n + ": integrity_check", db("pragma integrity_check") == [("ok",)] and db("pragma foreign_key_check") == []); quit_()
 
 
 def queue():

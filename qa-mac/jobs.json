@@ -1,28 +1,12 @@
 {
  "include": [
   {
-   "name": "plan-chat",
+   "name": "carry-restart",
    "build": "head",
-   "dir": "plan/qa-mac",
-   "script": "plan.py",
-   "args": "plan @out @app -",
-   "env": "QA_ONLY=chat"
-  },
-  {
-   "name": "refused-claude-restartfails",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=restartfails"
-  },
-  {
-   "name": "refused-codex-restartfails",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=restartfails"
+   "dir": "signed",
+   "script": "drive.py",
+   "args": "carry @out @app @dmg",
+   "env": "CARRY_ONLY=restart+of+the+computer CARRY_BUILDS=new,old"
   }
  ]
 }
