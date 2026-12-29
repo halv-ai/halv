@@ -136,13 +136,14 @@ def failure(h, kind, lang, hold, reopen=False):
         if u["box"] != box: bad("%s: the composer has %r" % (when, u["box"]))
         if w[q]["cli"] or not (w[q]["queue_db"] == w[q]["queue_ui"] == 1) or w[q]["history"] or not u["held"]: bad("%s: TAIL does not wait: %s held=%s" % (when, w[q], u["held"]))
     judge("failed"); time.sleep(15); judge("failed-15s-later")
-    if CONTROL: sql(a, "DROP TRIGGER fail_take_back"); note("queue after Stop: %s" % row["failed"][0][q]); done(h, row); es.recover(h); return
+    if CONTROL and not reopen: sql(a, "DROP TRIGGER fail_take_back"); note("queue after Stop: %s" % row["failed"][0][q]); done(h, row); es.recover(h); return
     if reopen:
         end(h, "quit"); s in json.dumps(h.ui()) or show(h, cid); time.sleep(2); w, u = look(h, s, q); a.shot(s + "-reopened"); row["reopened"] = [w, u]
         if w[s]["history"] != 1 or w[s]["cli"] or w[q]["queue_db"] != 1 or w[q]["cli"]: bad("reopened: %s %s" % (w[s], w[q]))
         if u["box"] != (text if kind == "ongoing" else ""): bad("reopened: the composer has %r" % u["box"])
     sql(a, "DROP TRIGGER fail_take_back"); sent = [s, q]
     if kind != "ongoing": h.fill("go on " + n); time.sleep(.4); sent = [n, q]
+    if reopen: sent.reverse()  # A queue that came back after a restart is older than the next message: restoredQueueAppends in src/heldQueue.ts.
     before = len(h.events(None, "prompt")); x11_focus(h); x11.key(RETURN)
     try: a.until(lambda: all(h.events(t, "completed") for t in sent) and not h.ui()["queue"], 45, "answers"); h.idle()
     except AssertionError as e: bad("B3: " + str(e)[:160])
@@ -153,7 +154,7 @@ def failure(h, kind, lang, hold, reopen=False):
     if lang != "en": h.a.flags(**{"halv.language": "en"})
     end(h, "quit"); show(h, cid); time.sleep(2); w, u = look(h, s, q, n); row["sent_and_reopened"] = [w, u]
     if u["box"] or u["queue"] or any(x["draft_db"] for x in w.values()): bad("DELIVERED TEXT IS BACK after a restart: composer %r, queue %s" % (u["box"], u["queue"])); h.fill("", clear=True)
-    row["result"] = "ERROR SHOWN"; done(h, row)
+    row["result"] = "ERROR HIDDEN" if CONTROL else "ERROR SHOWN"; done(h, row)
 
 
 def ordinary(h, kind, trigger=False):
@@ -185,7 +186,7 @@ def group_normal(h):
         for typed in (False, True): guard(h, normal, kind, typed, "lock", "SIGKILL at once") if not typed else guard(h, normal, kind, typed, "lock", "SIGKILL")
 def group_failure(h):
     hold = HOLDS[-1]; clean = lambda: sql(h.a, "drop trigger if exists fail_take_back")
-    plan = [("ongoing", "en", hold), ("new", "en", hold)] if CONTROL else [("ongoing", "en", hold), ("new", "en", hold), ("ongoing", "pt-BR", hold), ("ongoing", "en", hold, True), ("new", "en", hold, True)]
+    plan = [("ongoing", "en", hold), ("new", "en", hold), ("new", "en", hold, True)] if CONTROL else [("ongoing", "en", hold), ("new", "en", hold), ("ongoing", "pt-BR", hold), ("ongoing", "en", hold, True), ("new", "en", hold, True)]
     for c in plan:
         clean(); guard(h, failure, *c); clean(); h.a.slow()
         if ROWS[-1].get("result") == "GAP": h.a.flags(**{"halv.language": "en"}); time.sleep(.5); h.a.quit(); h.start(); time.sleep(3)
