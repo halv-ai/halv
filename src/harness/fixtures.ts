@@ -1111,6 +1111,7 @@ export function createConversation(
 export function syncConversationSummary(
   state: HarnessFixtureState,
   conversationId: string,
+  added: "message" | "reply" = "message",
 ) {
   const conversation = state.conversations.find((item) => item.id === conversationId);
   if (!conversation) {
@@ -1119,7 +1120,8 @@ export function syncConversationSummary(
   const rows = state.messages[conversationId] ?? [];
   conversation.messageCount = rows.length;
   if (rows.length > 0) {
-    conversation.draft = "";
+    // Rust keeps the draft when it stores a reply.
+    if (added !== "reply") conversation.draft = "";
     conversation.draftOnly = false;
   }
   conversation.updatedAt =

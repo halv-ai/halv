@@ -9,8 +9,10 @@ import {
   mentionPathsInText,
   movedReferences,
   readDraftStash,
+  recoverWaitingDrafts,
   referenceScope,
   removeStashedDraft,
+  waitingDraftScope,
   writeDraftStash,
 } from "../src/draftStash.ts";
 
@@ -124,4 +126,18 @@ test("unreadable storage and malformed entries read as an empty stash", () => {
   assert.deepEqual(readDraftStash(storage, "new:2").map((item) => item.id), ["ok"]);
   assert.deepEqual(readDraftStash(storage, "other"), []);
   assert.deepEqual(readDraftStash(null, "new:2"), []);
+});
+
+test("the copies of unsaved text go to the stash of their projects after a restart, once", () => {
+  const storage = memoryStorage();
+  writeDraftStash(storage, "new:2", [draft("old")]);
+  writeDraftStash(storage, waitingDraftScope("a", 2), [draft("typed"), draft("queued")]);
+  writeDraftStash(storage, waitingDraftScope("b", null), [draft("chat")]);
+  const ids = (scope: string) => readDraftStash(storage, scope).map((item) => item.id);
+  assert.deepEqual(ids("new:2"), ["old"]);
+  recoverWaitingDrafts(storage);
+  recoverWaitingDrafts(storage);
+  assert.deepEqual([ids("new:2"), ids("new:none")], [["typed", "queued", "old"], ["chat"]]);
+  assert.deepEqual(ids(waitingDraftScope("a", 2)), []);
+  recoverWaitingDrafts(null);
 });

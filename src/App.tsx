@@ -176,6 +176,7 @@ import { clearConversationUnviewed } from "./conversationUnviewed";
 import {
   createConversationTurnStore,
   isTerminalDelta,
+  type NewDraftSettings,
   type PendingNewTurn,
   type TurnState,
 } from "./conversationTurnStore";
@@ -531,7 +532,8 @@ import {
 } from "./heldQueue";
 import { holdForSend, takeBackFailure } from "./sendReceipt";
 import {
-  browserDraftStashStorage, draftStashScope, movedReferences, referenceScope, writeDraftStash,
+  browserDraftStashStorage, draftStashScope, mentionPathsInText, movedReferences, readDraftStash, recoverWaitingDrafts,
+  referenceScope, waitingDraftScope, writeDraftStash,
 } from "./draftStash";
 import {
   addNoticeSession,
@@ -2104,6 +2106,7 @@ function App() {
             fromConversationId,
             toConversationId,
           );
+          giveNewTurnInput(pendingNewTurn);
         },
         switchComposerDraft,
         requestChatCancel(conversationId) {
@@ -2257,6 +2260,7 @@ function App() {
     if (adoptedConversationId === null) {
       pendingNewTurn.conversationId = resolvedConversationId;
       migrateConversationTurnState(null, resolvedConversationId);
+      giveNewTurnInput(pendingNewTurn);
       return;
     }
     if (adoptedConversationId === resolvedConversationId) {
@@ -2353,6 +2357,16 @@ function App() {
   ) {
     const routePublication = chatRoutePublications.current.get(conversationId);
     draftSavePromisesRef.current.set(conversationId, operation);
+    const unsaved = [...newTurnInputsRef.current].map((input) => input.unsaved)
+      .filter((text) => text?.conversationId === conversationId);
+    if (unsaved.length > 0) {
+      void operation.then(() => {
+        for (const input of newTurnInputsRef.current) {
+          if (unsaved.includes(input.unsaved)) input.unsaved = undefined;
+        }
+        copyNewTurnInputs();
+      }, () => undefined);
+    }
     void operation
       .then((summary) => {
         if (draftSavePromisesRef.current.get(conversationId) !== operation ||
@@ -2452,6 +2466,42 @@ function App() {
     draftSaveTimersRef.current.set(conversationId, timer);
   }
 
+  function newDraftSettings(guidedTask = guidedTaskPhase === "prepared"): NewDraftSettings {
+    const projectId = selectedProjectIdRef.current;
+    const hasProject = projectId !== null;
+    const mode = modeForComposerDraft(guidedTask, draftAgentMode && hasProject);
+    const model = selectedModelRef.current;
+    const modelInfo = modelsRef.current.find((item) => item.id === model);
+    const agentBackend = agentBackendForModel(modelInfo, mode === "agent");
+    return {
+      effort: selectedEffortRef.current,
+      row: {
+        model,
+        projectId,
+        workspaceId: featureFlagStore.getSnapshot().workspaceTabs
+          ? composingWorkspaceId(projectId)
+          : selectedWorkspaceIdRef.current,
+        mode,
+        agentMode: draftAgentMode && hasProject,
+        workflowMode: draftWorkflowMode,
+        credentialProfileId: draftCredentialProfileId,
+        agentBackend,
+        agentSessionModel: agentBackend ? requestModelForChatModel(modelInfo, model) : null,
+        approvalPolicy: draftApprovalPolicy,
+        fastMode: draftFastMode,
+      },
+    };
+  }
+
+  function rememberDraftSettings(conversationId: string, { effort, row }: NewDraftSettings) {
+    conversationRequestSettingsRef.current.set(conversationId, {
+      model: row.model,
+      effort,
+      agentBackend: row.agentBackend,
+      agentSessionModel: row.agentSessionModel,
+    });
+  }
+
   function createConversationDraft(
     value: string,
     options: { guidedTask?: boolean } = {},
@@ -2459,23 +2509,18 @@ function App() {
     const conversationId = window.crypto.randomUUID();
     // A new attempt: clearing its text goes back to the launcher again.
     setDraftSaveFailed(false);
-    const projectId = selectedProjectIdRef.current;
-    const hasProject = projectId !== null;
-    const mode = modeForComposerDraft(
-      options.guidedTask ?? guidedTaskPhase === "prepared",
-      draftAgentMode && hasProject,
-    );
+    const settings = newDraftSettings(options.guidedTask);
+    const { projectId, workspaceId: draftWorkspaceId } = settings.row;
     if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
-    const model = selectedModelRef.current;
-    const modelInfo = modelsRef.current.find((item) => item.id === model);
-    const agentBackend = agentBackendForModel(modelInfo, mode === "agent");
-    const agentSessionModel = agentBackend
-      ? requestModelForChatModel(modelInfo, model)
-      : null;
+    const turn = composerTurnRef.current;
+    composerTurnRef.current = null;
+    if (turn?.input) {
+      turn.input.unsaved = { conversationId, text: value };
+      // The text goes to another project. The references of the first one stay with its conversation.
+      if (turn.input.projectId !== projectId) parkNewTurnInput(turn, "", []);
+      copyNewTurnInputs();
+    }
 
-    const draftWorkspaceId = featureFlagStore.getSnapshot().workspaceTabs
-      ? composingWorkspaceId(projectId)
-      : selectedWorkspaceIdRef.current;
     if (featureFlagStore.getSnapshot().workspaceTabs) {
       // The draft tab stays while the row is created. Typing goes to the
       // new conversation at once.
@@ -2492,34 +2537,24 @@ function App() {
     }
     draftsByConversationRef.current.set(conversationId, value);
     moveReferences(referenceScope(null, projectId), referenceScope(conversationId, projectId));
-    conversationRequestSettingsRef.current.set(conversationId, {
-      model,
-      effort: selectedEffortRef.current,
-      agentBackend,
-      agentSessionModel,
-    });
+    rememberDraftSettings(conversationId, settings);
 
     const draftVisit = currentChatVisit();
     const operation = ipc.storage.createConversationDraft({
         conversationId,
         draft: value,
-        model,
-        projectId,
-        workspaceId: draftWorkspaceId,
-        mode,
-        agentMode: draftAgentMode && hasProject,
-        workflowMode: draftWorkflowMode,
-        credentialProfileId: draftCredentialProfileId,
-        agentBackend,
-        agentSessionModel,
-        approvalPolicy: draftApprovalPolicy,
-        fastMode: draftFastMode,
+        ...settings.row,
       }).catch((error) => {
       const draftIsVisible = currentConversationIdRef.current === conversationId &&
         draftVisit === currentChatVisit();
       // Keep the composer, its text and the error on screen (#855).
       if (draftIsVisible) setDraftSaveFailed(true);
       removeDraftConversation(conversationId);
+      if (draftIsVisible && turn?.input) {
+        turn.input.unsaved = undefined;
+        composerTurnRef.current = turn;
+        copyNewTurnInputs();
+      }
       // Report a failed creation in the composer that initiated it. A normal
       // draft removal does not carry the draft's banner into that composer.
       if (draftIsVisible) publishChatError(currentChatVisit(), errorMessage(error));
@@ -2595,6 +2630,7 @@ function App() {
     draftAttachmentsRef.current = [];
     setDraftState("");
     setDraftAttachmentsState([]);
+    copyNewTurnInputs();
   }
 
   function restoreComposerDraftLocally(
@@ -2613,6 +2649,7 @@ function App() {
     draftAttachmentsRef.current = attachments;
     setDraftState(value);
     setDraftAttachmentsState(attachments);
+    copyNewTurnInputs();
   }
 
   // `guidedTask` is for prepareGuidedFirstTask: it creates the draft in the
@@ -2639,12 +2676,15 @@ function App() {
       if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
         scheduleConversationDraftSave(conversationId, resolved);
       }
-    } else if (resolved.trim()) {
+    } else if (resolved.trim() && (options.guidedTask || !newTurnKeepsInput())) {
       createConversationDraft(resolved, options);
     } else {
       // The text kept after a failed save was cleared: nothing is left to
       // save, so the composer goes back to the launcher (#855).
       setDraftSaveFailed(false);
+      const input = composerTurnRef.current?.input;
+      if (input) input.typedWith = resolved.trim() ? newDraftSettings() : undefined;
+      copyNewTurnInputs();
     }
     setDraftState(resolved);
   }
@@ -2662,6 +2702,143 @@ function App() {
     setDraftAttachmentsState(resolved);
   }
 
+  // The new conversation whose first reply is pending in the empty composer.
+  // What the user adds there belongs to it, although it has no row yet.
+  const composerTurnRef = useRef<PendingNewTurn | null>(null);
+
+  function newTurnKeepsInput() {
+    const input = composerTurnRef.current?.input;
+    return input !== undefined && !input.ended && input.projectId === selectedProjectIdRef.current;
+  }
+
+  // Each pending input, until storage has all of its text.
+  const newTurnInputsRef = useRef(new Set<NonNullable<PendingNewTurn["input"]>>());
+  useState(() => {
+    try {
+      recoverWaitingDrafts(browserDraftStashStorage());
+    } catch {
+      // The copies stay in their scopes until the next start.
+    }
+  });
+
+  /** Keeps a copy of the text that only memory has. A copy without text goes away. */
+  function copyNewTurnInputs() {
+    for (const input of newTurnInputsRef.current) {
+      const typed = composerTurnRef.current?.input === input ? draftRef.current : "";
+      const queued = queuedRef.current
+        .filter((item) => item.conversationId === NEW_THREAD && input.queuedIds.has(item.id))
+        .map((item) => item.editableText || item.text);
+      const texts = [typed, input.left?.text ?? "", input.unsaved?.text ?? "", ...queued]
+        .filter((text) => text.trim());
+      try {
+        writeDraftStash(browserDraftStashStorage(), input.copy, texts.map(newStashedDraft));
+      } catch {
+        // A full storage must not stop the user. The text is still in memory.
+      }
+      if (input.ended && texts.length === 0 && composerTurnRef.current?.input !== input) {
+        newTurnInputsRef.current.delete(input);
+      }
+    }
+  }
+
+  function newStashedDraft(text: string) {
+    return { id: window.crypto.randomUUID(), text, mentions: mentionPathsInText(text), stashedAt: Date.now() };
+  }
+
+  /** Typed text stays with its conversation when the user chooses another project. */
+  function projectChoiceStartsConversation() {
+    return currentConversationIdRef.current !== null ||
+      Boolean(composerTurnRef.current?.input?.typedWith && draftRef.current.trim());
+  }
+
+  /** The user opens another view. The input waits for the row of its conversation. */
+  function leaveNewTurnComposer() {
+    const turn = composerTurnRef.current;
+    composerTurnRef.current = null;
+    if (!turn?.input) return;
+    const [text, attachments] = [draftRef.current, draftAttachmentsRef.current];
+    parkNewTurnInput(turn, text, attachments);
+    restoreComposerDraftLocally(null, "", []);
+  }
+
+  function parkNewTurnInput(turn: PendingNewTurn, text: string, attachments: ImageAttachment[]) {
+    if (!turn.input) return;
+    const references = `turn:${window.crypto.randomUUID()}`;
+    moveReferences(referenceScope(null, turn.input.projectId), references);
+    turn.input.left = { text, attachments, references };
+    giveNewTurnInput(turn);
+  }
+
+  function giveNewTurnInput({ conversationId, input }: PendingNewTurn) {
+    if (!input?.left || (!conversationId && !input.ended)) return;
+    const { text, attachments, references } = input.left;
+    input.left = undefined;
+    moveReferences(references, referenceScope(conversationId, input.projectId));
+    if (conversationId) {
+      if (text || attachments.length > 0) {
+        input.unsaved = { conversationId, text };
+        restoreComposerDraftLocally(conversationId, text, attachments);
+        scheduleConversationDraftSave(conversationId, text);
+      }
+    } else if (text.trim()) {
+      // The turn ended without a conversation. The stash of the project cannot hold images.
+      if (attachments.length > 0 && input.typedWith) {
+        keepNewTurnDraft(input, input.typedWith, text, attachments);
+      } else {
+        stashNewTurnText(input, text);
+      }
+    }
+    copyNewTurnInputs();
+  }
+
+  function stashNewTurnText(input: NonNullable<PendingNewTurn["input"]>, text: string) {
+    const storage = browserDraftStashStorage();
+    const scope = referenceScope(null, input.projectId);
+    writeDraftStash(storage, scope, [newStashedDraft(text), ...readDraftStash(storage, scope)]);
+  }
+
+  /** Makes a draft conversation, and the view on screen does not change. */
+  function keepNewTurnDraft(
+    input: NonNullable<PendingNewTurn["input"]>,
+    settings: NewDraftSettings,
+    text: string,
+    attachments: ImageAttachment[],
+  ) {
+    const conversationId = window.crypto.randomUUID();
+    const [composer, draft] = [null, conversationId].map((id) => referenceScope(id, input.projectId));
+    moveReferences(composer, draft);
+    draftsByConversationRef.current.set(conversationId, text);
+    draftAttachmentsByConversationRef.current.set(conversationId, attachments);
+    rememberDraftSettings(conversationId, settings);
+    input.unsaved = { conversationId, text };
+    const operation = ipc.storage.createConversationDraft({ conversationId, draft: text, ...settings.row });
+    void trackDraftSave(conversationId, operation);
+    void operation.then((summary) => {
+      if (summary && featureFlagStore.getSnapshot().workspaceTabs) {
+        void openConversation(conversationId, { summary, load: false, activate: false });
+      }
+    }, () => {
+      moveReferences(draft, composer);
+      removeDraftConversation(conversationId);
+      stashNewTurnText(input, text);
+      input.unsaved = undefined;
+      copyNewTurnInputs();
+    });
+  }
+
+  /** Nothing sends these messages, and the new-conversation view that shows them is closed. */
+  function moveNewTurnQueue({ conversationId, input }: PendingNewTurn) {
+    if (!conversationId || !input || currentConversationIdRef.current === null ||
+        deletedConversationIdsRef.current.has(conversationId)) return;
+    const moves = (item: QueuedMessage) => item.conversationId === NEW_THREAD &&
+      input.queuedIds.has(item.id) && item.pinnedProjectId === input.projectId;
+    if (!queuedRef.current.some(moves)) return;
+    setQueueHeld(conversationId, true);
+    replaceQueuedMessages(queuedRef.current.map((item) => moves(item)
+      ? { ...item, conversationId, pinnedWorkspaceId: null, pinnedApprovalPolicy: undefined, pinnedWorkflowMode: undefined }
+      : item));
+  }
+
   // The conversation whose draft the composer holds. With workspace tabs
   // the current conversation can change before the composer switches.
   const composerDraftOwnerRef = useRef<string | null>(null);
@@ -2669,6 +2846,9 @@ function App() {
     conversationId: string | null,
     carryNewConversationDraft = false,
   ) {
+    const carriedInput = carryNewConversationDraft ? composerTurnRef.current?.input : undefined;
+    if (!carryNewConversationDraft) leaveNewTurnComposer();
+    composerTurnRef.current = null;
     const previousConversationId = featureFlagStore.getSnapshot().workspaceTabs
       ? composerDraftOwnerRef.current
       : currentConversationIdRef.current;
@@ -2701,7 +2881,7 @@ function App() {
         : (draftAttachmentsByConversationRef.current.get(conversationId) ?? [])
       : [];
     if (conversationId && previousConversationId === null && carryNewConversationDraft) {
-      const projectId = selectedProjectIdRef.current;
+      const projectId = carriedInput ? carriedInput.projectId : selectedProjectIdRef.current;
       moveReferences(referenceScope(null, projectId), referenceScope(conversationId, projectId));
     }
     if (conversationId && carryNewConversationDraft) {
@@ -2710,6 +2890,11 @@ function App() {
         conversationId,
         nextAttachments,
       );
+      // Until now, only the composer had the text.
+      if (carriedInput && nextDraft) {
+        carriedInput.unsaved = { conversationId, text: nextDraft };
+        scheduleConversationDraftSave(conversationId, nextDraft);
+      }
     }
     if (conversationId && !draftsByConversationRef.current.has(conversationId)) {
       draftsByConversationRef.current.set(conversationId, nextDraft);
@@ -2718,6 +2903,7 @@ function App() {
     draftAttachmentsRef.current = nextAttachments;
     setDraftState(nextDraft);
     setDraftAttachmentsState(nextAttachments);
+    copyNewTurnInputs();
   }
 
   function beginNavigation() {
@@ -8030,7 +8216,7 @@ function App() {
       // Quick chat is a chat without a project, also from a workspace whose
       // visible tab is a shell and from the project choice.
       if (
-        currentConversationIdRef.current !== null ||
+        projectChoiceStartsConversation() ||
         navigationRef.current.kind === "workspace" ||
         projectChoiceRef.current
       ) {
@@ -8044,7 +8230,7 @@ function App() {
       updateSelectedProjectId(project.id);
       setProjectSwitcherOpen(false);
       setProjectError(null);
-      if (currentConversationIdRef.current !== null) {
+      if (projectChoiceStartsConversation()) {
         startNewConversationForProject(project.id);
       }
       await loadProjects();
@@ -8183,7 +8369,7 @@ function App() {
       updateSelectedProjectId(project.id);
       setProjectModal(null);
       // A new project opens on its launcher (#759).
-      if (options.openLauncher || currentConversationIdRef.current !== null) {
+      if (options.openLauncher || projectChoiceStartsConversation()) {
         startNewConversationForProject(project.id);
       }
       await loadProjects();
@@ -8209,7 +8395,7 @@ function App() {
       rememberProjectSelection(project.id);
       updateSelectedProjectId(project.id);
       setProjectModal(null);
-      if (currentConversationIdRef.current !== null) {
+      if (projectChoiceStartsConversation()) {
         startNewConversationForProject(project.id);
       }
       await loadProjects();
@@ -8718,6 +8904,7 @@ function App() {
     queuedRef.current = next;
     setQueuedMessages(next.filter((item) => !sendingHeldRef.current.has(item.id)));
     saveHeldQueues();
+    copyNewTurnInputs();
   }
 
   // After a restart, every saved queue comes back held, so nothing sends it
@@ -8824,7 +9011,7 @@ function App() {
         conversationTarget,
         conversationTurnStore.getSnapshot().runningConversationIds,
         NEW_THREAD,
-      ) === "queue";
+      ) === "queue" || (conversationTarget === null && newTurnKeepsInput());
     const targetTurnState = conversationTurnState(conversationTarget);
     const joinsReleasedQueue = !waitForDelivery && queueIsReleasing(conversationTarget);
     if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending && !joinsReleasedQueue) {
@@ -8853,6 +9040,7 @@ function App() {
       await transferComposerDraft(queuedConversationId, item, "append");
       return;
     }
+    if (conversationTarget === null) composerTurnRef.current?.input?.queuedIds.add(item.id);
     if (waitForDelivery) item.turnReview = true;
     replaceQueuedMessages([...queuedRef.current, item]);
     if (waitForDelivery) {
@@ -8988,7 +9176,9 @@ function App() {
       conversationId,
       conversationTurnStore.getSnapshot().runningConversationIds,
       NEW_THREAD,
-    ) === "queue" || conversationTurnState(conversationId)?.cancelAndRevertPending === true;
+    ) === "queue" || conversationTurnState(conversationId)?.cancelAndRevertPending === true ||
+      // The row can exist before its conversation opens. A second Send must not start another one.
+      (conversationId === null && newTurnKeepsInput());
   }
 
   function queueIsReleasing(conversationId: string | null) {
@@ -9782,6 +9972,16 @@ function App() {
             ),
           }
         : null;
+    if (pendingNewTurn && !options.background && currentConversationIdRef.current === null) {
+      const projectId = selectedProjectIdRef.current;
+      pendingNewTurn.input = {
+        projectId, ended: false, queuedIds: new Set(),
+        copy: waitingDraftScope(window.crypto.randomUUID(), projectId),
+      };
+      composerTurnRef.current = pendingNewTurn;
+      newTurnInputsRef.current.add(pendingNewTurn.input);
+      copyNewTurnInputs();
+    }
     const handoffStopKey = pendingNewTurn ?? startingTurnKey;
     const handoffStop: ReturnType<typeof createHandoffStop> | null = handoff && createHandoffStop({
       requestId: window.crypto.randomUUID(),
@@ -9978,7 +10178,11 @@ function App() {
         if (chatDispatch?.stopped) {
           void recoverStoppedDraft(draft, submittedDraft || trimmedText, {
             restore(value) {
-              if (!turnIsVisible(firstSubscriptionId) || draftRef.current || draftAttachmentsRef.current.length) return;
+              if (!turnIsVisible(firstSubscriptionId)) return;
+              if (!composerIsEmpty(null)) {
+                queueUnsentMessage(queuedMessageId(), NEW_THREAD);
+                return;
+              }
               // setDraft would immediately create another conversation.
               draftRef.current = value;
               setDraftState(value);
@@ -10192,9 +10396,11 @@ function App() {
       }
       // The new conversation can hold the message although its reply failed.
       // Open it, so the message and the error do not stay in an empty view.
+      // If the user left that view, only the input that waits goes there.
       if (
         pendingNewTurn && !handoff && !workspaceBusyFailure &&
-        inputRoute.kind === "chat" && !opensTerminalForSend && turnIsVisible(requestConversationId) &&
+        inputRoute.kind === "chat" && !opensTerminalForSend &&
+        (turnIsVisible(requestConversationId) || pendingNewTurn.input?.left) &&
         !conversationTurnState(requestConversationId)?.cancelAndRevertTurn
       ) {
         const rows = firstSubscriptionId ? firstSubscriptionRows : await loadConversations().catch(() => null);
@@ -10207,9 +10413,12 @@ function App() {
               row.projectId === requestProjectId &&
               (newConversationWorkspaceId === null || row.workspaceId === newConversationWorkspaceId)));
         const summary = candidates.length === 1 ? candidates[0] : null;
-        if (summary && turnIsVisible(requestConversationId)) {
+        const opensSummary = turnIsVisible(requestConversationId);
+        if (summary && (opensSummary || pendingNewTurn.input?.left)) {
           resolvePendingNewTurnConversation(pendingNewTurn, summary.id);
           requestConversationId = summary.id;
+        }
+        if (summary && opensSummary) {
           // An empty composer must not hide a draft that this conversation has.
           switchComposerDraft(summary.id, draftRef.current !== "" || draftAttachmentsRef.current.length > 0);
           void openConversation(summary.id, { summary, load: false, preserveChatVisit: true });
@@ -10292,6 +10501,11 @@ function App() {
       await refreshSavingsTotals().catch(() => undefined);
     } finally {
       settleFirstSend();
+      if (pendingNewTurn?.input) {
+        pendingNewTurn.input.ended = true;
+        giveNewTurnInput(pendingNewTurn);
+        copyNewTurnInputs();
+      }
       const drainConversationId =
         responseConversationId ??
         pendingNewTurn?.conversationId ??
@@ -10358,6 +10572,7 @@ function App() {
       }
       const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !undelivered && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped));
+      if (pendingNewTurn && (!drains || firstSubscriptionId)) moveNewTurnQueue(pendingNewTurn);
       if (drains && !firstSubscriptionId) {
         dispatchNextQueuedMessage(drainConversationId);
       } else if (drains && drainConversationId) {
@@ -11053,6 +11268,10 @@ function App() {
       }
       await ipc.storage.deleteConversation({ conversationId });
       forgetReturnedMessage(conversationId);
+      for (const input of newTurnInputsRef.current) {
+        if (input.unsaved?.conversationId === conversationId) input.unsaved = undefined;
+      }
+      copyNewTurnInputs();
       // Its stashed drafts go with it (#833).
       try {
         writeDraftStash(browserDraftStashStorage(), `conversation:${conversationId}`, []);

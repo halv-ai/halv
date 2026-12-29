@@ -70,8 +70,9 @@ test("falls back to Chat for a project-free draft", () => {
 
   assert.match(
     app,
-    /modeForComposerDraft\(\s*options\.guidedTask \?\? guidedTaskPhase === "prepared",\s*draftAgentMode && hasProject,\s*\)/,
+    /function newDraftSettings\(guidedTask = guidedTaskPhase === "prepared"\)[\s\S]*?modeForComposerDraft\(guidedTask, draftAgentMode && hasProject\)/,
   );
+  assert.match(app, /newDraftSettings\(options\.guidedTask\)/);
   // The first guided task creates its draft before the "prepared" phase renders.
   assert.match(app, /setDraft\(prompt, \{ guidedTask: true \}\)/);
   assert.match(app, /agentMode: draftAgentMode && hasProject/);
@@ -92,7 +93,7 @@ test("falls back to Chat for a project-free draft", () => {
 test("binds every guided tour project pick before draft creation", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const createDraft = app.slice(
-    app.indexOf("  function createConversationDraft"),
+    app.indexOf("  function newDraftSettings"),
     app.indexOf("  async function flushConversationDraft"),
   );
   const updateProject = app.slice(
