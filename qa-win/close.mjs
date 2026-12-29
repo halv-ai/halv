@@ -87,6 +87,8 @@ async function run(name, f) {
 }
 
 const alive = (rows) => { const now = JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,Name | ConvertTo-Json -Compress"], { encoding: "utf8", maxBuffer: 1 << 26 })); return rows.filter(([pid, name]) => now.some((p) => p.ProcessId === pid && p.Name === name)); };
+/** The console hosts that the app started. */
+const hosts = () => { const all = JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress"], { encoding: "utf8", maxBuffer: 1 << 26 })), heads = all.filter((p) => /^halv.*\.exe$/i.test(p.Name)).map((p) => p.ProcessId); return all.filter((p) => heads.includes(p.ParentProcessId) && /conhost|openconsole/i.test(p.Name)).map((p) => p.ProcessId); };
 const has = (rows, name) => rows.some((p) => p[1].toLowerCase() === name);
 async function runPing(mine) {
   await sleep(2500); await page.locator(".terminal-pane:visible .xterm-helper-textarea").last().focus(); await page.keyboard.type("ping -n 600 127.0.0.1"); await page.keyboard.press("Enter");
@@ -94,13 +96,13 @@ async function runPing(mine) {
 }
 /** One click on the X. The tab must go, with no error and no program left. */
 async function closeOnce(row, bad, name, key, mine) {
-  row.programs = mine(); await shot(name + "-before"); const x = await closeAt(key); if (!x) throw new Error("GAP no close button");
+  row.programs = mine(); row.hosts = hosts(); await shot(name + "-before"); const x = await closeAt(key); if (!x) throw new Error("GAP no close button");
   // The X takes the pointer only after the app sees the pointer on the tab.
   const hit = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".workspace-tab-close") !== null && document.elementFromPoint(x, y) !== null, x);
   await page.mouse.move(x[0], x[1], { steps: 5 }); if (!await until(hit, 5000, 50)) throw new Error("GAP the pointer does not reach the X"); await sleep(200);
   const t = Date.now(), gone = async () => !(await tabKeys()).includes(key); await page.mouse.click(x[0], x[1]); row.asked = await confirm();
   row.tabGoneMs = await until(gone, 6000, 30) ? Date.now() - t : null; await sleep(500); row.alerts = await alerts(); await shot(name + "-closed");
-  await until(() => !alive(row.programs).length, 8000, 500); row.left = alive(row.programs); row.listed = (await list()).map((s) => s.status);
+  await until(() => !alive(row.programs).length, 8000, 500); row.left = alive(row.programs); await until(() => !hosts().length, 8000, 500); row.hostsLeft = hosts(); say('console hosts', name, row.hosts, 'left', row.hostsLeft); if (row.hostsLeft.length) bad('CONSOLE HOST LEFT ' + row.hostsLeft); row.listed = (await list()).map((s) => s.status);
   if (row.tabGoneMs === null) bad("the first click does not close the tab"); if (row.alerts.length) bad("error: " + row.alerts.join(" | ")); if (row.left.length) bad("LEFT: " + JSON.stringify(row.left));
 }
 const shell = async (row, bad, name) => {
