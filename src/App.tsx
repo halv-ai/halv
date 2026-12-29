@@ -332,6 +332,7 @@ import {
   requestProjectIdForInput,
   resolveInputRoute,
 } from "./shell";
+import { databaseIsLocked } from "./storageLock";
 import {
   formatShortcut,
   shortcutDefinitionsForFlags,
@@ -731,6 +732,10 @@ type ConversationRequestSettings = {
   effort: string;
   agentBackend?: import("./types").AgentBackend | null;
   agentSessionModel?: string | null;
+};
+
+type NewDraftRequest = Omit<Parameters<typeof ipc.storage.createConversationDraft>[0], "conversationId" | "draft"> & {
+  conversationId: string;
 };
 
 type PendingConversationNavigation = {
@@ -2011,6 +2016,8 @@ function App() {
   );
   // Conversations whose last draft save was refused. The saved draft is older.
   const unsavedDraftsRef = useRef(new Set<string>());
+  // New drafts that a locked database refused to create. They stay in memory until a retry succeeds.
+  const uncreatedDraftsRef = useRef(new Map<string, { request: NewDraftRequest; tabClosed?: boolean }>());
   // Conversations whose Send waits for the draft save, with the text still in the composer.
   const composerSendsRef = useRef(new Set<string>());
   // Conversations whose message can still clear newer text from the saved draft.
@@ -2301,6 +2308,7 @@ function App() {
     draftsByConversationRef.current.delete(conversationId);
     draftAttachmentsByConversationRef.current.delete(conversationId);
     conversationRequestSettingsRef.current.delete(conversationId);
+    uncreatedDraftsRef.current.delete(conversationId);
     // The restricted send can still use this ID. Removing a draft is not
     // evidence that the hold is resolved, even after a renderer reload.
     if (currentConversationIdRef.current === conversationId) {
@@ -2373,6 +2381,7 @@ function App() {
       ? undefined
       : firstSendsInFlightRef.current.get(conversationId);
     if (value.trim()) waitingDraftSavesRef.current.get(conversationId)?.();
+    let opensTab = false;
     const operation = (previous ?? Promise.resolve(null)).then(async () => {
       let draft = value;
       // Messages still queued for this conversation need it, while its first
@@ -2392,6 +2401,14 @@ function App() {
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
       const keepConversation = !draft.trim() && queueKeepsConversation();
+      const uncreated = uncreatedDraftsRef.current.get(conversationId);
+      if (uncreated) {
+        if (!draft.trim() && !keepConversation) return null;
+        const summary = await saveNewDraft(uncreated.request, draft);
+        opensTab = !uncreatedDraftsRef.current.get(conversationId)?.tabClosed;
+        uncreatedDraftsRef.current.delete(conversationId);
+        return summary;
+      }
       return ipc.storage.setConversationDraft({
         conversationId,
         draft,
@@ -2402,7 +2419,13 @@ function App() {
       () => unsavedDraftsRef.current.delete(conversationId),
       () => unsavedDraftsRef.current.add(conversationId),
     );
-    return trackDraftSave(conversationId, operation, reportChatError);
+    void trackDraftSave(conversationId, operation, reportChatError);
+    void operation
+      .then((summary) => {
+        if (opensTab) openSavedDraftTab(conversationId, summary);
+      })
+      .catch(() => undefined);
+    return operation;
   }
 
   function scheduleConversationDraftSave(
@@ -2419,6 +2442,68 @@ function App() {
       void persistConversationDraft(conversationId, value, reportChatError);
     }, 300);
     draftSaveTimersRef.current.set(conversationId, timer);
+  }
+
+  async function saveNewDraft(request: NewDraftRequest, draft: string) {
+    const { conversationId } = request;
+    let summary: ConversationSummary;
+    try {
+      summary = await ipc.storage.createConversationDraft({ ...request, draft });
+    } catch (error) {
+      if (databaseIsLocked(errorMessage(error))) retryNewDraft(conversationId);
+      throw error;
+    }
+    // The user can choose another model while the row is created.
+    let saved = request;
+    for (;;) {
+      const chosen = uncreatedDraftsRef.current.get(conversationId)?.request ?? saved;
+      const { agentBackend, agentSessionModel } = chosen;
+      if (agentBackend === saved.agentBackend && agentSessionModel === saved.agentSessionModel) return summary;
+      try {
+        summary = await ipc.storage.setConversationAgentBackend({ conversationId, agentBackend, agentSessionModel });
+      } catch (error) {
+        showSavedModel(summary);
+        captureChatError(conversationId)(errorMessage(error));
+        return summary;
+      }
+      saved = chosen;
+    }
+  }
+
+  function showSavedModel(summary: ConversationSummary) {
+    conversationRequestSettingsRef.current.delete(summary.id);
+    if (currentConversationIdRef.current !== summary.id) return;
+    const settings = requestSettingsForConversation(summary, false);
+    setSelectedModel(settings.model);
+    setSelectedEffort(settings.effort);
+  }
+
+  function retryNewDraft(conversationId: string) {
+    if (draftSaveTimersRef.current.has(conversationId)) return;
+    const timer = window.setTimeout(() => {
+      draftSaveTimersRef.current.delete(conversationId);
+      const reportChatError = captureChatError(conversationId);
+      void persistConversationDraft(
+        conversationId,
+        draftsByConversationRef.current.get(conversationId) ?? "",
+        // The first failure already told the user about the lock.
+        (message) => {
+          if (!message || !databaseIsLocked(message)) reportChatError(message);
+        },
+      );
+    }, 2000);
+    draftSaveTimersRef.current.set(conversationId, timer);
+  }
+
+  /** The row exists now: the draft tab becomes the conversation tab in place.
+   *  A user who left the draft gets the tab in the background. */
+  function openSavedDraftTab(conversationId: string, summary: ConversationSummary | null) {
+    if (!summary || !featureFlagStore.getSnapshot().workspaceTabs) return;
+    void openConversation(conversationId, {
+      summary,
+      load: false,
+      activate: currentConversationIdRef.current === conversationId,
+    });
   }
 
   function createConversationDraft(
@@ -2468,9 +2553,8 @@ function App() {
     });
 
     const draftVisit = currentChatVisit();
-    const operation = ipc.storage.createConversationDraft({
+    const request: NewDraftRequest = {
         conversationId,
-        draft: value,
         model,
         projectId,
         workspaceId: draftWorkspaceId,
@@ -2482,7 +2566,16 @@ function App() {
         agentSessionModel,
         approvalPolicy: draftApprovalPolicy,
         fastMode: draftFastMode,
-      }).catch((error) => {
+    };
+    // A model choice or a closed tab during the first attempt needs this entry.
+    uncreatedDraftsRef.current.set(conversationId, { request });
+    let opensTab = false;
+    const operation = saveNewDraft(request, value).then((summary) => {
+      opensTab = !uncreatedDraftsRef.current.get(conversationId)?.tabClosed;
+      uncreatedDraftsRef.current.delete(conversationId);
+      return summary;
+    }, (error) => {
+      if (databaseIsLocked(errorMessage(error))) throw error;
       const draftIsVisible = currentConversationIdRef.current === conversationId &&
         draftVisit === currentChatVisit();
       // Keep the composer, its text and the error on screen (#855).
@@ -2494,21 +2587,11 @@ function App() {
       throw error;
     });
     trackDraftSave(conversationId, operation);
-    if (featureFlagStore.getSnapshot().workspaceTabs) {
-      // The row exists now: the draft tab becomes the conversation tab in
-      // place. A user who left the draft gets the tab in the background.
-      void operation
-        .then((summary) => {
-          if (!summary) return;
-          const stillDraft = currentConversationIdRef.current === conversationId;
-          void openConversation(conversationId, {
-            summary,
-            load: false,
-            activate: stillDraft,
-          });
-        })
-        .catch(() => undefined);
-    }
+    void operation
+      .then((summary) => {
+        if (opensTab) openSavedDraftTab(conversationId, summary);
+      })
+      .catch(() => undefined);
   }
 
   async function flushConversationDraft(conversationId: string, retryRefused = true) {
@@ -2524,6 +2607,9 @@ function App() {
     const pending = draftSavePromisesRef.current.get(conversationId);
     if (pending) {
       return pending;
+    }
+    if (uncreatedDraftsRef.current.has(conversationId)) {
+      return persistConversationDraft(conversationId, draftsByConversationRef.current.get(conversationId) ?? "");
     }
     if (retryRefused && unsavedDraftsRef.current.has(conversationId)) {
       const rewind = activeRewind(conversationRewindsRef.current, conversationId, messages);
@@ -4369,7 +4455,17 @@ function App() {
       setSelectedEffort(effort);
     }
     const conversationId = currentConversationIdRef.current;
-    if (conversationId) {
+    const uncreated = conversationId ? uncreatedDraftsRef.current.get(conversationId) : undefined;
+    if (conversationId && uncreated) {
+      // Storage has no row to change. The retry creates it with this model.
+      const agentBackend = agentBackendForModel(metadata, uncreated.request.mode === "agent");
+      const agentSessionModel = agentBackend ? requestModelForChatModel(metadata, model) : null;
+      uncreatedDraftsRef.current.set(conversationId, {
+        ...uncreated,
+        request: { ...uncreated.request, model, agentBackend, agentSessionModel },
+      });
+      conversationRequestSettingsRef.current.set(conversationId, { model, effort, agentBackend, agentSessionModel });
+    } else if (conversationId) {
       const conversation = conversationsRef.current.find(
         (item) => item.id === conversationId,
       );
@@ -9325,7 +9421,8 @@ function App() {
       } catch {
         // Storage clears the draft when it gets the message, so a refused save does not stop an ordinary send.
         // A conversation that storage could not create has no draft here.
-        saved = !queuedAdmission && draftsByConversationRef.current.has(startingConversationId);
+        saved = !queuedAdmission && draftsByConversationRef.current.has(startingConversationId) &&
+          !uncreatedDraftsRef.current.has(startingConversationId);
       } finally {
         composerSendsRef.current.delete(startingConversationId);
       }
@@ -14302,6 +14399,9 @@ function App() {
                     onCloseDraft={() => {
                       const view = visibleStrip();
                       const nav = navigationRef.current;
+                      // As with any closed tab, the conversation stays in the list.
+                      const uncreated = uncreatedDraftsRef.current.get(currentConversationIdRef.current ?? "");
+                      if (uncreated) uncreated.tabClosed = true;
                       if (view && view.keys.length > 0 && view.activeKey) {
                         activateWorkspaceTab(view.activeKey);
                       } else if (nav.kind === "workspace") {
