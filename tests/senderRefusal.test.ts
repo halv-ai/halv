@@ -46,23 +46,27 @@ const SENDERS: Sender[] = [
     name: "steer in the composer",
     file: "components/ChatComposer.tsx",
     body: ["    const trimmed = draft.trim();\n    if (sendPending", "\n    onSend(currentMentionPaths()"],
-    drops: ["text", "mentions"],
+    // App takes the text out of the draft.
+    drops: [],
     showsError: true,
     scope: (fixture) => ({
-      draft: TEXT, latestDraftRef: { current: TEXT }, sendPending: true, primaryAction: { kind: "steer" },
+      draft: TEXT, sendPending: true, primaryAction: { kind: "steer" },
       setSteerPending: nothing, setSteerError: fixture.error, errorMessage: String, currentMentionPaths: () => [],
       onDraftChange: emptied("text", fixture), setFileMentions: emptied("mentions", fixture), onSteer: fixture.deliver,
     }),
   },
   {
-    name: "references of a steer",
+    name: "steer in App",
     file: "App.tsx",
-    body: ["          onSteer={async (text, paths) => {\n", "\n          }}"],
-    drops: ["references"],
+    body: ["          onSteer={async (text, paths, submittedDraft) => {\n", "\n          }}"],
+    drops: ["text", "references"],
     showsError: true,
     scope: (fixture) => ({
-      text: TEXT, paths: [], references: [], referenceIds: ["reference"], referencedText: (text: string) => text,
-      handleSteerMessage: fixture.deliver, setReferenceIds: emptied("references", fixture),
+      text: TEXT, paths: [], submittedDraft: TEXT, references: [], referenceIds: ["reference"], referencedText: (text: string) => text,
+      handleSteerMessage: fixture.deliver, removeSentText: () => fixture.drop("text"),
+      setReferenceIds: (change: (current: string[]) => string[]) => {
+        if (change(["reference"]).length === 0) fixture.drop("references");
+      },
       referenceScope, currentConversationId: "a",
     }),
   },

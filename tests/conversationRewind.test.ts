@@ -88,7 +88,7 @@ test("restarting during rewind recovers even a draft typed just before the click
   // Exercise the real composer and debounce handlers with an in-memory storage boundary.
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const source = [
-    "setDraft", "scheduleConversationDraftSave", "flushConversationDraft",
+    "setDraft", "keepDraftText", "scheduleConversationDraftSave", "flushConversationDraft",
     "handleRewindMessage", "loadTurnIntoComposer", "handleUndoRewind", "endConversationRewind",
     "forgetReturnedMessage",
   ].map((name) => {
