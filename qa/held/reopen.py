@@ -3,7 +3,7 @@ import json, time
 import cases as c
 from cases import BOX, check, ready, run
 from lib import say
-from pr439 import N, OWN, RUN, calls, draft, go, refused, sql, tab, template, ui, where
+from pr439 import OWN, RUN, calls, draft, go, refused, sql, tab, template, ui, where
 
 SIDE = "return document.body.innerText"
 
@@ -18,7 +18,7 @@ def rows(a, label):
 
 
 def probe(name, own, wait):
-    a = refused(name, True); go(a); time.sleep(4)
+    a = refused(name, True); N = ui(a)["queue"][0]; say(name, "first in the queue", N); go(a); time.sleep(4)  # 1.12.1 puts TAIL first.
     a.js("window.__qa.pre['chat_send:'+arguments[0]]=8000", N); a.click(RUN); a.until(lambda: len(calls(a, text=N)) > 1, 60, "NEXT in transfer"); new = calls(a, text=N)[-1]["conversationId"]
     time.sleep(1)
     if own: sql(a, ("update conversations set draft=? where id=?", (OWN, new)))

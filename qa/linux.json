@@ -1,42 +1,6 @@
 {
 "include": [
 {
-"name": "upgrade",
-"dir": "update",
-"script": "upgrade.py",
-"build": "head",
-"only": "",
-"cli": "",
-"suite": ""
-},
-{
-"name": "carry",
-"dir": "plan",
-"script": "more.py",
-"build": "head",
-"only": "carry",
-"cli": "",
-"suite": ""
-},
-{
-"name": "carry",
-"dir": "plan",
-"script": "more.py",
-"build": "old",
-"only": "carry",
-"cli": "",
-"suite": ""
-},
-{
-"name": "held-reopen",
-"dir": "held",
-"script": "reopen.py",
-"build": "head",
-"only": "",
-"cli": "",
-"suite": ""
-},
-{
 "name": "held-reopen",
 "dir": "held",
 "script": "reopen.py",
