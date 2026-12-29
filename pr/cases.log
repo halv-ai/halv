@@ -1,0 +1,45 @@
+PASS app 1 dark: loads, ends, fails over a page, Retry 
+PASS app 1 light: loads, ends, fails over a page, Retry 
+PASS app 1 900: loads, ends, fails over a page, Retry 
+PASS app 1 first navigation fails 
+PASS app 1 reload, back, forward and a click on the page ["https://new.example/","reload","back","forward","click"]
+PASS app 2 the panel blocks a second navigation while one loads 
+PASS app 2 [guard] first finishes before the second ends 
+PASS app 2 [guard] first finishes after the second ended 
+PASS app 2 [guard] first finishes after the second failed 
+PASS app 2 [guard] first fails before the second ends 
+PASS app 2 [guard] first fails after the second ended 
+PASS app 2 [guard] first fails after the second failed 
+PASS app 3 old finishes after the reopen 
+PASS app 3 old finishes while closed 
+PASS app 3 old finishes while a new one loads after the reopen 
+PASS app 3 old finishes after the new one ended 
+PASS app 3 old fails after the reopen 
+PASS app 3 old fails while closed 
+PASS app 3 old fails while a new one loads after the reopen 
+PASS app 3 old fails after the new one ended 
+PASS app 3 the poll works again after a late result 
+PASS keep 1 dark: loads, ends, fails over a page, Retry 
+PASS keep 1 light: loads, ends, fails over a page, Retry 
+PASS keep 1 900: loads, ends, fails over a page, Retry 
+PASS keep 1 first navigation fails 
+PASS keep 1 reload, back, forward and a click on the page ["https://new.example/","reload","back","forward","click"]
+PASS keep 2 the panel blocks a second navigation while one loads 
+PASS keep 2 [guard] first finishes before the second ends 
+PASS keep 2 [guard] first finishes after the second ended 
+PASS keep 2 [guard] first finishes after the second failed 
+PASS keep 2 [guard] first fails before the second ends 
+PASS keep 2 [guard] first fails after the second ended 
+PASS keep 2 [guard] first fails after the second failed 
+PASS keep 3 [guard] old finishes after the reopen 
+PASS keep 3 old finishes while closed 
+PASS keep 3 [guard] old finishes while a new one loads after the reopen 
+PASS keep 3 [guard] old finishes after the new one ended 
+PASS keep 3 [guard] old fails after the reopen 
+PASS keep 3 [guard] old fails while closed 
+PASS keep 3 [guard] old fails while a new one loads after the reopen 
+PASS keep 3 [guard] old fails after the new one ended 
+PASS keep 3 [guard] the poll works again after a late result 
+PASS keep 2 [guard] second navigation by the Go button, first finishes late 
+PASS keep 2 [guard] second navigation by the Go button, first fails late 
+pr: 44 pass, 0 fail, 0 not as expected; chromium 161.0.8219.4; page errors: []

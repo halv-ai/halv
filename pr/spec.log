@@ -1,0 +1,15 @@
+Already up to date
+Done in 334ms using pnpm v11.0.9
+
+Running 7 tests using 1 worker
+
+[WebServer] [BABEL] Note: The code generator has deoptimised the styling of /home/runner/work/halv/halv/app/src/App.tsx as it exceeds the max of 500KB.
+  ✓  1 tests/visual/browser-navigation.visual.spec.ts:32:1 › a navigation updates the browser panel when it ends (6.0s)
+  ✓  2 tests/visual/browser-navigation.visual.spec.ts:45:3 › a navigation from before the panel closed cannot finish in the reopened panel (1.2s)
+  ✓  3 tests/visual/browser-navigation.visual.spec.ts:58:3 › a navigation from before the panel closed cannot finish over the new one (1.3s)
+  ✓  4 tests/visual/browser-navigation.visual.spec.ts:75:3 › a navigation that ends last cannot finish over the result on screen (1.4s)
+  ✓  5 tests/visual/browser-navigation.visual.spec.ts:45:3 › a navigation from before the panel closed cannot fail in the reopened panel (1.2s)
+  ✓  6 tests/visual/browser-navigation.visual.spec.ts:58:3 › a navigation from before the panel closed cannot fail over the new one (1.3s)
+  ✓  7 tests/visual/browser-navigation.visual.spec.ts:75:3 › a navigation that ends last cannot fail over the result on screen (1.3s)
+
+  7 passed (15.2s)
