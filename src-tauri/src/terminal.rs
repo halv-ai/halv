@@ -7760,6 +7760,93 @@ mod tests {
         }
     }
 
+    /// QA only. Prints each state of the terminal that `terminal_attach` can
+    /// return for a program that writes nothing.
+    #[cfg(windows)]
+    #[test]
+    fn qa_3987_silent_program() {
+        let Some(program) = std::env::var_os("QA_SILENT").map(PathBuf::from) else {
+            return;
+        };
+        for round in 0..5 {
+            for reply in [false, true] {
+                for (delay, code, text) in [
+                    ("0", "0", ""),
+                    ("0", "1", ""),
+                    ("1000", "0", ""),
+                    ("1000", "1", ""),
+                    ("0", "0", "visible"),
+                ] {
+                    let manager = TerminalManager::default();
+                    let id = "qa-silent";
+                    spawn_in_process_terminal(
+                        &manager,
+                        test_terminal_record(id, Some("claude"), "running", None),
+                        std::env::temp_dir(),
+                        ResolvedCommand {
+                            program: program.clone(),
+                            args: [delay, code, text].iter().map(OsString::from).collect(),
+                            env: Vec::new(),
+                            env_remove: Vec::new(),
+                            clean_environment: false,
+                        },
+                        Arc::new(|_| {}),
+                        None,
+                        false,
+                    )
+                    .expect("the silent program should start");
+                    let session = manager.get(id).unwrap();
+                    let started = Instant::now();
+                    let mut last = None;
+                    let mut replied = false;
+                    let mut ended = None::<Instant>;
+                    println!("QA3987 case round={round} reply={reply} delay={delay} code={code} text={text:?}");
+                    while started.elapsed() < Duration::from_secs(8)
+                        && ended.is_none_or(|at| at.elapsed() < Duration::from_millis(700))
+                    {
+                        let now = session.attach();
+                        let state = (
+                            now.session.status.clone(),
+                            now.session.exit_code,
+                            now.sequence,
+                            now.scrollback.clone(),
+                        );
+                        if last.as_ref() != Some(&state) {
+                            println!(
+                                "QA3987   {:>5} ms status={} exit={:?} sequence={} scrollback={:?}",
+                                started.elapsed().as_millis(),
+                                state.0,
+                                state.1,
+                                state.2,
+                                state.3
+                            );
+                            last = Some(state);
+                        }
+                        if reply && !replied && now.scrollback.contains("\u{1b}[6n") {
+                            replied = true;
+                            if let Backend::InProcess { writer, .. } = &session.backend {
+                                if let Some(writer) = writer.lock().unwrap().as_mut() {
+                                    let _ = writer.write_all(b"\x1b[1;1R");
+                                    let _ = writer.flush();
+                                }
+                            }
+                        }
+                        if now.session.status != "running" && ended.is_none() {
+                            ended = Some(Instant::now());
+                        }
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    println!("QA3987   end ended={} replied={replied}", ended.is_some());
+                    if let Backend::InProcess { killer, .. } = &session.backend {
+                        if let Some(killer) = killer.lock().unwrap().as_mut() {
+                            let _ = killer.kill();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn native_pty_accepts_input_and_preserves_shell_state() {

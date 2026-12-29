@@ -1,0 +1,59 @@
+name: QA silent terminal
+on:
+  push:
+    branches: ["qa/3987-silent-terminal"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Build
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          mkdir -p ../dist
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 | tr -d '\r' > ../test-binary
+          cat ../test-binary
+          cat > ../silent.rs <<'RS'
+          fn main() {
+              let args: Vec<String> = std::env::args().collect();
+              std::thread::sleep(std::time::Duration::from_millis(args[1].parse().unwrap()));
+              if !args[3].is_empty() { println!("{}", args[3]); }
+              std::process::exit(args[2].parse().unwrap());
+          }
+          RS
+          rustc -o ../silent.exe ../silent.rs
+      - name: Measure
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cmd //c ver
+          QA_SILENT="$(cygpath -w "$PWD/../silent.exe")" timeout 900 "$(cat ../test-binary)" --exact terminal::tests::qa_3987_silent_program --nocapture
