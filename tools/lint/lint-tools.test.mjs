@@ -763,6 +763,7 @@ test("stale-async-result flags a state change after a wait without a check", asy
     `async function load() { const entry = await read(); limitStore.noteAgentStatus(entry); }`,
     `async function load() { await read(); const request = diffRailStore.beginSnapshot(key); }`,
     `async function load() { await read(); await sessionStore.connect(); }`,
+    `async function load() { await read(); accountRestartStore.begin(id); }`,
   ]) {
     assert.equal((await staleAsyncMessages(code)).length, 1, code);
   }
@@ -841,6 +842,58 @@ test("stale-async-result lets an accepted send write its result to the owner tha
   assert.deepEqual(await staleAsyncMessages(send("operation.owner")), []);
   assert.equal((await staleAsyncMessages(send("owner"))).length, 1);
   assert.equal((await staleAsyncMessages(send("screen.owner"))).length, 1);
+});
+
+test("stale-async-result flags an operation that begins after a wait", async () => {
+  for (const code of [
+    `async function load() { const next = await read(); const operation = operations.begin("load"); if (!operation.isCurrent()) return; setValue(next); }`,
+    `async function load() { const next = await read(); if (operations.begin("load").isCurrent()) setValue(next); }`,
+    `async function load() { let operation = null; const next = await read(); operation = scopeRef.current.begin("load"); if (operation.isCurrent()) setValue(next); }`,
+    `async function load() { const operation = operations.begin(await readKey()); if (operation.isCurrent()) setValue(1); }`,
+    `const load = () => read().then((next) => { const operation = operations.begin("load"); if (operation.isCurrent()) setValue(next); });`,
+    `async function load() { try { await read(); } catch { const operation = operations.begin("load"); if (operation.isCurrent()) setValue(null); } }`,
+    `async function load() {
+       const id = await create();
+       const operation = operations.begin("load");
+       const next = await read(id); if (!operation.isCurrent()) return;
+       setValue(next);
+     }`,
+    `async function load() {
+       const first = operations.begin("first");
+       await create();
+       const second = operations.begin("second");
+       if (!first.isCurrent() || !second.isCurrent()) return;
+       setValue(1);
+     }`,
+    `async function poll() {
+       while (open) { const operation = operations.begin("poll"); const next = await read(); if (operation.isCurrent()) setValue(next); await sleep(); }
+     }`,
+    `async function send() { const reply = await post(); const operation = operations.begin("send"); chatStore.append(operation.owner, reply); }`,
+  ]) {
+    const messages = await staleAsyncMessages(code);
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /begin` starts an operation after a wait\..*above the first await/);
+  }
+});
+
+test("stale-async-result accepts an operation that begins before the wait or after a check", async () => {
+  for (const code of [
+    `async function load() {
+       const first = operations.begin("create");
+       const id = await create(); if (!first.isCurrent()) return;
+       const second = operations.begin("load");
+       const next = await read(id); if (!second.isCurrent()) return;
+       setValue(next);
+     }`,
+    `async function load() {
+       for (const item of items) { const operation = operations.begin("load"); const next = await read(item); if (!operation.isCurrent()) return; setValue(next); }
+     }`,
+    `async function load() { if (cached) { await touch(); } else { const operation = operations.begin("load"); await read(); if (operation.isCurrent()) setValue(1); } }`,
+    `async function load() { await read(); button.onclick = () => operations.begin("load"); }`,
+    `async function resume() { await read(); const end = resumeGuard.begin(); end(); }`,
+  ]) {
+    assert.deepEqual(await staleAsyncMessages(code), [], code);
+  }
 });
 
 test("stale-async-result names the change and teaches the fix", async () => {

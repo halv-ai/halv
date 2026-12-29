@@ -1,7 +1,8 @@
 // A result that arrives after an `await` or in a promise callback can belong to
 // an older request, or to an owner that is no longer on screen. The rule walks
 // each function in execution order and asks one question at every state change:
-// did an `isCurrent()` check run after the last wait?
+// did an `isCurrent()` check run after the last wait? An operation that begins
+// before that check is reported too, because its own check cannot answer this.
 
 const PROMISE_CALLS = new Set(["then", "catch", "finally"]);
 // These run their callback before they return, so no wait comes in between.
@@ -34,7 +35,9 @@ export const staleAsyncResult = {
     schema: [],
     messages: {
       unchecked:
-        "`{{name}}` changes state after a wait without a check that this result is still wanted. A newer request or another owner can already be on screen. Start the work with `const operation = scope.begin(key)` (`useOperationScope` from src/operationScope.ts), and put `if (!operation.isCurrent()) return;` after the last await and before this change. A mounted check is not enough. A store write that belongs to its owner takes `operation.owner` as its first argument.",
+        "`{{name}}` changes state after a wait without a check that this result is still wanted. A newer request or another owner can already be on screen. Before the first await, start the work with `const operation = scope.begin(key)` (`useOperationScope` from src/operationScope.ts). Put `if (!operation.isCurrent()) return;` after the last await and before this change. A mounted check is not enough. A store write that belongs to its owner takes `operation.owner` as its first argument.",
+      lateBegin:
+        "`{{name}}` starts an operation after a wait. Its `isCurrent()` says nothing about the result of that wait, and it can cancel a newer operation with the same key. Move `const operation = scope.begin(key)` above the first await. If this is a second piece of work, put `if (!operation.isCurrent()) return;` for the first operation before this call.",
     },
   },
   create(context) {
@@ -69,11 +72,14 @@ export const staleAsyncResult = {
     };
     const changesState = (node) => isStateSetter(node) || isStoreMember(node);
 
-    const report = (node) => {
+    // Other objects have a `begin()` too. Only the one of a scope takes a key.
+    const startsOperation = (node) => isBegin(node) && node.arguments.length === 1;
+
+    const report = (node, messageId = "unchecked") => {
       if (reported.has(node)) return;
       reported.add(node);
       const callee = node.type === "CallExpression" ? node.callee : node;
-      context.report({ node, messageId: "unchecked", data: { name: sourceCode.getText(callee) } });
+      context.report({ node, messageId, data: { name: sourceCode.getText(callee) } });
     };
 
     const wait = () => {
@@ -119,13 +125,17 @@ export const staleAsyncResult = {
         for (const callback of node.arguments) if (changesState(callback)) report(callback);
       }
       if (current.stale && changesState(node.callee) && !isOwnerOfOperation(node.arguments[0])) report(node);
+      if (current.stale && startsOperation(node)) report(node, "lateBegin");
       return current;
     }
 
     /** The states after `node` is true and after it is false. */
     function branch(node, state) {
       if (state === null) return [null, null];
-      if (isCurrentCheck(node)) return [FRESH, state];
+      if (isCurrentCheck(node)) {
+        const after = run(node.callee.object, state);
+        return [after && FRESH, after];
+      }
       if (node.type === "ChainExpression") return branch(node.expression, state);
       if (node.type === "Literal" && typeof node.value === "boolean") return node.value ? [state, null] : [null, state];
       if (node.type === "UnaryExpression" && node.operator === "!") return branch(node.argument, state).reverse();
