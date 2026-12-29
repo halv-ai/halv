@@ -53,10 +53,10 @@ fn keeps_output_that_only_starts_like_a_cursor_request() {
 }
 
 #[test]
-fn moves_the_earlier_transcript_into_the_scrollback() {
+fn starts_below_the_marker_of_an_earlier_transcript() {
     assert_eq!(
-        read_all(b"\x1b[6nready", Some(3)),
-        ("\r\n\r\n\x1b[Hready".into(), vec!["\x1b[1;1R".into()])
+        read_all(b"\x1b[6nready", Some(4)),
+        ("\r\n\r\n\x1b[2;1Hready".into(), vec!["\x1b[2;1R".into()])
     );
 }
 

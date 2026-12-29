@@ -1,7 +1,6 @@
 use std::io::Read;
 
 const REQUEST: &[u8] = b"\x1b[6n";
-const ANSWER: &str = "\x1b[1;1R";
 
 /// Answers the cursor request that opens each ConPTY output, and returns the
 /// bytes to show before the rest of `reader`.
@@ -12,8 +11,10 @@ const ANSWER: &str = "\x1b[1;1R";
 /// and type into the program.
 ///
 /// `after_prelude` is the number of rows of a terminal whose pane already
-/// shows the transcript of an earlier program. The answer says that the cursor
-/// is at the top, so the transcript must first move into the scrollback.
+/// shows the transcript of an earlier program and a marker line below it. Only
+/// the pane knows where its cursor is. The returned bytes thus scroll the
+/// transcript away until the marker is the first row, and the program starts on
+/// the second row.
 pub(super) fn answer_cursor_request(
     reader: &mut impl Read,
     after_prelude: Option<u16>,
@@ -31,13 +32,12 @@ pub(super) fn answer_cursor_request(
             return start;
         }
     }
-    answer(ANSWER);
-    match after_prelude {
-        Some(rows) => {
-            let mut blank = b"\r\n".repeat(usize::from(rows.saturating_sub(1)));
-            blank.extend_from_slice(b"\x1b[H");
-            blank
-        }
-        None => Vec::new(),
-    }
+    let Some(rows) = after_prelude else {
+        answer("\x1b[1;1R");
+        return Vec::new();
+    };
+    answer("\x1b[2;1R");
+    let mut scroll = b"\r\n".repeat(usize::from(rows.saturating_sub(2)));
+    scroll.extend_from_slice(b"\x1b[2;1H");
+    scroll
 }
