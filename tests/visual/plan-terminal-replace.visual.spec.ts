@@ -23,6 +23,7 @@ type ProbeWindow = HarnessTerminalRestartWindow & {
   __harnessRestartBlocker?: string;
   __harnessPinnedPermission?: string;
   __harnessTerminalWrites?: { sessionId: string; data: string }[];
+  __harnessCloseTimeout?: { closeMs: number; exitMs: number };
 };
 
 const AGENTS = [
@@ -185,4 +186,83 @@ test("the annotation waits in the queue when the new terminal does not take it",
 
   await expect(notice(page)).toContainText("The terminal is closed", { timeout: 10_000 });
   await expectAnnotationInQueue(page);
+});
+
+/** Sends from the composer under the terminal, so the panel already shows the old terminal. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(text);
+  await composer.press("Enter");
+}
+
+const written = async (page: Page) => (await writes(page)).map(({ data }) => data).join("");
+
+/** Records each pane, Resume button and alert that the conversation shows from now on. */
+async function watchPanes(page: Page) {
+  await tabBody(page, CONVERSATION).evaluate((body) => {
+    const seen = { panes: 0, resume: false, notFound: false };
+    const look = () => {
+      seen.panes = Math.max(seen.panes, body.querySelectorAll(".terminal-pane[data-terminal-session-id]").length);
+      seen.resume ||= [...body.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Resume");
+      seen.notFound ||= /was not found/.test(body.textContent ?? "");
+    };
+    look();
+    new MutationObserver(look).observe(body, { subtree: true, childList: true, characterData: true });
+    Object.assign(window, { __planPanes: seen });
+  });
+  return () => page.evaluate(() => (window as unknown as { __planPanes: unknown }).__planPanes);
+}
+
+for (const agent of AGENTS) {
+  test(`a ${agent.agentKind} Plan terminal on screen gives its pane to the new terminal`, async ({ page }) => {
+    await openPlanTerminal(page, agent);
+    await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+    const seen = await watchPanes(page);
+    await sendFromComposer(page, "/init");
+
+    await expect.poll(() => written(page), { timeout: 15_000 }).toContain("/init");
+    const [{ sessionId }] = await writes(page);
+    expect(sessionId).not.toBe(OLD);
+    await expect(pane(page)).toHaveCount(1);
+    await expect(pane(page)).toHaveAttribute("data-terminal-session-id", sessionId);
+    expect(await launches(page)).toHaveLength(1);
+    expect(await seen()).toEqual({ panes: 1, resume: false, notFound: false });
+  });
+}
+
+test("three sends reach the new terminal when the old CLI ends after the limit of the stop", async ({ page }) => {
+  test.setTimeout(60_000);
+  await openPlanTerminal(page, AGENTS[0]);
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  await page.evaluate(() => {
+    (window as unknown as ProbeWindow).__harnessCloseTimeout = { closeMs: 4_000, exitMs: 8_000 };
+  });
+  const seen = await watchPanes(page);
+  for (const text of ["first message", "second message", "third message"]) {
+    await sendFromComposer(page, text);
+    await page.waitForTimeout(1_500);
+  }
+
+  await expect.poll(() => written(page), { timeout: 30_000 })
+    .toMatch(/first message[^]*second message[^]*third message/);
+  expect(await launches(page)).toHaveLength(1);
+  await expect(pane(page)).toHaveCount(1);
+  await expect(pane(page)).not.toHaveAttribute("data-terminal-session-id", OLD);
+  expect(await seen()).toEqual({ panes: 1, resume: false, notFound: false });
+});
+
+test("a CLI that does not end shows a notice, keeps the text, and offers Resume when it ends", async ({ page }) => {
+  test.setTimeout(60_000);
+  await openPlanTerminal(page, AGENTS[0]);
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  await page.evaluate(() => {
+    (window as unknown as ProbeWindow).__harnessCloseTimeout = { closeMs: 1_000, exitMs: 16_000 };
+  });
+  await sendFromComposer(page, "keep this text");
+
+  await expect(notice(page)).toContainText("The old session did not stop in time.", { timeout: 20_000 });
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("keep this text");
+  expect(await launches(page)).toEqual([]);
+  await expect(pane(page)).toHaveCount(1);
+  await expect(pane(page).getByRole("button", { name: "Resume", exact: true })).toBeEnabled({ timeout: 15_000 });
 });

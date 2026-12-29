@@ -685,8 +685,9 @@ struct ManagedTerminal {
     closing: AtomicBool,
     #[cfg(unix)]
     close_gate: CloseGate,
-    // A bulk kill (supervisor restart, quit) sets this mark. Unlike
-    // `closing`, the mark does not stop the supervisor attach thread.
+    // A bulk kill (supervisor restart, quit) and a close that times out set
+    // this mark. Unlike `closing`, the mark does not stop the supervisor
+    // attach thread.
     stop_requested: AtomicBool,
     // A continuation shell gets its prelude once, at spawn.
     prelude: Option<TerminalPrelude>,
@@ -3562,6 +3563,10 @@ fn close_and_remove_supervised_session(
     Ok(summary)
 }
 
+// The supervisor signalled the process, but the process did not end in time.
+#[cfg(unix)]
+const CLOSE_TIMEOUT_ERROR: &str = "timed out waiting for exit";
+
 /// Closes a supervised session with `close`, and applies the closed summary.
 ///
 /// While the close waits, the attach thread holds the events that arrive
@@ -3575,7 +3580,13 @@ fn close_supervised_session_with(
 ) -> TerminalResult<()> {
     let id = session.snapshot().id;
     let mut pending = session.close_gate.begin(&session.closing);
-    let summary = close(&id)?;
+    let summary = close(&id).inspect_err(|error| {
+        // The process has the signal. Its later exit is a stop by Halv, and
+        // no shell must continue it. Set the mark before `closing` resets.
+        if error.contains(CLOSE_TIMEOUT_ERROR) {
+            session.stop_requested.store(true, Ordering::SeqCst);
+        }
+    })?;
     apply_supervisor_summary(
         &mut session
             .record
@@ -7048,6 +7059,8 @@ mod tests {
                 Err("failed to close terminal: timed out waiting for exit".to_string())
             });
             assert!(closed.is_err());
+            // The CLI got the signal, so no shell continues its late exit.
+            assert!(manager.halv_stopped(&session.snapshot().id));
 
             wait_until("late exit", Duration::from_secs(2), || {
                 session.snapshot().status == "exited"

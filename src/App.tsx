@@ -2,6 +2,7 @@ import { canReference, conversationContext, referencedText, textWithoutReference
 import { DotPanel } from "./components/DotPanel";
 import { acpComposerModes, afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
 import {
+  agentSessionWaitsForExit,
   forgetStoppedAgentSession,
   forgetTerminalSession,
   stopTerminalSessionForTabClose,
@@ -8361,7 +8362,15 @@ function App() {
               }
             },
             stop: (id) => agentSessionStore.kill(id),
-            waitForExit: (id) => waitForTerminalExit(id, () => ipc.terminal.list()),
+            waitForExit: (id) => waitForTerminalExit(id, async () => {
+              const terminals = await ipc.terminal.list();
+              if (terminals.some((row) => row.id === id && row.status === "running")) return terminals;
+              // The agent session ends shortly after its terminal. Rust
+              // refuses a pinned resume until then.
+              return (await agentSessionStore.refreshSessions())
+                .filter((row) => agentSessionWaitsForExit(row.status))
+                .map((row) => ({ id: row.id, status: "running" as const }));
+            }),
             create: (launch) => agentSessionStore.create(launch),
             forget: async (id) => {
               await forgetTerminalSession(id, (old) => ipc.terminal.forget({ sessionId: old }));

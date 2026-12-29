@@ -4,6 +4,8 @@ import { mergeStaleSessions, restartChosen, type AccountRestartEntries } from ".
 import type { WalletRestartCheck, WalletStaleSession } from "../src/accountWallet.ts";
 import type { AgentSession, AgentSessionCreateInput } from "../src/agentSessions.ts";
 import { cliSessionResume } from "../src/cliSessionResume.ts";
+import { terminalReplacement } from "../src/terminalReplacement.ts";
+import { terminalStopping } from "../src/terminalStopping.ts";
 import {
   conversationTerminalForSend,
   restartPlanTerminal,
@@ -440,6 +442,80 @@ test("a row that Halv cannot forget does not fail the send", async () => {
     forget: () => Promise.reject(new Error("locked")),
   });
   assert.equal(created.id, "writable");
+});
+
+const closeTimeout = () => Promise.reject(new Error("failed to close terminal: timed out waiting for exit"));
+
+/** The replacements that a panel hears about while `run` runs. */
+async function heard(run: () => Promise<unknown>) {
+  const events: [string, string | null][] = [];
+  const unsubscribe = terminalReplacement.subscribe((...event) => events.push(event));
+  try {
+    await run();
+  } finally {
+    unsubscribe();
+  }
+  return events;
+}
+
+test("three sends to a CLI that ends after the limit of the stop share one new terminal", async () => {
+  const run = steps(false);
+  const exit = deferred<undefined>();
+  const old = session({ id: "slow-pane" });
+  const slow = { ...run.steps, stop: closeTimeout, waitForExit: () => exit.promise };
+  const events = await heard(async () => {
+    const sends = [1, 2, 3].map(() => restartPlanTerminal(old, launch, slow));
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(terminalReplacement.isPending("slow-pane"), true);
+    assert.equal(terminalStopping.has("slow-pane"), true);
+    assert.deepEqual(
+      terminalReplacement.pendingFor({ id: "new", agentKind: "claude", conversationId: "chat" }),
+      ["slow-pane"],
+    );
+    assert.deepEqual(terminalReplacement.pendingFor({ id: "new", agentKind: "codex", conversationId: "chat" }), []);
+    exit.resolve(undefined);
+    assert.deepEqual((await Promise.all(sends)).map(({ id }) => id), ["writable", "writable", "writable"]);
+  });
+  assert.deepEqual(events, [["slow-pane", "writable"]]);
+  assert.equal(run.calls.filter((call) => call === "create").length, 1);
+  assert.equal(terminalReplacement.isPending("slow-pane"), false);
+  assert.equal(terminalReplacement.successorOf("slow-pane"), "writable");
+  // The old terminal never comes back, so its pane still sends nothing.
+  assert.equal(terminalStopping.has("slow-pane"), true);
+});
+
+test("a CLI that does not end fails the send, and the next send can replace it", async () => {
+  const run = steps(false);
+  const old = session({ id: "stuck-pane" });
+  const events = await heard(() => assert.rejects(
+    restartPlanTerminal(old, launch, {
+      ...run.steps,
+      stop: closeTimeout,
+      waitForExit: () => Promise.reject(new Error("did not stop in time")),
+    }),
+    /did not stop in time/,
+  ));
+  assert.deepEqual(events, [["stuck-pane", null]]);
+  assert.equal(run.calls.includes("create"), false);
+  assert.equal(terminalReplacement.isPending("stuck-pane"), false);
+  assert.equal(terminalStopping.has("stuck-pane"), false);
+  assert.equal(run.steps.unfinished.has("stuck-pane"), true);
+  assert.equal((await restartPlanTerminal(old, launch, run.steps)).id, "writable");
+});
+
+test("a stop that Halv cannot send leaves the terminal as it was", async () => {
+  const run = steps(false);
+  const events = await heard(() => assert.rejects(
+    restartPlanTerminal(session({ id: "kept-pane" }), launch, {
+      ...run.steps,
+      stop: () => Promise.reject(new Error("no supervisor")),
+    }),
+    /no supervisor/,
+  ));
+  assert.deepEqual(events, []);
+  assert.equal(run.calls.some((call) => call.startsWith("exit ")), false);
+  assert.equal(terminalReplacement.isPending("kept-pane"), false);
+  assert.equal(terminalStopping.has("kept-pane"), false);
 });
 
 for (const agent of [

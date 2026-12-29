@@ -3600,12 +3600,16 @@ export class FixtureTransport implements Transport {
         const harness = window as Window & {
           __harnessSupervisedClose?: boolean;
           __harnessSupervisedExitDelayMs?: number;
+          __harnessCloseTimeout?: { closeMs: number; exitMs: number };
         };
         const terminal = this.terminalSessions.find(
           (candidate) => candidate.id === session.id,
         );
+        // A close that times out leaves the process with its signal. The
+        // later exit then sends its event.
+        const slow = terminal && harness.__harnessCloseTimeout;
         // A supervised close sends no terminal event, even if the process exits later.
-        const supervisedClose = harness.__harnessSupervisedClose;
+        const supervisedClose = !slow && harness.__harnessSupervisedClose;
         const finish = () => {
           session.status = "exited";
           session.exitCode = 0;
@@ -3627,6 +3631,12 @@ export class FixtureTransport implements Transport {
             }, 0);
           }
         };
+        if (slow) {
+          globalThis.setTimeout(finish, slow.exitMs);
+          return new Promise((_, reject) => globalThis.setTimeout(
+            () => reject(new Error("failed to close terminal: timed out waiting for exit")), slow.closeMs,
+          ));
+        }
         if (terminal && supervisedClose && harness.__harnessSupervisedExitDelayMs) {
           globalThis.setTimeout(finish, harness.__harnessSupervisedExitDelayMs);
         } else {
