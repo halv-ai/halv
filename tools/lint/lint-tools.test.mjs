@@ -316,13 +316,14 @@ test("the Test gate takes a skipped lint job only outside a pull request", async
 
 async function ruleMessages(code, rule) {
   const { Linter } = await import("eslint");
+  const { default: tseslint } = await import("typescript-eslint");
   const { default: halvRules } = await import("./halv-rules.mjs");
   const linter = new Linter();
   const messages = linter.verify(code, [{
     files: ["**/*.js"],
     plugins: { halv: halvRules },
     rules: { [`halv/${rule}`]: "error" },
-    languageOptions: { ecmaVersion: 2022, sourceType: "module", parserOptions: { ecmaFeatures: { jsx: true } } },
+    languageOptions: { parser: tseslint.parser, sourceType: "module", parserOptions: { ecmaFeatures: { jsx: true } } },
   }], "handler.js");
   return messages.map((m) => m.message);
 }
@@ -398,6 +399,23 @@ test("shortcut-resolver flags a key compared with a modifier", async () => {
     `function onKey(event) { if (event.getModifierState("Meta") && event.key === "d") split(); }`,
     `function onKey(event) { return event.metaKey ? event.key === "d" : false; }`,
     `const isSplit = (event) => event.metaKey && event.key === "d";`,
+    // The copy that #461 removed from ProjectTree.tsx: one side of `||` is a chord.
+    `function onKey(event) { if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) openMenu(); }`,
+    `function onKey(event) { if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") { openMenu(); return; } type(event); }`,
+    `function onKey(event) { if (event.key === "Enter") { if (event.metaKey || forced) send(); } }`,
+    `function onKey(event) { if (event.metaKey && event.keyCode === 68) split(); }`,
+    `function onKey(event) { if (event.ctrlKey && [65, 67].includes(event.keyCode)) copy(); }`,
+    `function onKey(event) { if (event.shiftKey && event.key.startsWith("Arrow")) extend(); }`,
+    `const hasMod = (event) => event.metaKey || event.ctrlKey; function onKey(event) { if (hasMod(event) && event.key === "k") open(); }`,
+    `function onKey(event) { if (!hasMod(event)) return; if (event.key === "k") open(); } function hasMod(e) { return e.metaKey || e.ctrlKey; }`,
+    `const isK = (event) => event.key === "k"; function onKey(event) { if (event.metaKey && isK(event)) open(); }`,
+    `const isSplit = (event) => { const mod = event.metaKey; return mod && event.key === "d"; }; function onKey(event) { if (isSplit(event)) split(); }`,
+    `function onKey(event) { if (event.metaKey) { switch (event.key) { case "d": split(); break; case "k": clear(); break; } } }`,
+    `function onKey(event) { if (!event.metaKey) return; switch (event.key) { case "d": split(); } }`,
+    // An event under another name.
+    `function onKey(input) { if (input.metaKey && input.key === "d") split(); }`,
+    `function onKey(press: React.KeyboardEvent, held) { if (held.metaKey && press.key === "d") split(); }`,
+    `function onKey(event) { const native = event.nativeEvent; if (event.metaKey && native.key === "d") split(); }`,
   ]) {
     const messages = await shortcutMessages(code);
     assert.equal(messages.length, 1, code);
@@ -433,6 +451,20 @@ test("shortcut-resolver accepts the resolver and plain editing keys", async () =
     `function onKeyUp(event) { if (event.key === "Control" && !event.ctrlKey) commit(); }`,
     `function onClick(event) { if (event.metaKey) open(); }`,
     `function pick(entry) { return entry.key === "d" && entry.enabled; }`,
+    // No side of the `||` is a chord on its own.
+    `function onKey(event) { if (event.key === "ContextMenu" || event.key === "Enter") openMenu(); }`,
+    `function onKey(event) { if (event.key === "ContextMenu" || eventMatchesAction(event, "project_tree.context_menu", overrides)) openMenu(); }`,
+    `function onKey(event) { if (event.key === "Escape" || event.metaKey) close(); }`,
+    `function onKey(event) { if (event.key !== "Tab" && !event.shiftKey) return; if (event.key === "Tab") focus(); }`,
+    // The `key` or `code` of something that is not an event.
+    `function onClick(event, row) { if (event.metaKey && row.key === "notes") select(row); }`,
+    `function onClick(event, row) { if (event.metaKey && row.key.startsWith("shell:")) select(row); }`,
+    `function onClick(event, { key }) { if (event.shiftKey && key === "notes") extend(); }`,
+    `function onClick(event, error) { if (event.altKey && error.code === "messageNotFound") retry(); }`,
+    `function onKey(event) { if (event.keyCode !== 229 && !event.metaKey) type(); if (event.metaKey && event.keyCode === 229) wait(); }`,
+    `const hasMod = (event) => event.metaKey || event.ctrlKey; function onKey(event) { if (event.key === "ArrowUp" && !hasMod(event)) recall(); }`,
+    `const again = (event) => again(event); function onKey(event) { if (again(event) && event.key === "k") open(); }`,
+    `function onKey(event) { if (event.metaKey) return; switch (event.key) { case "ArrowUp": previous(); } }`,
   ]) {
     assert.deepEqual(await shortcutMessages(code), [], code);
   }

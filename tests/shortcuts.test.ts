@@ -244,6 +244,25 @@ test("a reset that brings back a used default is a conflict", () => {
   );
 });
 
+test("a chord of the terminal splits is a conflict only on macOS", () => {
+  for (const [binding, id] of [["mod+d", "terminal.split_vertical"], ["mod+shift+d", "terminal.split_horizontal"]]) {
+    assert.equal(shortcutConflict("task.new", binding, {}, "MacIntel")?.id, id);
+    for (const platform of ["Win32", "Linux x86_64"]) {
+      assert.equal(shortcutConflict("task.new", binding, {}, platform), null, `${binding} on ${platform}`);
+    }
+  }
+});
+
+test("a fixed chord that every platform has is a conflict on each one", () => {
+  for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
+    assert.equal(
+      shortcutConflict("workspace.focus_next_region", "shift+f10", {}, platform)?.id,
+      "project_tree.context_menu",
+      platform,
+    );
+  }
+});
+
 test("a digit chord conflicts with the tab number shortcut", () => {
   assert.equal(shortcutsOverlap("mod+digit", "mod+3"), true);
   assert.equal(shortcutsOverlap("mod+4", "mod+digit"), true);

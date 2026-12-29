@@ -311,24 +311,34 @@ export const shortcutDefinitions: ShortcutDefinition[] = [
 
 export type FixedShortcutDefinition = Pick<
   ShortcutDefinition,
-  "id" | "defaultBinding" | "defaultBindingOther"
+  "id" | "label" | "defaultBinding" | "defaultBindingOther"
 >;
 
 /** Chords that belong to one component. The shortcuts panel does not list
- *  them. They resolve like every other action, so the component asks
+ *  them, but it refuses them for another action. They resolve like every other action, so the component asks
  *  `eventMatchesAction` and keeps no key rule of its own. */
 export const fixedShortcutDefinitions: readonly FixedShortcutDefinition[] = [
-  { id: "composer.toggle_plan", defaultBinding: "shift+tab" },
+  { id: "composer.toggle_plan", label: "Toggle Plan mode", defaultBinding: "shift+tab" },
   // Ctrl+D is end of input in a terminal, so there is no chord elsewhere.
-  { id: "terminal.split_vertical", defaultBinding: "mod+d", defaultBindingOther: "disabled" },
+  {
+    id: "terminal.split_vertical",
+    label: "Split terminal right",
+    defaultBinding: "mod+d",
+    defaultBindingOther: "disabled",
+  },
   {
     id: "terminal.split_horizontal",
+    label: "Split terminal down",
     defaultBinding: "mod+shift+d",
     defaultBindingOther: "disabled",
   },
-  { id: "task_find.next_match", defaultBinding: "enter" },
-  { id: "task_find.previous_match", defaultBinding: "shift+enter" },
-  { id: "project_tree.context_menu", defaultBinding: "shift+f10" },
+  { id: "task_find.next_match", label: "Next match", defaultBinding: "enter" },
+  { id: "task_find.previous_match", label: "Previous match", defaultBinding: "shift+enter" },
+  {
+    id: "project_tree.context_menu",
+    label: "Open sidebar item menu",
+    defaultBinding: "shift+f10",
+  },
 ];
 
 export type KeyboardShortcutOverrides = Record<string, string>;
@@ -700,16 +710,17 @@ export function shortcutForAction(
   return effectiveShortcut(id, overrides, platform);
 }
 
+/** The other action that uses this chord, or null. The fixed chords count too. */
 export function shortcutConflict(
   id: string,
   binding: string,
   overrides: KeyboardShortcutOverrides,
   platform?: string,
   definitions: readonly ShortcutDefinition[] = shortcutDefinitions,
-) {
+): FixedShortcutDefinition | null {
   if (binding === "disabled") return null;
   return (
-    definitions.find(
+    [...definitions, ...fixedShortcutDefinitions].find(
       (definition) =>
         definition.id !== id &&
         !shortcutsMayShareChord(id, definition.id) &&

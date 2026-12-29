@@ -13,6 +13,7 @@ import {
   shortcutDefinitionsForFlags,
   shortcutFromKeyboardEvent,
   shortcutSearchText,
+  type FixedShortcutDefinition,
   type ShortcutDefinition,
   type KeyboardShortcutOverrides,
 } from "../shortcuts";
@@ -430,7 +431,7 @@ export function KeyboardShortcutsPanel({
   );
 }
 
-function shortcutLabel(definition: ShortcutDefinition, t: Translate) {
+function shortcutLabel(definition: FixedShortcutDefinition, t: Translate) {
   switch (definition.id) {
     case "application.command_menu":
       return t("Command menu");
@@ -510,6 +511,18 @@ function shortcutLabel(definition: ShortcutDefinition, t: Translate) {
       return t("Dictation");
     case "input.stash_draft":
       return t("Stash draft");
+    case "composer.toggle_plan":
+      return t("Toggle Plan mode");
+    case "terminal.split_vertical":
+      return t("Split terminal right");
+    case "terminal.split_horizontal":
+      return t("Split terminal down");
+    case "task_find.next_match":
+      return t("Next match");
+    case "task_find.previous_match":
+      return t("Previous match");
+    case "project_tree.context_menu":
+      return t("Open sidebar item menu");
     default:
       return definition.label;
   }
