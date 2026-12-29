@@ -49,6 +49,9 @@ fn main() {
                 for k in 1..=count { write(&format!("answer {k} of {count}.\r\n")); std::thread::sleep(std::time::Duration::from_millis(8)); }
                 write(&format!("W{}E\r\n", "0123456789".repeat(14)));
             }
+            if let Some(count) = line.strip_prefix("lines ").and_then(|t| t.parse::<u32>().ok()) {
+                for k in 1..=count { write(&format!("answer {k} of {count}.\r\n")); std::thread::sleep(std::time::Duration::from_millis(8)); }
+            }
             line.clear();
         }
     }

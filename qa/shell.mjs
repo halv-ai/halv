@@ -187,7 +187,7 @@ async function main() {
     if (o.narrow) await splitRight(id);
     await pane(id).locator(".xterm-screen").click();
     const wanted = ["QA-AGENT-READY"];
-    if (o.long) { await line(`burst ${o.long}`); await sleep(2500); for (let k = 1; k <= o.long; k++) wanted.push(`answer ${k} of ${o.long}.`); wanted.push("W" + "0123456789".repeat(14) + "E");
+    if (o.long) { await line(`${o.plain ? "lines" : "burst"} ${o.long}`); await sleep(2500); for (let k = 1; k <= o.long; k++) wanted.push(`answer ${k} of ${o.long}.`); if (!o.plain) wanted.push("W" + "0123456789".repeat(14) + "E");
       // What the agent's own pane lost before its end is not about the shell.
       const { all } = await buffer(id), flat = all.join(""), gone = wanted.filter((w) => !flat.includes(w)); c.row.lostBeforeTheEnd = gone; if (gone.length) say("lost before the end", c.name, gone.length);
       await pane(id).locator(".xterm-screen").click(); }
@@ -214,6 +214,7 @@ async function main() {
     await sleep(3500); await shot(`${c.name}-shell`); await firstRow(shell.id, c); await grid(shell.id, c, "shell");
     await useShell(shell.id, "ON", c); wanted.push("[Claude Code exited ", "Microsoft Windows", "ONWindows_NT");
     await history(shell.id, wanted, c, "shell");
+    if (o.long) c.row.prelude = (await invoke("terminal_attach", { sessionId: shell.id })).prelude;
     if (o.then) await o.then(shell.id, c, wanted);
   };
   /** A message starts the agent, which exits 0 after `ms` without any text. */
@@ -266,9 +267,23 @@ async function main() {
       await toTab(1); await size(SMALLER); await toTab(0); await check(id, c, "shown-smaller", w); } }),
     // 5. A narrow split and a conversation longer than the screen.
     ...Object.fromEntries([["button", "fail"], ["automatic", "quit"]].flatMap(([k, end]) => [["same"], ["larger", LARGER], ["smaller", SMALLER]].map(([n, h]) => [`narrow-long-${k}-${n}`, goesOn({ end, narrow: true, long: 90, ...(h ? (end === "fail" ? { afterEnd: h } : { atEnd: h }) : {}) })]))),
+    "long-button-same": goesOn({ end: "fail", long: 90 }),
     "long-button-larger": goesOn({ end: "fail", long: 90, afterEnd: LARGER }),
+    "long-button-smaller": goesOn({ end: "fail", long: 90, afterEnd: SMALLER }),
+    "long-automatic-larger": goesOn({ end: "quit", long: 90, atEnd: LARGER }),
+    // The same without a line that wraps, and in one pane that never had another width.
+    "plain-long-button-same": goesOn({ end: "fail", long: 90, plain: true }),
+    "plain-long-button-larger": goesOn({ end: "fail", long: 90, plain: true, afterEnd: LARGER }),
+    "plain-long-button-smaller": goesOn({ end: "fail", long: 90, plain: true, afterEnd: SMALLER }),
+    "narrow-plain-long-button-larger": goesOn({ end: "fail", narrow: true, long: 90, plain: true, afterEnd: LARGER }),
     // 7. The agent ends at once or after 2 s and writes nothing.
     "silent-at-once": silent(0), "silent-at-once-2": silent(0), "silent-at-once-larger": silent(0, LARGER), "silent-after-2s": silent(2000), "silent-after-2s-smaller": silent(2000, SMALLER),
+    // Control for used-shell-move: a shell that follows no agent, through the same moves.
+    "control-plain-shell-move": async (c) => {
+      const id = await newTab("New Terminal"); await until(() => shows(id), 5000); await size(LARGER);
+      const w = ["alpha'", "Microsoft Windows"]; await command(id, "ON"); w.push("ONWindows_NT"); await splitRight(id); await check(id, c, "split", w);
+      await pane(id).getByRole("button", { name: /^Swap / }).click({ timeout: 6000 }); await sleep(2500); await check(id, c, "swap", w);
+      await pane(id).getByRole("button", { name: /^Rotate / }).click({ timeout: 6000 }); await sleep(2500); await check(id, c, "rotate", w); },
     // Known: a full screen of a shell loses lines when the window grows. Here for the comparison only.
     "known-full-shell-then-larger": goesOn({ end: "quit", then: async (id, c, w) => { for (let k = 1; k <= 25; k++) { await line(`echo out${k}.`); } await sleep(800); for (let k = 1; k <= 25; k++) w.push(`>echo out${k}.`); await size(LARGER); await check(id, c, "larger", w); } }),
     // 6. Close the window and show it again; then end the app and start it again.
