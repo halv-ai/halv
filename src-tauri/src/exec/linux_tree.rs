@@ -9,7 +9,13 @@
 //! This module stops every process of the command before it kills one. A
 //! stopped process cannot fork or exit, and its PID stays valid until the kill.
 
-use std::{collections::HashMap, fs, path::Path, thread, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 const MAX_STOP_ROUNDS: usize = 64;
 /// A scan reads the processes one by one, so it is not a snapshot. A process
@@ -17,6 +23,32 @@ const MAX_STOP_ROUNDS: usize = 64;
 /// stopped in that same scan. The next scan finds such a child.
 const QUIET_SCANS: usize = 2;
 const STOP_POLL: Duration = Duration::from_millis(1);
+/// A thread in a vfork waits in the kernel until its child calls exec or ends.
+/// A child that stopped first does neither, so the thread never shows as
+/// stopped. Callers hold locks during a stop, so it does not use all its rounds
+/// for such a thread. A slow fork has no child to show yet and keeps them.
+const MAX_VFORK_WAIT: Duration = Duration::from_millis(20);
+
+/// What a process can still do after a SIGSTOP, from the least to the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Activity {
+    /// It can run no more code before a SIGCONT or its end.
+    Halted,
+    /// Each thread that is not halted is in a wait that no signal but a SIGKILL
+    /// interrupts.
+    Blocked,
+    Running,
+}
+
+impl Activity {
+    fn of_state(state: char) -> Self {
+        match state {
+            'T' | 't' | 'Z' | 'X' => Self::Halted,
+            'D' => Self::Blocked,
+            _ => Self::Running,
+        }
+    }
+}
 
 /// Names one process. The start time tells it apart from a later process with
 /// the same PID.
@@ -63,26 +95,32 @@ impl Process {
         })
     }
 
-    /// Whether the process can run no more code before a SIGCONT or its end.
-    /// A thread can complete a fork after the first thread stopped or ended.
-    fn is_halted(&self) -> bool {
-        self.first_thread_is_halted() && (self.threads <= 1 || self.all_threads_are_halted())
-    }
-
-    fn first_thread_is_halted(&self) -> bool {
-        matches!(self.state, 'T' | 't' | 'Z' | 'X')
-    }
-
-    /// Reads the threads now, so the result can be newer than `self`. A thread
-    /// that ended in the meantime counts as halted.
-    fn all_threads_are_halted(&self) -> bool {
+    /// A thread can complete a fork after the first thread stopped or ended, so
+    /// the most active thread decides. This reads the other threads now, so the
+    /// result can be newer than `self`. A thread that ended in the meantime
+    /// counts as halted.
+    fn activity(&self) -> Activity {
+        let first = Activity::of_state(self.state);
+        if self.threads <= 1 || first == Activity::Running {
+            return first;
+        }
         let pid = self.identity.pid;
-        fs::read_dir(format!("/proc/{pid}/task")).map_or(true, |threads| {
-            threads
-                .flatten()
-                .filter_map(|thread| Self::read_stat(pid, &thread.path().join("stat")))
-                .all(|thread| thread.first_thread_is_halted())
-        })
+        let Ok(threads) = fs::read_dir(format!("/proc/{pid}/task")) else {
+            return first;
+        };
+        threads
+            .flatten()
+            .filter_map(|thread| Self::read_stat(pid, &thread.path().join("stat")))
+            .map(|thread| Activity::of_state(thread.state))
+            .fold(first, Activity::max)
+    }
+
+    /// Whether a child of this process is stopped, as the child of a vfork is
+    /// when it got the signal before its exec.
+    fn has_stopped_child(&self, table: &HashMap<i32, Process>) -> bool {
+        table
+            .values()
+            .any(|child| child.ppid == self.identity.pid && matches!(child.state, 'T' | 't'))
     }
 }
 
@@ -179,9 +217,31 @@ impl Root {
     }
 }
 
+/// The activity of the most active process in `signaled`. A blocked process
+/// without a stopped child counts as running, because it can be in a fork.
+fn activity_of(signaled: &[Identity], table: &HashMap<i32, Process>) -> Activity {
+    let mut most = Activity::Halted;
+    for member in signaled {
+        let Some(process) = table
+            .get(&member.pid)
+            .filter(|process| process.identity == *member)
+        else {
+            continue;
+        };
+        most = most.max(process.activity());
+        if most == Activity::Running
+            || most == Activity::Blocked && !process.has_stopped_child(table)
+        {
+            return Activity::Running;
+        }
+    }
+    most
+}
+
 /// Stops the root and then its descendants, until `QUIET_SCANS` scans in
 /// sequence find no new process and show that every process that got the
 /// signal obeyed it. A process can complete a fork after it gets the signal.
+/// The stop also ends when only a vfork stays active for `MAX_VFORK_WAIT`.
 fn stop(root: Identity, mut scan: impl FnMut() -> HashMap<i32, Process>) -> Vec<Identity> {
     let mut members = Members {
         known: HashMap::from([(root.pid, root)]),
@@ -192,23 +252,30 @@ fn stop(root: Identity, mut scan: impl FnMut() -> HashMap<i32, Process>) -> Vec<
         signaled.push(root);
     }
     let mut quiet_scans = 0;
+    let mut blocked_since: Option<Instant> = None;
     for _ in 0..MAX_STOP_ROUNDS {
         let table = scan();
         let found = members.extend_from(&table);
         if found.is_empty() {
-            let halted = signaled.iter().all(|member: &Identity| {
-                table
-                    .get(&member.pid)
-                    .is_none_or(|process| process.identity != *member || process.is_halted())
-            });
-            if halted {
-                quiet_scans += 1;
-                if quiet_scans == QUIET_SCANS {
-                    break;
+            match activity_of(&signaled, &table) {
+                Activity::Halted => {
+                    blocked_since = None;
+                    quiet_scans += 1;
+                    if quiet_scans == QUIET_SCANS {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
+                Activity::Blocked => {
+                    if blocked_since.get_or_insert_with(Instant::now).elapsed() >= MAX_VFORK_WAIT {
+                        break;
+                    }
+                }
+                Activity::Running => blocked_since = None,
             }
             thread::sleep(STOP_POLL);
+        } else {
+            blocked_since = None;
         }
         quiet_scans = 0;
         signaled.extend(
@@ -366,6 +433,8 @@ mod tests {
         }
     }
 
+    /// More scans than fit in `MAX_VFORK_WAIT`, because each one of them sleeps.
+    const SCANS_OF_A_SLOW_FORK: usize = 40;
     const CHILD_WITH_A_SESSION: &str = "setsid sh -c 'echo $$; exec sleep 60' & wait";
 
     /// Hides the child of the root from the scans until `is_shown` accepts the
@@ -391,7 +460,7 @@ mod tests {
     fn a_child_that_the_first_quiet_scan_misses_dies() {
         let mut was_halted = false;
         assert_a_late_child_ends(CHILD_WITH_A_SESSION, |root| {
-            std::mem::replace(&mut was_halted, root.is_halted())
+            std::mem::replace(&mut was_halted, root.activity() == Activity::Halted)
         });
     }
 
@@ -401,20 +470,19 @@ mod tests {
         let mut scans = 0;
         assert_a_late_child_ends(CHILD_WITH_A_SESSION, |root| {
             scans += 1;
-            if scans <= 10 {
+            if scans <= SCANS_OF_A_SLOW_FORK {
                 root.state = 'R';
             }
-            scans > 10
+            scans > SCANS_OF_A_SLOW_FORK
         });
     }
 
-    /// The first thread stops at once, but a second one is still in a fork. The
-    /// flag CLONE_VFORK keeps that thread in the kernel while the child runs.
-    /// The child has no other thread, so it hangs if it must give the lock of
-    /// the interpreter to one. The sleep and the long interval prevent that.
-    #[test]
-    fn a_child_of_a_fork_in_a_second_thread_dies() {
-        let script = format!(
+    /// A second thread forks a child with its own session. The flag CLONE_VFORK
+    /// keeps that thread in the kernel while the child runs. The child has no
+    /// other thread, so it hangs if it must give the lock of the interpreter to
+    /// one. The sleep and the long interval prevent that.
+    fn vfork_in_a_second_thread() -> String {
+        format!(
             r#"exec python3 -c '
 import ctypes, os, signal, sys, threading, time
 sys.setswitchinterval(1000)
@@ -430,12 +498,38 @@ signal.pause()
 '"#,
             libc::SYS_clone,
             libc::CLONE_VFORK | libc::SIGCHLD
-        );
+        )
+    }
+
+    /// The first thread stops at once, but a second one is still in a fork. No
+    /// scan shows a child, so the stop does not take the fork for a vfork.
+    #[test]
+    fn a_child_of_a_fork_in_a_second_thread_dies() {
         let mut scans = 0;
-        assert_a_late_child_ends(&script, |root| {
-            scans += usize::from(root.first_thread_is_halted());
-            scans > 10
+        assert_a_late_child_ends(&vfork_in_a_second_thread(), |root| {
+            scans += usize::from(Activity::of_state(root.state) == Activity::Halted);
+            scans > SCANS_OF_A_SLOW_FORK
         });
+    }
+
+    /// The child stops before its exec, so the thread that waits for it never
+    /// shows as stopped. Each round sleeps, so the time limit ends the stop
+    /// before the last round.
+    #[test]
+    fn a_vfork_with_a_stopped_child_does_not_use_all_the_rounds() {
+        let (mut child, root, printed) = start(&vfork_in_a_second_thread(), 1);
+        let identity = root.identity.unwrap();
+        let mut scans = 0;
+        let descendants = stop(identity, || {
+            scans += 1;
+            process_table()
+        });
+        assert_eq!(state(printed[0]), Some('T'));
+        kill(identity, &descendants);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_ends(printed[0]);
+        assert_eq!(descendants, printed);
+        assert!(scans < MAX_STOP_ROUNDS, "{scans} scans");
     }
 
     /// The scans before the first child and after it are quiet, but they are
@@ -495,7 +589,7 @@ signal.pause()
             let descendants = stop(identity, process_table);
             let running: Vec<Process> = processes_with_argument(&marker)
                 .into_iter()
-                .filter(|process| !process.is_halted())
+                .filter(|process| process.activity() != Activity::Halted)
                 .collect();
             kill(identity, &descendants);
             assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
