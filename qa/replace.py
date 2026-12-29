@@ -203,7 +203,10 @@ def old(agent):
 SECOND = "00000482-0000-4000-8000-000000000002"
 def second(a):
     d = "%s/accounts/claude/%s" % (a.data, SECOND); os.makedirs(d + "/home", mode=0o700, exist_ok=True); json.dump({"version": 1, "provider": "claude", "id": SECOND}, open(d + "/account.json", "w"))
-    json.dump({"oauthAccount": {"emailAddress": "second@halv-qa.invalid", "accountUuid": SECOND, "organizationUuid": "00000000-0000-4000-8000-000000000002", "organizationName": "Halv QA second"}}, open(d + "/home/.claude.json", "w")); return d + "/home"
+    json.dump({"oauthAccount": {"emailAddress": "second@halv-qa.invalid", "accountUuid": SECOND, "organizationUuid": "00000000-0000-4000-8000-000000000002", "organizationName": "Halv QA second"}}, open(d + "/home/.claude.json", "w"))
+    # As an account that Halv added: a login (a made-up value, valid for no service) and the conversations of the system folder.
+    f = d + "/home/.credentials.json"; json.dump({"claudeAiOauth": {"accessToken": "qa-fixture-not-a-token", "expiresAt": 4102444800000}}, open(f, "w")); os.chmod(f, 0o600)
+    shared = a.home + "/.claude/projects"; os.makedirs(shared, exist_ok=True); os.path.lexists(d + "/home/projects") or os.symlink(shared, d + "/home/projects"); return d + "/home"
 def account(answer):
     agent = "claude"; id = P.cid(70); a = begin("7-account-switch-" + answer, [(id, "Plan terminal", agent, "skip_all", {}), P.OTHER], start=False); home = second(a); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window()
     call = lambda cmd, **k: a.ajs("return await window.__TAURI_INTERNALS__.invoke(a[0],a[1])", cmd, k); say("accounts", json.dumps(call("wallet_list"))[:900]); p = open_plan(a, id, "Plan terminal", agent)
@@ -220,8 +223,8 @@ def account(answer):
     a.kill()
 def pinned(a, id, agent, t):
     """The kept terminal is pinned to its account and permission. Plan on, the app opens again, the saved permission changes, Plan off, send."""
-    n = "7-pinned-permission"; r0 = [r for r in rows_(a) if r["status"] == "running"]; say("pinned row", r0)
-    if not (r0 and r0[-1].get("pinned_account_id")): check(n + ": the kept terminal is pinned", False, r0); return
+    n = "7-pinned-permission"; r0 = [{k: r.get(k) for k in ("id", "status", "pinnedAccountId", "cliSessionId")} for r in a.ajs("return await window.__TAURI_INTERNALS__.invoke('agent_session_list')") if r.get("status") == "running"]; say("pinned row", r0)
+    if not (r0 and r0[-1].get("pinnedAccountId")): check(n + ": the kept terminal is pinned", False, r0); return
     palette(a, "plan"); a.until(lambda: saved(a, id)[0] == "plan", 15, "Plan on"); a.quit(); time.sleep(2)
     if P.alive(t): os.kill(t, 9)
     c = sqlite3.connect(a.db_path); c.execute("update conversations set approval_policy_override='ask' where id=?", (id,)); c.commit(); c.close()
