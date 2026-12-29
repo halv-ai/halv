@@ -1,16 +1,16 @@
-name: QA of the Plan terminal of PR 482 (Linux app)
+name: Dev check of the Plan terminal of PR 482 (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr482-native-plan-terminal]
-    paths: [qa/**, .github/workflows/qa-pr482-linux.yml]
+    branches: [qa/pr482-dev-4077-native]
+    paths: [qa/**, .github/workflows/dev-pr482-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr482-linux-${{ github.run_id }}
+  group: dev-pr482-linux-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -25,12 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: main
-            sha: c13a0392dbe1e0892cad7815030da098122b16c1
           - build: head
-            sha: e7e6347bc411a7c638a6eb19c83018e0bf95167b
-          - build: old # the tag v1.12.1
-            sha: 0d8c16efb6f145df54dff17798c217e8fe7d24fc
+            sha: 9b9bcb01793c85423fd5c2bc8399f2e5f1158b8a
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: pkg
@@ -114,18 +110,12 @@ jobs:
       fail-fast: false
       matrix:
         build: [head]
-        part: [account]
+        part: [first, fresh, leftover, panel, burst, noid busy other, reopen, account]
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr482-linux-${{ matrix.build == 'main' && 'c13a0392dbe1e0892cad7815030da098122b16c1' || 'e7e6347bc411a7c638a6eb19c83018e0bf95167b' }}
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part == 'old'
-        with:
-          path: ${{ runner.temp }}/builds
-          key: qa-pr482-linux-0d8c16efb6f145df54dff17798c217e8fe7d24fc
+          key: qa-pr482-linux-${{ matrix.build == 'main' && 'c13a0392dbe1e0892cad7815030da098122b16c1' || '9b9bcb01793c85423fd5c2bc8399f2e5f1158b8a' }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
