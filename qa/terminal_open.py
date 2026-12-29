@@ -13,9 +13,10 @@ EXPECT_TERMINAL = os.environ["QA_BUILD"] == "both"
 serial = 0
 
 
-def shell_tabs(h): return h.js("return [...document.querySelectorAll('[data-workspace-tab-key^=\"shell:\"]:not([data-overflow])')].map(e=>e.getAttribute('data-workspace-tab-key'))")
-def active(h): return h.js("return document.querySelector('[data-workspace-tab-key][aria-selected=true]:not([data-overflow])')?.getAttribute('data-workspace-tab-key')??null")
-def panes(h): return h.js("return [...document.querySelectorAll('.terminal-pane[data-terminal-session-id]')].filter(q.shown).length")
+def shell_tabs(h): return h.js("return [...document.querySelectorAll('[data-workspace-tab-key^=\"shell:\"]')].map(e=>e.getAttribute('data-workspace-tab-key'))")
+def tabs_open(h): return h.js("return [...document.querySelectorAll('[data-workspace-tab-key]')].map(e=>[e.getAttribute('data-workspace-tab-key'),e.hasAttribute('data-overflow')])")
+def active(h): return h.js("return document.querySelector('[data-workspace-tab-key][aria-selected=true]')?.getAttribute('data-workspace-tab-key')??null")
+def panes(h): return h.js("return [...document.querySelectorAll('.conversation-mode-surface[data-active=\"true\"] .terminal-pane[data-terminal-session-id]')].filter(q.shown).length")
 
 
 def shells(h):
@@ -46,7 +47,7 @@ def close_tab(h, key):
 def alive(h, key):
     """Opens the tab, types a command in its shell and looks for its result on the disk."""
     global serial; serial += 1; name = "qaterm%03d" % serial
-    open_tab(h, key); n = panes(h); p = h.js("const e=[...document.querySelectorAll('.terminal-xterm-host,.terminal-pane')].find(q.shown);return e?q.rect(e):null")
+    open_tab(h, key); n = panes(h); p = h.js("const e=[...document.querySelectorAll('.conversation-mode-surface[data-active=\"true\"] .terminal-pane')].find(q.shown);return e?q.rect(e):null")
     if not p: return {"tab": key, "panes": n, "command_ran": False}
     x11.move(*h.screen(p)); x11.click(); time.sleep(.4); x11.type("touch " + name); x11.key(RETURN)
     end = time.time() + 6; found = False
@@ -55,12 +56,14 @@ def alive(h, key):
 
 
 def clear(h):
-    """Closes each terminal tab of the case before."""
-    for key in shell_tabs(h):
-        close_tab(h, key)
-        try: h.a.until(lambda: key not in shell_tabs(h), 10, "closed " + key)
-        except AssertionError as e: say(str(e)[:150])
-    time.sleep(1.5)
+    """Closes each tab of the case before, so that no tab goes to the More menu."""
+    for _ in range(12):
+        left = tabs_open(h)
+        if not left: break
+        key = next(k for k, more in left if not more); close_tab(h, key)
+        try: h.a.until(lambda: key not in [k for k, _ in tabs_open(h)], 8, "closed " + key)
+        except AssertionError as e: say(str(e)[:150]); x11.key(es.ESCAPE)
+    time.sleep(1.5); left = tabs_open(h); assert not left, "tabs stay open: %s" % left
 
 
 def make(case):

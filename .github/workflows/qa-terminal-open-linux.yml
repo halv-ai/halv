@@ -29,9 +29,9 @@ jobs:
           - build: main
             sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0
           - build: fix
-            sha: 0b9bb5fd87677ef5a6eb546a833c89375e2c1e46
+            sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0
           - build: both
-            sha: da2fd54e26ab3a80d2522b176b9a1e888b60b1a5
+            sha: 41099d3ed6faa45875d479b183200f07feef5924
     steps:
       - name: Restore the built app
         id: app
@@ -120,8 +120,8 @@ jobs:
       matrix:
         include:
           - { build: main, control: 1, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: fix, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 0b9bb5fd87677ef5a6eb546a833c89375e2c1e46 }
-          - { build: both, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: da2fd54e26ab3a80d2522b176b9a1e888b60b1a5 }
+          - { build: fix, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
+          - { build: both, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 41099d3ed6faa45875d479b183200f07feef5924 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
