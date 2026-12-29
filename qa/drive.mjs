@@ -26,12 +26,17 @@ mode("echo");
 const log = fs.openSync(path.join(out, "app.log"), "a");
 const app = spawn(path.join(root, "pkg", "halv.exe"), [], {
   cwd: root, stdio: ["ignore", log, log],
-  env: { ...process.env, HOME: home, PATH: bin + ";" + process.env.PATH, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222", RUST_BACKTRACE: "1" },
+  env: { ...process.env, HOME: home, PATH: bin + ";" + process.env.PATH, RUST_BACKTRACE: "1" },
 });
 app.on("exit", (c, s) => say("app exit", c, s));
 let browser;
 for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null); }
-if (!browser) { say("GAP no debugging port"); process.exit(2); }
+if (!browser) {
+  const ps = (c) => { try { return execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }).trim(); } catch (e) { return String(e).slice(0, 300); } };
+  say("webview", ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='halv.exe'\" | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"));
+  say("listening", ps("Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 9222 | Out-String"));
+  say("GAP no debugging port"); app.kill(); process.exit(2);
+}
 let page;
 for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url())); if (!page) await sleep(500); }
 say("page", page.url());
