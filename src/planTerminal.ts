@@ -1,4 +1,8 @@
-import type { WalletRestartBlocker, WalletRestartCheck } from "./accountWallet.ts";
+import type {
+  WalletRestartBlocker,
+  WalletRestartCheck,
+  WalletStaleSession,
+} from "./accountWallet.ts";
 import type {
   AgentKind,
   AgentResumeMissing,
@@ -80,6 +84,10 @@ export type PlanTerminalSteps = {
   cannotResumeMessage: () => string;
   /** wallet_restart_check. Without an account, the target is the active one. */
   check: (sessionId: string, accountId?: string) => Promise<WalletRestartCheck>;
+  /** True when the user already selected Restart for this account switch. */
+  restartChosen: (session: WalletStaleSession) => boolean;
+  /** The error for a terminal whose account switch has no answer yet. */
+  chooseAccountMessage: () => string;
   /** The error for an account that cannot resume the terminal. */
   blockedMessage: (blocker: WalletRestartBlocker) => string;
   stop: (sessionId: string) => Promise<unknown>;
@@ -98,7 +106,8 @@ function usesWalletAccount({ agentKind, laneKind }: AgentSession) {
 
 /**
  * Checks the account of the new process while the old one still runs. A
- * terminal that the user kept on its account stays on that account.
+ * terminal that the user kept on its account stays on that account. A send
+ * never answers an account switch for the user.
  */
 async function planResume(session: AgentSession, steps: PlanTerminalSteps): Promise<ResumePlan> {
   // Rust keeps a pinned Claude pane on its account, and the check refuses it.
@@ -108,6 +117,11 @@ async function planResume(session: AgentSession, steps: PlanTerminalSteps): Prom
     throw cause;
   });
   if (!check) return {};
+  // Before the blockers: they are about the active account, and the user can
+  // still keep the old one.
+  if (check.unansweredSwitch && !steps.restartChosen(check.unansweredSwitch)) {
+    throw new Error(steps.chooseAccountMessage());
+  }
   const accountId = check.keptAccountId;
   if (accountId) check = await steps.check(session.id, accountId);
   if (check.blocker) throw new Error(steps.blockedMessage(check.blocker));

@@ -2065,6 +2065,7 @@
   "This session stays open. Continue in this terminal when you have quota again.": "이 세션은 열린 상태로 유지됩니다. 사용량이 다시 확보되면 이 터미널에서 계속하세요.",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.": "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.": "이 터미널은 자체 탭에 표시됩니다.",
+  "This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.": "이 터미널은 아직 전환 전 계정으로 실행 중입니다. 터미널은 열린 상태로 유지됩니다. 터미널의 계정 알림에서 \"재시동\" 또는 \"이전 계정 유지\"를 선택한 다음 다시 보내세요.",
   "This turn changed files outside the project. Halv cannot undo these changes.": "이번 턴에서 프로젝트 외부의 파일이 변경되었습니다. Halv는 이 변경 사항을 되돌릴 수 없습니다.",
   "This turn is not revertible because Halv could not safely capture its preimage.": "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.": "This update includes reliability improvements, bug fixes, and interface polish.",

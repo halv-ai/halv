@@ -2078,6 +2078,7 @@
   "This session stays open. Continue in this terminal when you have quota again.",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.",
+  "This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.",
   "This turn changed files outside the project. Halv cannot undo these changes.",
   "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.",
