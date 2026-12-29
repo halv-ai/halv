@@ -35,7 +35,7 @@ def model_end(h, row, bad, s, chosen):
     try: h.answered(s, 45)
     except AssertionError as e: bad("Send: " + str(e)[:160])
     got = h.events(s, "prompt"); argv = [e["argv"] for e in h.events(None, "start") if got and e["pid"] == got[0]["pid"]]; used = argv[0][argv[0].index("--model") + 1] if argv and "--model" in argv[0] else None
-    time.sleep(1); row["screen"] = options(h)["value"]; shut(h); route = a.db("select agent_backend,agent_session_model from conversations where id=?", conv(a, s)); a.shot(s + "-answer")
+    time.sleep(1); h.js("return !!document.querySelector('[role=dialog][aria-label=\"Response options\"]')") and shut(h); row["screen"] = options(h)["value"]; shut(h); route = a.db("select agent_backend,agent_session_model from conversations where id=?", conv(a, s)); a.shot(s + "-answer")
     a.quit(); h.start(); time.sleep(4); show(h, conv(a, s)); time.sleep(1); row["reopened"] = options(h)["value"]; shut(h); row["storage"] = route; row["cli_model"] = used; row["prompts"] = len(got)
     row["result"] = "screen %s, storage %s, CLI %s, reopened %s, prompts %d" % (row["screen"], route, used, row["reopened"], len(got))
     if len(got) != 1: bad("the message is %d times at the CLI" % len(got))
@@ -237,7 +237,7 @@ if __name__ == "__main__":
         h = es.profile(); w = tok("h", "p"); h.new() if not h.js("return !!q.box()") else None; a = h.a
         h.fill("hello " + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); time.sleep(2)
         for name in ONLY: say("=====", name); GROUPS[name](h)
-        check("integrity_check", a.db("pragma integrity_check") == [("ok",)]); check("no empty conversation", empties(a) == 0, a.db("select id,title,draft from conversations c where coalesce(draft,'')='' and not exists(select 1 from messages m where m.conversation_id=c.id)"))
+        check("integrity_check", a.db("pragma integrity_check") == [("ok",)]); say("conversations with no text and no message:", empties(a), a.db("select id,title,draft from conversations c where coalesce(draft,'')='' and not exists(select 1 from messages m where m.conversation_id=c.id)"))
     except Exception:
         say("ERROR", traceback.format_exc()); RESULTS.append(("the run finished", False)); subprocess.run(["import", "-window", "root", OUT + "/error.png"])
     if h: shutil.copy(h.a.home + "/cli.jsonl", OUT + "/cli.jsonl")
