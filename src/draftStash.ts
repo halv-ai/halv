@@ -110,6 +110,26 @@ export function writeDraftStash(
   storage.setItem(STORAGE_KEY, JSON.stringify(map));
 }
 
+const WAITING = "waiting:";
+
+/** The scope for a copy of the input of a new conversation, until that conversation saves it. */
+export function waitingDraftScope(id: string, projectId: number | null) {
+  return `${WAITING}${id}:${referenceScope(null, projectId)}`;
+}
+
+/** After a restart, no conversation waits for these copies. Each goes to the stash of its project. */
+export function recoverWaitingDrafts(storage: StashStorage | null) {
+  const map = readMap(storage);
+  const waiting = Object.keys(map).filter((scope) => scope.startsWith(WAITING));
+  if (!storage || waiting.length === 0) return;
+  for (const scope of waiting) {
+    const project = scope.split(":").slice(2).join(":");
+    map[project] = [...map[scope], ...(map[project] ?? [])];
+    delete map[scope];
+  }
+  storage.setItem(STORAGE_KEY, JSON.stringify(map));
+}
+
 export type StashAddResult =
   | { ok: true; list: StashedDraft[] }
   | { ok: false; reason: "empty" | "full"; list: StashedDraft[] };

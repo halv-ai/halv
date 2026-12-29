@@ -75,9 +75,10 @@ async function openRunningNewConversation(
     const path = "/src/ipc.ts";
     const { ipc } = (await import(path)) as typeof import("../../src/ipc");
     const send = ipc.chat.send;
-    const state = { sent: [] as Sent[], release: () => {} };
-    const gate = new Promise<void>((resolve) => {
+    const state = { sent: [] as Sent[], release: () => {}, refuse: () => {} };
+    const gate = new Promise<void>((resolve, reject) => {
       state.release = resolve;
+      state.refuse = () => reject(new Error("Fixture: the first message was refused"));
     });
     ipc.chat.send = async (request) => {
       state.sent.push({
@@ -148,6 +149,85 @@ for (const input of ["typed text", "deleted text", "a reference"] as const) {
     expect(await turn.evaluate((state) => state.sent.length)).toBe(1);
   });
 }
+
+const navigation = (page: Page) => page.getByRole("complementary", { name: "Conversation navigation" });
+
+function openOtherConversation(page: Page) {
+  return navigation(page).getByRole("button", { name: /Proxy restart investigation/ }).first().click();
+}
+
+function savedDrafts(page: Page) {
+  return page.evaluate(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    return (await ipc.storage.listConversations()).filter((row) => row.draft)
+      .map((row) => ({ draft: row.draft, projectId: row.projectId, messageCount: row.messageCount }));
+  });
+}
+
+/** The texts in the draft stash, with the copies for a restart. */
+function stashedTexts(page: Page) {
+  return page.evaluate(() => {
+    const stash = JSON.parse(localStorage.getItem("halv.composer.draftStash.v1") ?? "{}") as Record<string, { text: string }[]>;
+    return Object.values(stash).flat().map((item) => item.text);
+  });
+}
+
+for (const view of ["the same view", "another conversation"] as const) {
+  test(`text typed during a first reply is in the saved drafts after a restart from ${view}`, async ({ page }) => {
+    await openRunningNewConversation(page);
+    await composer(page).pressSequentially("Next message");
+    if (view === "another conversation") {
+      await openOtherConversation(page);
+      await expect(composer(page)).toHaveValue("");
+    }
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "chat-active", { timeout: 90_000 });
+    await navigation(page).getByRole("button", { name: /^(New chat|New task)$/ }).click();
+    await chooseProject(page, "Halv Desktop");
+    await page.getByRole("button", { name: "Stashed drafts: 1", exact: true }).click();
+    await page.screenshot({ path: test.info().outputPath("after-restart.png") });
+    await page.getByRole("button", { name: "Restore stashed draft: Next message" }).click();
+    await expect(composer(page)).toHaveValue("Next message");
+    expect(await stashedTexts(page)).toEqual([]);
+  });
+}
+
+test("text typed during a first reply stays with its conversation after a project switch", async ({ page }) => {
+  const turn = await openRunningNewConversation(page);
+  await composer(page).pressSequentially("Next message");
+  await attachImage(page, "second.png");
+  await chooseProject(page, "Design System");
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Remove second.png" })).toHaveCount(0);
+  await composer(page).pressSequentially("Other project");
+  await turn.evaluate((state) => state.release());
+
+  await expect.poll(async () => (await savedDrafts(page)).sort((a, b) => a.draft.localeCompare(b.draft))).toMatchObject([
+    { draft: "Next message", projectId: 1, messageCount: 2 },
+    { draft: "Other project", projectId: 2 },
+  ]);
+  await expect(composer(page)).toHaveValue("Other project");
+  await expect.poll(() => stashedTexts(page)).toEqual([]);
+  expect(await turn.evaluate((state) => state.sent.length)).toBe(1);
+});
+
+test("text with an image becomes a draft when the first message is refused in another view", async ({ page }) => {
+  const turn = await openRunningNewConversation(page);
+  await composer(page).pressSequentially("Next message");
+  await attachImage(page, "second.png");
+  await openOtherConversation(page);
+  await expect(composer(page)).toHaveValue("");
+  await turn.evaluate((state) => state.refuse());
+
+  await expect.poll(() => savedDrafts(page)).toMatchObject([{ draft: "Next message", projectId: 1, messageCount: 0 }]);
+  await expect(composer(page)).toHaveValue("");
+  await expect.poll(() => stashedTexts(page)).toEqual([]);
+  await navigation(page).getByText("Next message", { exact: true }).first().click();
+  await expect(composer(page)).toHaveValue("Next message");
+  await expect(page.getByRole("button", { name: "Remove second.png" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("refused-with-image.png") });
+});
 
 async function chooseAccess(page: Page, label: string) {
   const agent = page.getByRole("radio", { name: "Agent", exact: true });

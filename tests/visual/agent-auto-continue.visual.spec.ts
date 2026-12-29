@@ -1521,6 +1521,19 @@ for (const reply of ["fails", "succeeds"] as const) {
   }
 }
 
+test("first subscription route: text typed before the first reply is in the saved drafts after a restart", async ({ page }) => {
+  const { source } = await retryInWorktreeOnSecondSubscription(page);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.pressSequentially(FOLLOW_UP);
+  await treeRow(page, `conversation:${source}`).click();
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${source}`);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => {
+    const stash = JSON.parse(localStorage.getItem("halv.composer.draftStash.v1") ?? "{}") as Record<string, { text: string }[]>;
+    return Object.entries(stash).map(([scope, drafts]) => [scope, drafts.map((draft) => draft.text)]);
+  }), { timeout: 90_000 }).toEqual([[expect.stringMatching(/^new:\d+$/), [FOLLOW_UP]]]);
+});
+
 test("first subscription route: a failed first reply in a new worktree leaves another conversation on screen", async ({ page }) => {
   const { source, conversationId, release } = await retryInWorktreeOnSecondSubscription(page);
   const composer = page.getByRole("textbox", { name: "Message" });

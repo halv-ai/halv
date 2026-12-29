@@ -32,6 +32,20 @@ type NewTurnInput = {
   queuedIds: Set<string>;
   /** The composer that the user left. `references` is the scope that keeps its references. */
   left?: { text: string; attachments: ImageAttachment[]; references: string };
+  /** The stash scope with a copy of the text, for when Halv closes during the wait. */
+  copy: string;
+  /** Text that a conversation has and storage does not have yet. */
+  unsaved?: { conversationId: string; text: string };
+  /** The choices of the composer when the user typed the text. */
+  typedWith?: NewDraftSettings;
+};
+
+export type NewDraftSettings = {
+  effort: string;
+  row: Omit<
+    Parameters<typeof import("./ipc.ts").ipc.storage.createConversationDraft>[0],
+    "conversationId" | "draft"
+  >;
 };
 
 export type TurnState = {

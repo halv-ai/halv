@@ -15,7 +15,9 @@ import {
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
-import { mentionPathsInText, movedReferences, readDraftStash, referenceScope, writeDraftStash } from "../src/draftStash.ts";
+import {
+  mentionPathsInText, movedReferences, readDraftStash, recoverWaitingDrafts, referenceScope, waitingDraftScope, writeDraftStash,
+} from "../src/draftStash.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
@@ -125,9 +127,9 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     messages: [], setDraftState: (_text: string) => {}, setDraftAttachmentsState: noOp,
     flushSync: (update: () => void) => update(), renderedDraft: () => scope.draftRef.current,
     draftAttachmentsByConversationRef: { current: new Map() }, draftAttachmentsRef: { current: [] },
-    composerDraftOwnerRef: { current: null }, composerTurnRef: { current: null }, migrateConversationTurnState: noOp,
+    composerDraftOwnerRef: { current: null }, composerTurnRef: { current: null }, newTurnInputsRef: { current: new Set() }, migrateConversationTurnState: noOp,
     createConversationDraft: (_text: string): void => assert.fail("the text must not start a conversation"),
-    browserDraftStashStorage: () => null, readDraftStash, writeDraftStash, mentionPathsInText,
+    browserDraftStashStorage: () => null, readDraftStash, waitingDraftScope, writeDraftStash, mentionPathsInText, composingWorkspaceId: () => null,
     NEW_THREAD, GOAL_KICKOFF_TEXT: "Start working toward the goal.", queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     draftsByConversationRef: { current: composerDrafts },
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
@@ -244,7 +246,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       "flushConversationDraft", "clearComposerDraftLocally", "restoreComposerDraftLocally", "switchComposerDraft",
       "resolvePendingNewTurnConversation",
       "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice", "handleQueueMessage", "makeQueuedMessage"] : []),
-    "newTurnKeepsInput", "leaveNewTurnComposer", "giveNewTurnInput", "moveNewTurnQueue",
+    "newTurnKeepsInput", "leaveNewTurnComposer", "parkNewTurnInput", "giveNewTurnInput", "moveNewTurnQueue",
+    "copyNewTurnInputs", "newStashedDraft", "stashNewTurnText", "keepNewTurnDraft", "newDraftSettings", "rememberDraftSettings",
     "saveDraftAfterMessage", "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
@@ -1133,6 +1136,16 @@ async function pendingNewConversation(t: test.TestContext, route: NewTurnRoute, 
     referencesOf: (conversationId: string | null) => scopes.get(referenceScope(conversationId, 1)) ?? [],
     addReference: (reference: string) => { scopes = new Map(scopes).set(referenceScope(null, 1), [reference]); },
     stashed: () => readDraftStash(scope.browserDraftStashStorage(), referenceScope(null, 1)).map((item) => item.text),
+    /** What the saved drafts of the project have if Halv closes now and opens again. */
+    reopened() {
+      const copy = new Map(stash);
+      const storage = {
+        getItem: (key: string) => copy.get(key) ?? null,
+        setItem: (key: string, value: string) => { copy.set(key, value); },
+      };
+      recoverWaitingDrafts(storage);
+      return readDraftStash(storage, referenceScope(null, 1)).map((item) => item.text);
+    },
     /** What each way out of the empty composer does. */
     open(conversationId: string | null) {
       handlers.switchComposerDraft(conversationId);
@@ -1233,6 +1246,86 @@ for (const route of ["another subscription", "the default account"] as const) {
       }
       assert.deepEqual([turn.created, turn.opened], [[], []]);
       assert.deepEqual(turn.stashed(), ["NEXT"]);
+    });
+  }
+
+  for (const view of ["the same view", "another view"] as const) {
+    test(`text typed during a first message on ${route} is there after a restart from ${view}`, async (t) => {
+      const turn = await pendingNewConversation(t, route);
+      turn.handlers.setDraft("N");
+      turn.handlers.setDraft("NEXT");
+      if (view === "another view") turn.open("b");
+      assert.deepEqual(turn.reopened(), ["NEXT"]);
+      assert.deepEqual(turn.stashed(), [], "the project does not show the copy during the wait");
+      await turn.end("succeeds");
+      assert.deepEqual(turn.reopened(), ["NEXT"], "storage does not have the text yet");
+      await delay(320);
+      assert.deepEqual(turn.saves, [[turn.id, "NEXT"]]);
+      assert.deepEqual([turn.reopened(), turn.created], [[], []]);
+    });
+  }
+
+  test(`the copy of text typed during a first message on ${route} goes away with the text`, async (t) => {
+    const turn = await pendingNewConversation(t, route);
+    turn.handlers.setDraft("typo");
+    assert.deepEqual(turn.reopened(), ["typo"]);
+    turn.handlers.setDraft("");
+    assert.deepEqual(turn.reopened(), []);
+  });
+
+  test(`the copy of text typed during a first message on ${route} stays until a save succeeds`, async (t) => {
+    const turn = await pendingNewConversation(t, route);
+    const save = turn.app.storage.setConversationDraft;
+    turn.app.storage.setConversationDraft = () => Promise.reject(new Error("the disk is full"));
+    turn.handlers.setDraft("NEXT");
+    await turn.end("succeeds");
+    await delay(320);
+    assert.deepEqual(turn.reopened(), ["NEXT"]);
+    turn.app.storage.setConversationDraft = save;
+    turn.handlers.setDraft("NEXT TEXT");
+    await delay(320);
+    assert.deepEqual([turn.saves, turn.reopened()], [[[turn.id, "NEXT TEXT"]], []]);
+  });
+
+  test(`no copy stays when the user sends the text as soon as the conversation on ${route} opens`, async (t) => {
+    const turn = await pendingNewConversation(t, route);
+    turn.handlers.setDraft("NEXT");
+    await turn.end("succeeds");
+    turn.app.held.clear();
+    turn.handlers.submitComposer();
+    await turn.flush();
+    await delay(320);
+    assert.equal(turn.text(), "");
+    assert.deepEqual(turn.reopened(), []);
+  });
+
+  test(`a message queued during a first message on ${route} is there after a restart`, async (t) => {
+    const turn = await pendingNewConversation(t, route);
+    turn.handlers.setDraft("NEXT");
+    await turn.handlers.handleQueueMessage("NEXT", [], [], null, false);
+    assert.deepEqual(turn.reopened(), ["NEXT"]);
+    await turn.end("fails");
+    assert.deepEqual(turn.reopened(), [], "the queue of the conversation has the message");
+  });
+
+  for (const stored of [true, false]) {
+    test(`text with an image is not lost when ${route} refuses the first message in another view and storage ${stored ? "accepts" : "refuses"} a draft`, async (t) => {
+      const turn = await pendingNewConversation(t, route);
+      const drafts: { conversationId: string; draft: string }[] = [];
+      turn.app.storage.createConversationDraft = (row) => {
+        drafts.push(row);
+        return stored ? Promise.resolve({ id: row.conversationId, draft: row.draft }) : Promise.reject(new Error("the disk is full"));
+      };
+      const images = queueItem(null).attachments;
+      turn.handlers.setDraft("NEXT");
+      turn.handlers.setDraftAttachments(images);
+      turn.open("b");
+      await turn.end("is refused");
+      assert.deepEqual(drafts.map((row) => row.draft), ["NEXT"]);
+      const [{ conversationId }] = drafts;
+      assert.equal(turn.scope.currentConversationIdRef.current, "b");
+      if (stored) assert.deepEqual(turn.scope.draftAttachmentsByConversationRef.current.get(conversationId), images);
+      assert.deepEqual([turn.stashed(), turn.reopened()], stored ? [[], []] : [["NEXT"], ["NEXT"]]);
     });
   }
 
