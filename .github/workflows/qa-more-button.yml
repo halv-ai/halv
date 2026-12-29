@@ -1,0 +1,71 @@
+name: QA of the more tabs button (macOS, chromium)
+on:
+  push:
+    branches: [qa/more-button-check]
+permissions:
+  contents: read
+env:
+  HALV_VISUAL_PORT: 1495
+jobs:
+  cause:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - name: Probe the fit after each resize
+        run: pnpm test:visual tests/visual/qa-tab-fit-probe.visual.spec.ts
+      - name: New check
+        run: pnpm test:visual tests/visual/workspace-desktop-fit.visual.spec.ts -g "accepts that it hides"
+      - name: Old check (must fail)
+        run: |
+          node qa/old-check.mjs
+          git diff
+          if pnpm test:visual tests/visual/workspace-desktop-fit.visual.spec.ts -g "accepts that it hides"; then echo "The old check passed"; exit 1; fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-cause
+          path: test-results/playwright/**
+          if-no-files-found: ignore
+
+  repeat:
+    runs-on: macos-15
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - name: Twenty runs of each test
+        run: pnpm test:visual tests/visual/workspace-desktop-fit.visual.spec.ts --repeat-each=20 --fully-parallel --shard=${{ matrix.shard }}/2
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.shard }}
+          path: test-results/playwright/**
+          if-no-files-found: ignore
