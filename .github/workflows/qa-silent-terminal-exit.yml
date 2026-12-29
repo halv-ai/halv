@@ -3,6 +3,7 @@ name: QA silent terminal exit
 on:
   push:
     branches: ["qa/silent-terminal-exit-app"]
+    paths: [qa/drive.mjs, qa/stub.rs]
 permissions:
   contents: read
 concurrency:

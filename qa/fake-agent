@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+# QA fixture of the Codex, Kimi and Gemini CLIs, by the name of the file (no network, no credentials).
+# Log: ~/<name>-fixture.log. ~/.fake-<name>-hold (seconds) keeps a turn open before its end.
+import json, os, select, sys, time, uuid
+HOME = os.environ.get("HOME", "/tmp"); NAME = os.path.basename(sys.argv[0]); a = sys.argv[1:]
+def note(s):
+    with open(os.path.join(HOME, NAME + "-fixture.log"), "a") as f: f.write("%s.%03d pid=%d %s\n" % (time.strftime("%H:%M:%S"), int(time.time() * 1000) % 1000, os.getpid(), s))
+def rd(name):
+    try: return open(os.path.join(HOME, name)).read().strip()
+    except Exception: return None
+note("argv=" + json.dumps(a)[:20000])
+if "--version" in a or a[:1] == ["-V"]: print({"codex": "codex-cli 0.149.1", "kimi": "kimi, version 1.30.0", "gemini": "0.40.0"}[NAME]); sys.exit(0)
+if "--help" in a: print("QA fixture of %s\n  login   sign in\n  --plan --yolo --resume --approval-mode --model" % NAME); sys.exit(0)
+if a[:1] == ["login"]: print("Logged in using ChatGPT" if a[1:2] == ["status"] else "QA fixture"); sys.exit(0)
+out = lambda o: (sys.stdout.write(json.dumps(o) + "\n"), sys.stdout.flush())
+hold = lambda: float(rd(".fake-%s-hold" % NAME) or 0)
+def rollout(sid, text=None):
+    """The real Codex saves each session here. Halv reads the session id of a terminal from this file. ~/.fake-codex-norollout turns it off."""
+    if os.path.exists(os.path.join(HOME, ".fake-codex-norollout")): return
+    root = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"), "sessions")
+    old = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs if f.endswith(sid + ".jsonl")]
+    p = old[0] if old else os.path.join(root, time.strftime("%Y/%m/%d"), "rollout-%s-%s.jsonl" % (time.strftime("%Y-%m-%dT%H-%M-%S"), sid))
+    os.makedirs(os.path.dirname(p), exist_ok=True); now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    with open(p, "a") as f:
+        if not old: f.write(json.dumps({"timestamp": now, "type": "session_meta", "payload": {"id": sid, "timestamp": now, "cwd": os.getcwd(), "originator": "codex_cli_rs", "cli_version": "0.149.1", "source": "cli"}}) + "\n"); note("rollout " + sid)
+        if text: f.write(json.dumps({"timestamp": now, "type": "event_msg", "payload": {"type": "user_message", "message": text}}) + "\n")
+
+if NAME == "codex" and "app-server" in a:
+    tid, n, buf = None, 0, ""
+    def read(timeout):
+        """One JSON row, or None at the end of the wait."""
+        global buf
+        end = None if timeout is None else time.time() + timeout
+        while "\n" not in buf:
+            r, _, _ = select.select([sys.stdin], [], [], None if end is None else max(0, end - time.time()))
+            if not r: return None
+            chunk = os.read(0, 65536).decode()
+            if not chunk: note("stdin closed"); sys.exit(0)
+            buf += chunk
+        l, buf = buf.split("\n", 1)
+        return json.loads(l) if l.strip() else {}
+    def answer(m):
+        """Every request that is not a turn."""
+        global tid
+        k, p = m.get("method"), m.get("params") or {}
+        if k and k != "initialized": note("request " + json.dumps(m)[:3000] if k.startswith("t") else "request " + k)
+        if "id" not in m or not k: return
+        res = {}
+        if k == "initialize": res = {"userAgent": "qa-fixture"}
+        elif k == "account/read": res = {"account": {"type": "chatgpt", "email": "qa@halv-qa.invalid", "planType": "pro"}, "requiresOpenaiAuth": True}
+        elif k == "account/rateLimits/read": res = {"rateLimits": {}}
+        elif k == "model/list": res = {"data": [{"id": "gpt-5.6-sol", "model": "gpt-5.6-sol", "displayName": "GPT-5.6 Sol", "hidden": False, "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": ""}], "defaultReasoningEffort": "medium"}], "nextCursor": None}
+        elif k in ("thread/start", "thread/resume"): tid = p.get("threadId") or str(uuid.uuid4()); res = {"thread": {"id": tid, "modelProvider": "openai"}, "model": p.get("model") or "gpt-5.6-sol"}; rollout(tid)
+        out({"id": m["id"], "result": res})
+    while True:
+        m = read(None)
+        if m.get("method") != "turn/start": answer(m); continue
+        n += 1; T = "turn-%d-%d" % (os.getpid(), n); text = " ".join(x.get("text", "") for x in m["params"].get("input", []))
+        note("prompt #%d [%s] %s" % (n, tid, json.dumps(text[-1500:]))); note("turn params " + json.dumps({k: v for k, v in m["params"].items() if k != "input"})[:2000])
+        out({"id": m["id"], "result": {"turn": {"id": T, "items": [], "status": "inProgress"}}}); out({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": T, "items": [], "status": "inProgress"}}})
+        body = "QA fixture answer #%d to: %s" % (n, text[-60:]); out({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": T, "itemId": "item-" + T, "delta": body}})
+        end, status = time.time() + hold(), "completed"
+        while time.time() < end:
+            x = read(end - time.time())
+            if x: answer(x)
+            if x and x.get("method") == "turn/interrupt": status = "interrupted"; break
+        out({"method": "item/completed", "params": {"threadId": tid, "turnId": T, "item": {"type": "agentMessage", "id": "item-" + T, "text": body}}})
+        out({"method": "thread/tokenUsage/updated", "params": {"threadId": tid, "turnId": T, "tokenUsage": {"last": {"inputTokens": 10, "cachedInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0, "totalTokens": 15}, "total": {"inputTokens": 10, "cachedInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
+        out({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": T, "items": [], "status": status}}})
+
+if NAME == "kimi" and "--prompt" in a:
+    text = a[a.index("--prompt") + 1]; sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); note("prompt #1 [%s] %s" % (sid, json.dumps(text[-1500:]))); time.sleep(hold())
+    out({"role": "assistant", "content": "QA fixture answer to: " + text[-60:]}); out({"role": "meta", "type": "session.resume_hint", "session_id": sid}); sys.exit(0)
+
+got = None
+if NAME == "codex":
+    after = a[a.index("resume") + 1:] if "resume" in a else []; own = next((x for x in after if len(x) == 36 and x.count("-") == 4), None) or str(uuid.uuid4())
+    rollout(own); got = lambda line: rollout(own, line)
+exec(open(os.path.join(HOME, ".qa/tui.py")).read()); tui(NAME, a, note, got)
