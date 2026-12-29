@@ -11,7 +11,7 @@ from terminal_open import clear, click_new_terminal, make, shell_tabs
 
 
 def race(h, delay):
-    clear(h); before = q.terminals(h); row, bad, note = make("closed %d ms after its shell starts, no lock" % (delay * 1000)); row["delay"] = delay; ongoing(h); old = shell_tabs(h)
+    before = q.terminals(h); row, bad, note = make("closed %d ms after its shell starts, no lock" % (delay * 1000)); row["delay"] = delay; old = shell_tabs(h)
     click_new_terminal(h); t0 = time.time(); key = q.wait(lambda: [k for k in shell_tabs(h) if k not in old], 12); assert key, "no new tab"
     seen, t = q.quick_close(h, key[0], lambda: (q.new_shell(h, before, 14), time.time(), time.sleep(delay)))
     row["shell_seen"] = bool(seen[0]); row["shell_after_ms"] = round((seen[1] - t0) * 1000); row["closed_after_shell_ms"] = round((t - seen[1]) * 1000)
@@ -31,13 +31,14 @@ if __name__ == "__main__":
     try:
         h = es.profile(); w = tok("h", "p"); h.new() if not h.js("return !!q.box()") else None
         h.fill("hello " + w); time.sleep(.5); x11.key(RETURN); h.answered(w, 60); time.sleep(2)
-        for _ in range(10):
-            for d in (0, .01, 0, .02, .04, 0): guard(h, race, d)
+        clear(h); ongoing(h) # one conversation for all rounds: the app runs at most 32 agent sessions
+        for _ in range(20):
+            for d in (0, 0, .01, 0, .02, 0): guard(h, race, d)
         check("integrity_check", h.a.db("pragma integrity_check") == [("ok",)])
     except Exception:
         say("ERROR", traceback.format_exc()); RESULTS.append(("the run finished", False)); subprocess.run(["import", "-window", "root", OUT + "/error.png"])
     lib.sweep(); json.dump(ROWS, open(OUT + "/rows.json", "w"), indent=1, ensure_ascii=False, default=str); say("TABLE", lib.DEFAULT)
-    for d in (0, .01, .02, .04):
+    for d in (0, .01, .02):
         x = [r for r in ROWS if r.get("delay") == d]; say("  COUNT %d ms: %d rounds, %d with a shell before the close, %d left" % (d * 1000, len(x), sum(bool(r.get("shell_seen")) for r in x), sum(bool(r.get("left")) for r in x)))
     for r in ROWS: say("  %-4s %-60s %s | %s" % ("GAP" if any(p.startswith("GAP") for p in r["problems"]) else "FAIL" if r["problems"] else "PASS", r["case"], r.get("result", ""), "; ".join(r["problems"])))
     for n, ok in RESULTS: say("  %-4s %s" % ("PASS" if ok else "FAIL", n))
