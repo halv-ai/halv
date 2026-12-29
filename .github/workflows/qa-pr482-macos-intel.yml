@@ -70,3 +70,49 @@ jobs:
         with:
           path: ${{ runner.temp }}/pkg
           key: qa-pr482-mac-x64-${{ env.HEAD_UNDER_TEST }}
+  drive:
+    name: macOS Intel (${{ matrix.part }})
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [first, panel, burst, noid busy, other reopen]
+    steps:
+      - name: Check out the driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pkg
+          key: qa-pr482-mac-x64-${{ env.HEAD_UNDER_TEST }}
+          fail-on-cache-miss: true
+      - name: Unpack the app and block the production services
+        run: |
+          set -euo pipefail
+          sw_vers
+          node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
+          sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+          mkdir -p "$RUNNER_TEMP/fix"
+          ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
+      - name: Drive the app
+        timeout-minutes: 45
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+          QA_ONLY: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          O="$RUNNER_TEMP/out"; mkdir -p "$TOOLS" "$O"
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-mac/qax.m -o "$TOOLS/qax"
+          "$TOOLS/qax" perms
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pillow==11.3.0
+          "$RUNNER_TEMP/venv/bin/python" -u qa-mac/replace.py replace "$O" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$O/driver.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-intel-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
