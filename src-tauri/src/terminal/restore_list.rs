@@ -113,7 +113,8 @@ impl TerminalManager {
                         .terminal_claude_pin(&row.id)
                         .is_ok_and(|pin| pin.is_some())
             })
-            .map(|(row, _)| row)
+            // The check can wait for the database. Report the state after it.
+            .filter_map(|(row, _)| self.session(&row.id).ok())
             .collect();
         rows.sort_by(|left, right| right.started_at.cmp(&left.started_at));
         rows
@@ -124,7 +125,15 @@ impl TerminalManager {
         storage: &Storage,
         restore: &TerminalRestoreRequest,
     ) -> TerminalResult<TerminalRestoreSnapshot> {
-        self.restore_list_with(storage, restore, || self.capture_restore_rows())
+        let mut snapshot =
+            self.restore_list_with(storage, restore, || self.capture_restore_rows())?;
+        // The read can wait for the database. Report the state after it.
+        snapshot.rows = snapshot
+            .rows
+            .iter()
+            .filter_map(|row| self.session(&row.id).ok())
+            .collect();
+        Ok(snapshot)
     }
 
     pub(super) fn restore_list_with(
