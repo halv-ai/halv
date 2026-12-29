@@ -8816,7 +8816,10 @@ mod tests {
         for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
             let result = run_shell_command_sandboxed(
                 shell_request(
-                    "rtk --version && command -v rtk && ! ln -sfn /bin/true \"$(command -v rtk)\"",
+                    // Text from stderr can go into the middle of a line, so
+                    // the refusal must not reach the output.
+                    "rtk --version && command -v rtk \
+                     && ! ln -sfn /bin/true \"$(command -v rtk)\" 2>/dev/null",
                 ),
                 cwd_path.to_string_lossy().to_string(),
                 mode,
@@ -8968,10 +8971,12 @@ mod tests {
         for file in &hidden {
             std::fs::write(file, "host").expect("host file should create");
         }
+        // Text from stderr can go into the middle of a line, so the refusals
+        // must not reach the output.
         let probe = format!(
             "copy=$(command -v rtk) && echo \"$copy\" \
-             && ! cp /bin/true \"$copy\" && ! rm -f \"$copy\" && ! mv \"$copy\" \"$copy.old\" \
-             && ! touch \"$(dirname \"$copy\")/other\" && rtk --version \
+             && {{ ! cp /bin/true \"$copy\" && ! rm -f \"$copy\" && ! mv \"$copy\" \"$copy.old\" \
+             && ! touch \"$(dirname \"$copy\")/other\"; }} 2>/dev/null && rtk --version \
              && [ ! -e {} ] && [ ! -e {} ] && [ ! -e {} ] && [ -z \"$(ls -A /run)\" ]",
             shell_quote(&appimage.mount),
             shell_quote(&hidden[0]),

@@ -189,6 +189,25 @@ mod tests {
         fn copy(&self) -> Option<PathBuf> {
             copy_in(&self.launchers, &self.source, OsStr::new("rtk"))
         }
+
+        /// Waits until the next change to `path` gives it another change time.
+        /// Linux can take that time from a clock that moves only once in some
+        /// milliseconds, so two quick changes can have the same time.
+        fn wait_for_a_later_change_time(&self, path: &Path) {
+            let change_time = |path: &Path| {
+                let metadata = fs::symlink_metadata(path).unwrap();
+                (metadata.ctime(), metadata.ctime_nsec())
+            };
+            let clock = self.root.join("clock");
+            let changed = change_time(path);
+            loop {
+                fs::write(&clock, "tick").unwrap();
+                if change_time(&clock) > changed {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 
     fn output_of(program: &Path) -> String {
@@ -236,6 +255,9 @@ mod tests {
         let fixture = Fixture::new();
         let copy = fixture.copy().expect("rtk should copy");
 
+        // Only the change time shows this change: the file, its size, and its
+        // mode stay the same.
+        fixture.wait_for_a_later_change_time(&copy);
         write_executable(&copy, "#!/bin/sh\necho other\n");
         assert_eq!(fixture.copy().as_ref(), Some(&copy));
         assert_eq!(output_of(&copy), "first\n");
