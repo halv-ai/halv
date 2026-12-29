@@ -59,40 +59,40 @@ function queueOf(queued: boolean, status?: AgentStatusEntry) {
 
 test("a turn that ends before the terminal confirms its message counts when it confirms", () => {
   const { state, queue, report } = queueOf(true, entry("done", 4));
-  queue.start("a", "session", false);
+  const wait = queue.start("a", "session", false);
   report("done", 5);
   assert.deepEqual(state.calls, []);
-  queue.settle("a", true);
+  queue.settle("a", wait, true);
   assert.deepEqual(state.calls, ["send"]);
   assert.equal(queue.blocks("a"), false);
 });
 
 test("the first turn of a new terminal can start before its message is on record", () => {
   const { state, queue } = queueOf(true, entry("done", 1));
-  queue.start("a", "session", true);
-  queue.settle("a", true);
+  const wait = queue.start("a", "session", true);
+  queue.settle("a", wait, true);
   assert.deepEqual(state.calls, ["send"]);
 });
 
 test("a turn that ends with no queue holds nothing", () => {
   const { state, queue, report } = queueOf(false, entry("done", 4));
-  queue.start("a", "session", false);
-  queue.settle("a", true);
+  const wait = queue.start("a", "session", false);
+  queue.settle("a", wait, true);
   report("interrupted", 5);
   assert.deepEqual(state.calls, []);
 });
 
 test("a message that the terminal does not take holds the messages behind it", () => {
   const { state, queue } = queueOf(true);
-  queue.start("a", "session", false);
-  queue.settle("a", false);
+  const wait = queue.start("a", "session", false);
+  queue.settle("a", wait, false);
   assert.deepEqual(state.calls, ["hold"]);
   assert.equal(queue.blocks("a"), false);
   for (const change of [{ queued: false }, { sending: true }]) {
     const other = queueOf(true);
     Object.assign(other.state, change);
-    other.queue.start("a", "session", false);
-    other.queue.settle("a", false);
+    const wait = other.queue.start("a", "session", false);
+    other.queue.settle("a", wait, false);
     assert.deepEqual(other.state.calls, []);
   }
 });
@@ -107,11 +107,27 @@ test("a turn that the user started in the terminal keeps the queue until it ends
 
 test("a message on its way to a busy agent still waits for its own turn", () => {
   const { state, queue, report } = queueOf(true, entry("working", 4));
-  queue.start("a", "session", false);
+  const wait = queue.start("a", "session", false);
   queue.follow("a");
-  queue.settle("a", true);
+  queue.settle("a", wait, true);
   report("done", 4);
   assert.deepEqual(state.calls, []);
   report("done", 5);
   assert.deepEqual(state.calls, ["send"]);
 });
+
+for (const delivered of [true, false]) {
+  test(`the late result of a message (${delivered ? "delivered" : "refused"}) leaves the wait of the next one alone`, () => {
+    const { state, queue, report } = queueOf(true, entry("done", 4));
+    const first = queue.start("a", "session", false);
+    const second = queue.start("a", "session", false);
+    queue.settle("a", first, delivered);
+    report("done", 5);
+    assert.deepEqual(state.calls, []);
+    assert.equal(queue.blocks("a"), true, "the second message is still on its way");
+    queue.settle("a", second, true);
+    assert.deepEqual(state.calls, ["send"]);
+    queue.settle("a", first, delivered);
+    assert.deepEqual(state.calls, ["send"]);
+  });
+}

@@ -1735,6 +1735,10 @@ function App() {
   const [draftAttachments, setDraftAttachmentsState] = useState<
     ImageAttachment[]
   >([]);
+  // The conversations whose draft the user wrote since the app started.
+  const [editedDraftIds, setEditedDraftIds] = useState<ReadonlySet<string>>(() => new Set());
+  // The user deleted this draft and is still in its field.
+  const [emptiedDraftId, setEmptiedDraftId] = useState<string | null>(null);
   const [composerMentionSeed, setComposerMentionSeed] = useState<{
     signal: number;
     mentions: string[];
@@ -6081,11 +6085,16 @@ function App() {
       ),
     [currentConversationId, queuedMessages],
   );
+  if (emptiedDraftId !== null && emptiedDraftId !== currentConversationId) setEmptiedDraftId(null);
   // A message that its terminal did not take waits in the composer or in the
-  // queue. Both must stay in view under the terminal.
+  // queue. Both must stay in view under the terminal, as does a draft that the
+  // user writes there.
   const unsentUnderTerminal = !shellTabVisible && currentConversationId !== null &&
     (terminalLeftMessage(terminalOpeningByConversation[currentConversationId]) ||
-      queuedMessages.some((item) => item.conversationId === currentConversationId));
+      queuedMessages.some((item) => item.conversationId === currentConversationId) ||
+      (editedDraftIds.has(currentConversationId) &&
+        (draft !== "" || draftAttachments.length > 0 || references.length > 0 ||
+          emptiedDraftId === currentConversationId)));
   const turnDiffs = currentConversationId
     ? (turnDiffsByConversation[currentConversationId] ?? [])
     : [];
@@ -8428,13 +8437,13 @@ function App() {
       signalTerminalPromptSubmitted(sessionId);
       handleTerminalActivityChange(sessionId, "running");
       const target = conversationId;
-      terminalQueue.start(target, sessionId, !liveEntry);
+      const turnWait = terminalQueue.start(target, sessionId, !liveEntry);
       const delivery = (promptAtSpawn
         ? watchTerminalOpening(sessionId, target, reportChatError)
         : deliverTextToTerminal(sessionId, target, input.text, reportChatError)
       ).then((delivered) => {
         input.onSettled(target, delivered);
-        terminalQueue.settle(target, delivered);
+        terminalQueue.settle(target, turnWait, delivered);
         return delivered;
       });
       if (input.waitForDelivery && !await delivery) return "failed";
@@ -13446,6 +13455,10 @@ function App() {
   const composerRunsInTerminal = currentConversation
     ? conversationUsesAgentSurface(currentConversation)
     : modeForComposerDraft(guidedTaskPhase === "prepared", draftAgentMode) === "agent";
+  function keepDraftInView() {
+    if (currentConversationId === null || !composerRunsInTerminal) return;
+    setEditedDraftIds((ids) => ids.has(currentConversationId) ? ids : new Set(ids).add(currentConversationId));
+  }
   const composerVisibleModels = useMemo(
     () =>
       visibleComposerModels(models, {
@@ -15701,7 +15714,10 @@ function App() {
           stashScope={stashScope}
           conversations={conversations}
           references={references}
-          onReferencesChange={setReferenceIds}
+          onReferencesChange={(ids) => {
+            keepDraftInView();
+            setReferenceIds(ids);
+          }}
           stashSignal={draftStashRequest.signal}
           stashRequestText={draftStashRequest.text}
           stashShortcut={formatShortcut(
@@ -15728,9 +15744,16 @@ function App() {
           onCredentialProfileChange={handleCredentialProfileChange}
           acpModes={acpComposer?.modes ?? null}
           onAcpModeChange={acpComposer ? changeAcpMode : undefined}
-          onDraftChange={setDraft}
+          onDraftChange={(text) => {
+            keepDraftInView();
+            setDraft(text);
+          }}
+          onEmptiedChange={(emptied) => setEmptiedDraftId(emptied ? currentConversationId : null)}
           readPromptHistory={() => promptHistory(messages)}
-          onAttachmentsChange={setDraftAttachments}
+          onAttachmentsChange={(change) => {
+            keepDraftInView();
+            setDraftAttachments(change);
+          }}
           onEffortChange={handleEffortChange}
           onFastModeChange={(enabled) => {
             void handleFastModeChange(enabled, false).catch((error) => {

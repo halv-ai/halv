@@ -84,6 +84,7 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
     credentialProfilesLoaded: true,
     credentialProfileId: null,
     onDraftChange: noop,
+    onEmptiedChange: noop,
     readPromptHistory: () => [],
     onAttachmentsChange: noop,
     onModelChange: noop,

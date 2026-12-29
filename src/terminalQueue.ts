@@ -82,16 +82,19 @@ export function createTerminalQueue(ports: () => TerminalQueuePorts, graceMs = T
 
   return {
     advance,
-    /** A message goes to this terminal next. Call it before the write. */
-    start(conversationId: string, sessionId: string, fresh: boolean) {
+    /** A message goes to this terminal next. Call it before the write, and give its wait to `settle`. */
+    start(conversationId: string, sessionId: string, fresh: boolean): TurnWait {
       clear(conversationId);
       const afterTurn = fresh ? 0 : ports().status(sessionId)?.turnSeq ?? 0;
-      waits.set(conversationId, { sessionId, afterTurn, delivered: false, expired: false });
+      const wait: TurnWait = { sessionId, afterTurn, delivered: false, expired: false };
+      waits.set(conversationId, wait);
+      return wait;
     },
     /** The terminal has the message, or it cannot get it. */
-    settle(conversationId: string, delivered: boolean) {
-      const wait = waits.get(conversationId);
-      if (delivered && wait) {
+    settle(conversationId: string, wait: TurnWait, delivered: boolean) {
+      // A later message owns the queue now.
+      if (waits.get(conversationId) !== wait) return;
+      if (delivered) {
         wait.delivered = true;
         wait.timer = setTimeout(() => {
           wait.expired = true;
@@ -102,7 +105,7 @@ export function createTerminalQueue(ports: () => TerminalQueuePorts, graceMs = T
       }
       clear(conversationId);
       // A queued message that fails holds its own queue.
-      if (!delivered && ports().hasQueued(conversationId) && !ports().sending(conversationId)) {
+      if (ports().hasQueued(conversationId) && !ports().sending(conversationId)) {
         ports().hold(conversationId);
       }
     },

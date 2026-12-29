@@ -155,6 +155,8 @@ type ChatComposerProps = {
   credentialProfilesLoaded: boolean;
   credentialProfileId: string | null;
   onDraftChange: (draft: string) => void;
+  /** The user deleted the whole draft (true), or wrote again or left the composer (false). */
+  onEmptiedChange: (emptied: boolean) => void;
   /** The texts the arrow keys bring back, read when a key needs them. */
   readPromptHistory: () => PromptHistoryEntry[];
   onAttachmentsChange: (next: SetStateAction<ImageAttachment[]>) => void;
@@ -514,6 +516,7 @@ export function ChatComposer({
   credentialProfilesLoaded,
   credentialProfileId,
   onDraftChange,
+  onEmptiedChange,
   onAttachmentsChange,
   onModelChange,
   onEffortChange,
@@ -1351,7 +1354,14 @@ export function ChatComposer({
     }
     setPromptRecall(null);
     onDraftChange(event.target.value);
+    onEmptiedChange(event.target.value === "");
     updateCursorFromTextarea(event.target);
+  }
+
+  function handleBlur(event: React.FocusEvent<HTMLFormElement>) {
+    // The field keeps its focus when only the window loses it.
+    const windowBlur = document.activeElement === event.target;
+    if (!windowBlur && !event.currentTarget.contains(event.relatedTarget)) onEmptiedChange(false);
   }
 
   function recallPrompt(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -1886,6 +1896,7 @@ export function ChatComposer({
       aria-label={paneRegion ? t("Message composer") : undefined}
       className="chat-composer"
       data-pane-region={paneRegion ? "composer" : undefined}
+      onBlur={handleBlur}
       onSubmit={handleSubmit}
     >
       {/* The update card moves above this box, and it hides under the
