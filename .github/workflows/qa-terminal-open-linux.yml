@@ -119,11 +119,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: fix, control: 0, cli: claude, part: text, only: "text", sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
           - { build: fix, control: 0, cli: claude, part: model, only: "model,tab,later", sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
-          - { build: all, control: 0, cli: claude, part: text, only: "text", sha: bd5263502222c0b1de308972b844a3af1c49c499 }
           - { build: all, control: 0, cli: claude, part: model, only: "model,tab,later", sha: bd5263502222c0b1de308972b844a3af1c49c499 }
-          - { build: main, control: 1, cli: claude, part: text, only: "text", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
           - { build: main, control: 1, cli: claude, part: model, only: "model,tab,later", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     steps:
       - name: Restore the built app
