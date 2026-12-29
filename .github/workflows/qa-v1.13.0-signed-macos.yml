@@ -1,11 +1,11 @@
-name: QA of the signed 1.13.0 packages (macOS)
+name: QA of the error screen on the signed packages (macOS Intel)
 
 # Temporary QA workflow. It drives the signed DMG of the release run and the published
 # 1.12.1 DMG with simulated CLIs and with the production services blocked.
 # It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/v1.13.0-signed]
+    branches: [qa/worktree-error-screen-mac]
     paths: [qa-mac/jobs.json]
 
 permissions:
@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       RELEASE_RUN: "52477192483"
@@ -101,12 +102,18 @@ jobs:
           CASE_SCRIPT: ${{ matrix.script }}
         run: |
           set -o pipefail
+          defaults write -g WebKitDebugLogsPageMessagesToSystemConsoleEnabled -bool YES
           O="$RUNNER_TEMP/out"; mkdir -p "$O"; PY=python3; [ ! -x "$RUNNER_TEMP/venv/bin/python" ] || PY="$RUNNER_TEMP/venv/bin/python"
           for pair in $CASE_ENV; do export "${pair%%=*}=$(tr '+' ' ' <<< "${pair#*=}")"; done
           # The "signed" scripts install the DMG with the Finder; the others copy the app that came out of it.
           APP="$RUNNER_TEMP/fix/Halv.app"; [ "$CASE_DIR" != signed ] || APP="$RUNNER_TEMP/new/dmg/Halv_${NEW_VERSION}_${ARCH}.dmg"
           args=(); for a in $CASE_ARGS; do case "$a" in @out) a="$O";; @app) a="$APP";; @dmg) a="$RUNNER_TEMP/old/Halv_${OLD_VERSION}_${ARCH}.dmg";; esac; args+=("$a"); done
           "$PY" -u "qa-mac/$CASE_DIR/$CASE_SCRIPT" "${args[@]}" 2>&1 | tee "$O/driver.log"
+      - name: Read the page console from the system log
+        if: always()
+        run: |
+          log show --last 2h --style compact --predicate 'process CONTAINS "WebContent" OR process == "halv"' 2>/dev/null | grep -iE 'console|react|exception|render failed' | tail -400 > "$RUNNER_TEMP/out/page-console.log" || true
+          wc -l "$RUNNER_TEMP/out/page-console.log"; grep -iE 'render failed|react error' "$RUNNER_TEMP/out/page-console.log" | head -20 || true
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -96,15 +96,32 @@ def queue(cli, kind, how):
     check(n + ": nothing went out by itself", sum(e["ev"] == "prompt" for e in events()) == sent); fill("go on " + nx, clear=bool(ui()["box"])); key(RETURN); once(n + ": the next Send delivers each message once", q1, q2, nx)
 
 
-def worktree(cli, new_text):
-    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else ""); s = "qa3848%sw%ds" % (cli[1], new_text); text_ = "write the report " + s; late = "later qa3848%sw%dnp" % (cli[1], new_text); seed_conversation("qa3848%sw%dwp" % (cli[1], new_text)) if new_text else (open_item("Text conversation"), wait(box, 20, "composer")); fill(text_); time.sleep(.8); refuse(s, BUSY); pointer("click", box()); key(RETURN)
+ERROR = "Halv could not open this window"; SCREENS = []
+def error_screen(n, s, late):
+    """True when the error screen replaced the app. The driver then reads the disk, presses the Retry button of that screen and looks for the new text."""
+    if ERROR not in text(): return False
+    drafts = lambda: db("select id,title,draft from conversations where coalesce(draft,'')<>''"); SCREENS.append(n)
+    d = {"pid": pid(), "drafts_before_retry": drafts(), "answers": sum(e["ev"] == "completed" for e in events(s))}; must("AXButton", "^Retry$"); time.sleep(10); snap(s + "-after-retry"); back = ERROR not in text() and bool(tabs() or box())
+    d.update(retry_opens_the_app=back, drafts_after_retry=drafts(), composer_after_retry=(box() or {}).get("value"))
+    first = back and late and db("select title from conversations where draft like ?", "%" + late + "%")
+    if first: d["opened_by"] = show(m.re.escape(first[0][0][:30])); snap(s + "-after-retry-first"); d["composer_in_first"] = (box() or {}).get("value")
+    check(n + ": ERROR SCREEN", False, d)
+    if not back: quit_(); reopened()
+    if box() and box().get("value"): fill("", clear=True); time.sleep(1)
+    return True
+
+
+def worktree(cli, new_text, tag=""):
+    n = "%s: Run in a new worktree%s" % (cli, ", new text in the composer" if new_text else "") + (" (round %s)" % tag if tag else ""); s = "qa3848%sw%d%ss" % (cli[1], new_text, "r" + tag if tag else ""); text_ = "write the report " + s; late = "later qa3848%sw%d%snp" % (cli[1], new_text, "r" + tag if tag else ""); seed_conversation("qa3848%sw%d%swp" % (cli[1], new_text, "r" + tag if tag else "")) if new_text else (open_item("Text conversation"), wait(box, 20, "composer")); fill(text_); time.sleep(.8); refuse(s, BUSY); pointer("click", box()); key(RETURN)
     wait(lambda: SHOWN["workspace"] in text(), 15, "refusal of the busy workspace"); time.sleep(3); snap(s + "-refused"); w, u = places(s); allow(); check(n + ": the refused text is back once", u["box"] == text_ and not (w["history"] or w["queue_db"]), {"where": w, "ui": u}); first = db("select title from conversations where draft like ?", "%" + s + "%")
     if new_text: fill(late, clear=True); time.sleep(1.5)
     must("AXButton", "^Run in a new worktree$")
     try: wait(lambda: any(e["ev"] == "completed" for e in events(s)), 90, "answer in the new worktree")
     except AssertionError as e: log(e)
-    time.sleep(6); snap(s + "-worktree"); w, u = places(s); check(n + ": it ran once", w["history"] == w["cli"] == 1 and not (w["composer"] or w["queue_db"] or w["draft_db"]), w)
-    if new_text and u["box"] != late and first: info("opened the first conversation by", show(m.re.escape(first[0][0][:24]))); snap(s + "-first-conversation"); u = ui()
+    time.sleep(6); snap(s + "-worktree")
+    if error_screen(n, s, late if new_text else ""): return
+    w, u = places(s); check(n + ": it ran once", w["history"] == w["cli"] == 1 and not (w["composer"] or w["queue_db"] or w["draft_db"]), w)
+    if new_text and u["box"] != late and first: info("opened the first conversation by", show(m.re.escape(first[0][0][:30]))); snap(s + "-first-conversation"); u = ui()
     check(n + (": the new text stays" if new_text else ": the composer is empty"), u["box"] == (late if new_text else ""), u); fill("", clear=True); time.sleep(1)
 
 
@@ -148,7 +165,9 @@ PLAN = [("inview", inview, "new"), ("inview", inview, "ongoing"), ("switch", swi
         ("queue", queue, "new", "SIGKILL"), ("queue", queue, "ongoing", "quit"), ("terminal", switch, "terminal"), ("worktree", worktree, 0), ("worktree", worktree, 1), ("restartworks", restart, False), ("restartfails", restart, True)]
 def run(cli):
     profile(cli); start(); onboard(); open_item("Text conversation"); wait(box, 30, "composer"); time.sleep(2); snap(cli + "-composer"); warm = "qa3848%swarmp" % cli[1]; m.send("Hello " + warm); answered(warm, 60); time.sleep(3); dismiss(); snap(cli + "-warm-up")
-    for name, fn, *a in PLAN:
+    rounds = int(os.environ.get("ROUNDS", "0")); extra = [("worktree", worktree, k, str(r)) for r in range(2, rounds + 1) for k in (0, 1)]; deadline = time.time() + 95 * 60
+    for name, fn, *a in PLAN + extra:
+        if time.time() > deadline: info("stopped by the clock before", [name, *a]); break
         if name not in ONLY: continue
         try:
             log("=====", name, *a); allow()
@@ -156,6 +175,8 @@ def run(cli):
             fn(cli, *a)
         except Exception as e:
             traceback.print_exc(); check("%s: GAP, driver: %s %s" % (cli, name, a), False, str(e)); snap(name + "-error"); log(text()[:2500])
+            try: error_screen("%s: %s %s, in the driver error" % (cli, name, a), "qa3848", "later qa3848")
+            except Exception as x: log("recovery:", x)
             if not pid(): check(name + ": the app is still running", False); reopened()
             try: fill("", clear=True)
             except Exception as x: log(x)
@@ -167,6 +188,7 @@ def run(cli):
                 except Exception as e: traceback.print_exc(); row = dict(label="%s %s %d" % (cli, kind, ms), problems=["driver: %s" % e], result="GAP")
                 m.table.append(row); log("ROW", row["result"], row["label"], json.dumps({k: v for k, v in row.items() if k not in ("conversations", "messages_at_end", "click")}, ensure_ascii=False))
         m.typed_after_send(cli, "new")
+    info("error screens", {"seen": len(SCREENS), "rounds": rounds, "in": SCREENS})
     check(cli + ": integrity_check", db("pragma integrity_check") == [("ok",)]); shutil.copy(H + "/cli.jsonl", "%s/%s-cli.jsonl" % (m.O, cli)); m.alive(cli); quit_()
 
 

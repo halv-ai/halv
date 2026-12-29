@@ -82,6 +82,8 @@ def profile(cli):
 def start(label="start"):
     env = {"HOME": H, "CFFIXED_USER_HOME": H, "TMPDIR": H + "/tmp/", "PATH": H + "/.qa/bin:/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8"}
     assert not pid(), "an app process is still there"
+    # Asks WebKit to copy the page console to the system log. The app is not changed.
+    cmd("env", "HOME=" + H, "CFFIXED_USER_HOME=" + H, "defaults", "write", "-g", "WebKitDebugLogsPageMessagesToSystemConsoleEnabled", "-bool", "YES")
     c, out = cmd("open", "-n", "-F", *sum((["--env", "%s=%s" % x] for x in env.items()), []), "--stdout", O + "/app.log", "--stderr", O + "/app.log", "-a", APP); log("open:", c, out)
     end = time.time() + 180; seen = None; asked = False
     while time.time() < end:
