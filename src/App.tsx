@@ -10181,9 +10181,10 @@ function App() {
           requestConversationId = createdConversation.id;
         }
       }
+      let firstSubscriptionRows: ConversationSummary[] | null = null;
       if (firstSubscriptionId) {
-        const rows = await loadConversations().catch(() => null);
-        if (!requestConversationId && pendingNewTurn && rows?.some((row) => row.id === firstSubscriptionId)) {
+        firstSubscriptionRows = await loadConversations().catch(() => null);
+        if (!requestConversationId && pendingNewTurn && firstSubscriptionRows?.some((row) => row.id === firstSubscriptionId)) {
           resolvePendingNewTurnConversation(pendingNewTurn, firstSubscriptionId);
           requestConversationId = firstSubscriptionId;
         }
@@ -10192,12 +10193,12 @@ function App() {
       // The new conversation can hold the message although its reply failed.
       // Open it, so the message and the error do not stay in an empty view.
       if (
-        pendingNewTurn && !handoff && !firstSubscriptionId && !workspaceBusyFailure &&
+        pendingNewTurn && !handoff && !workspaceBusyFailure &&
         inputRoute.kind === "chat" && !opensTerminalForSend && turnIsVisible(requestConversationId) &&
         !conversationTurnState(requestConversationId)?.cancelAndRevertTurn
       ) {
-        const rows = await loadConversations().catch(() => null);
-        conversationsReloaded = rows !== null;
+        const rows = firstSubscriptionId ? firstSubscriptionRows : await loadConversations().catch(() => null);
+        conversationsReloaded ||= rows !== null;
         const candidates = (rows ?? []).filter((row) =>
           row.messageCount > 0 && !deletedConversationIdsRef.current.has(row.id) &&
           (requestConversationId
@@ -10209,7 +10210,8 @@ function App() {
         if (summary && turnIsVisible(requestConversationId)) {
           resolvePendingNewTurnConversation(pendingNewTurn, summary.id);
           requestConversationId = summary.id;
-          switchComposerDraft(summary.id, true);
+          // An empty composer must not hide a draft that this conversation has.
+          switchComposerDraft(summary.id, draftRef.current !== "" || draftAttachmentsRef.current.length > 0);
           void openConversation(summary.id, { summary, load: false, preserveChatVisit: true });
           await loadMessages(summary.id, {
             preserveToolCalls: true,
