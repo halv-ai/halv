@@ -3,6 +3,7 @@ name: QA of the terminal close (Windows tests)
 on:
   push:
     branches: ["qa/windows-close-terminal"]
+    paths: [.github/workflows/qa-windows-close.yml, src-tauri/**]
 permissions:
   contents: read
 jobs:
