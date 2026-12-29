@@ -7,13 +7,16 @@
 //   one request, waits for it, then sends the next one.
 // - The visible state is the snapshot plus every queued batch (optimistic
 //   overlay, `rebase`).
-// - A failed batch drops alone. Later batches that name its row become
-//   no-ops, as they do in Rust.
+// - A batch that a locked database refused stays first in the queue, and the
+//   store sends it again. The tab that the user chose stays on screen.
+// - Any other failed batch drops alone. Later batches that name its row
+//   become no-ops, as they do in Rust.
 // - The store ignores a snapshot with a lower revision.
 // - Only consecutive unsent activation batches merge.
 // - The store exports intents only. It has no raw operation API.
 
 import { ipc } from "./ipc.ts";
+import { databaseIsLocked } from "./storageLock.ts";
 import type { WorkspaceTabsSnapshot } from "./types";
 import {
   activateTab,
@@ -81,11 +84,20 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Each refused batch held the one storage connection of Rust for the whole
+// busy timeout. The pause gives the other storage calls a turn.
+const LOCKED_RETRY_DELAY_MS = 500;
+
 export function createWorkspaceTabsStore(options: {
   backend: WorkspaceTabsBackend;
   now?: () => number;
+  /** The pause before a batch goes to a locked database again. */
+  waitForRetry?: () => Promise<void>;
 }) {
   const { backend } = options;
+  const waitForRetry =
+    options.waitForRetry ??
+    (() => new Promise<void>((resolve) => setTimeout(resolve, LOCKED_RETRY_DELAY_MS)));
   const clock = options.now ?? Date.now;
   // Activation times only grow, so two activations in one millisecond
   // still give a clear most recent tab.
@@ -164,6 +176,13 @@ export function createWorkspaceTabsStore(options: {
         } catch (error) {
           failure = errorText(error);
           if (item.kind === "seed") item.settle(false);
+        }
+        if (item.kind === "batch" && failure !== null && databaseIsLocked(failure)) {
+          // Unsent again, so a newer activation merges into it.
+          item.sent = false;
+          publish({ lastError: failure });
+          await waitForRetry();
+          continue;
         }
         queue.shift();
         if (failure !== null) {

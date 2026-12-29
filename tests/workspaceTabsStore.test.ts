@@ -191,6 +191,53 @@ test("a failed batch drops alone; later batches apply; a read follows the failur
   assert.equal(state.tabs.activeByWorkspace["primary-1"], ck("a"), "the activation of the failed tab became a no-op");
 });
 
+test("a tab that the user chose stays active while the database is locked", async () => {
+  const fake = fakeBackend(() => facts(["a", "b", "c"]));
+  let locked = false;
+  let refused = 0;
+  const retries: Array<() => void> = [];
+  let clock = 100;
+  const store = createWorkspaceTabsStore({
+    backend: {
+      ...fake.backend,
+      apply: (ops) => {
+        if (!locked) return fake.backend.apply(ops);
+        refused += 1;
+        return Promise.reject(new Error("SQLite error: database is locked"));
+      },
+    },
+    now: () => (clock += 1),
+    waitForRetry: () => new Promise((resolve) => retries.push(resolve)),
+  });
+  const active = () => store.getSnapshot().tabs.activeByWorkspace["primary-1"];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  store.setFacts(facts(["a", "b", "c"]));
+  store.refresh();
+  await store.whenIdle();
+  store.open({ key: ck("b") });
+  store.open({ key: ck("a") });
+  await store.whenIdle();
+
+  locked = true;
+  store.activate(ck("b"));
+  await settle();
+  assert.equal(refused, 1);
+  assert.equal(active(), ck("b"), "a refused activation does not go back");
+  store.open({ key: ck("c") });
+  retries.shift()?.();
+  await settle();
+  assert.equal(refused, 2);
+  assert.equal(active(), ck("c"), "a tab opened during the lock stays open too");
+
+  locked = false;
+  retries.shift()?.();
+  await store.whenIdle();
+  assert.equal(active(), ck("c"));
+  const saved = await fake.backend.snapshot();
+  assert.equal(saved.activeByWorkspace["primary-1"], ck("c"), "the choice is saved after the lock");
+  assert.ok(saved.rows.some((row) => row.key === ck("c")));
+});
+
 test("the store ignores a snapshot with a lower revision", async () => {
   const snapshots: WorkspaceTabsSnapshot[] = [
     { rev: 5, rows: [], activeByWorkspace: { "primary-1": null }, seeded: true },
