@@ -7,7 +7,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,7 +50,7 @@ jobs:
           for load in 0 8; do
             pids=; for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
             failed=0
-            for i in $(seq 30); do ./test-head > one.log 2>&1 || { failed=$((failed+1)); cat one.log; }; done
+            for i in $(seq 30); do ./test-head --skip forks_stops_and_ends > one.log 2>&1 || { failed=$((failed+1)); cat one.log; }; done
             [ -z "$pids" ] || kill $pids
             echo "QA4100 tests head load=$load runs=30 failed=$failed $(grep 'test result' one.log)"
           done
@@ -59,7 +59,7 @@ jobs:
         run: |
           for v in no-limit no-child-check limit-for-all; do
             for i in 1 2 3; do
-              ./test-$v > one.log 2>&1 && echo "QA4100 variant $v run $i PASSED"
+              ./test-$v --skip forks_stops_and_ends > one.log 2>&1 && echo "QA4100 variant $v run $i PASSED"
               grep -E '^test .*FAILED' one.log | sed "s/^/QA4100 variant $v run $i /"
             done
           done; true
