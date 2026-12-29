@@ -144,7 +144,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     setWorkspaceError: (message: string | null) => { if (message) workspaceErrors.push(message); }, setWorkspaceNotice: noOp,
     selectedWorktreeBaseRef: "main", setSelectedWorkspaceId: noOp, loadWorkspaces: () => Promise.resolve([]),
     createWorktreeWithSetup: () => { worktrees.push("worktree"); return Promise.resolve({ id: "worktree" }); },
-    openConversation: () => Promise.resolve(null), resolvePendingNewTurnConversation: noOp, switchComposerDraft: noOp,
+    openConversation: () => Promise.resolve(null), resolvePendingNewTurnConversation: noOp, switchComposerDraft: noOp, moveReferences: noOp,
     startNewConversationForProject: () => { scope.currentConversationIdRef.current = null; },
     upsertConversationSummary: noOp,
     setChatError: (message: string | null) => { if (message) notices.push(message); },
