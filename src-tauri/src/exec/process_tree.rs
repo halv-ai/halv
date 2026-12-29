@@ -554,11 +554,13 @@ mod tests {
 
     #[test]
     fn cleanup_leaves_a_process_whose_identity_does_not_match_the_record() {
-        let mut root = Command::new("/usr/bin/true")
+        let mut root = Command::new("/bin/sleep")
+            .arg("30")
             .spawn()
-            .expect("true should start");
+            .expect("sleep should start");
         let root_identity = identity_of(&root);
-        root.wait().expect("true should exit");
+        root.kill().expect("sleep should be killed");
+        root.wait().expect("sleep should exit");
 
         let mut unrelated = Command::new("/bin/sleep")
             .arg("30")
