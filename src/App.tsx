@@ -2014,6 +2014,9 @@ function App() {
   const composerSendsRef = useRef(new Set<string>());
   // Conversations whose message can still clear newer text from the saved draft.
   const draftClearsRef = useRef(new Set<string>());
+  // The queue item of a stopped message by conversation. The saved draft keeps
+  // the message too, until the saved queue has it.
+  const returnedDraftsRef = useRef(new Map<string, string>());
   // Draft conversations whose first message is on its way, until the send
   // settles.
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -2359,6 +2362,27 @@ function App() {
     return operation;
   }
 
+  /** The draft to save. It starts with a stopped message that only the draft has in storage. */
+  function draftWithReturnedMessage(conversationId: string, value: string) {
+    const itemId = returnedDraftsRef.current.get(conversationId);
+    const returned = itemId && queuedRef.current.find((item) => item.id === itemId);
+    if (!returned) return value;
+    return [returned.editableText || returned.text, value].filter((text) => text.trim()).join("\n\n");
+  }
+
+  /** When the saved queue has the stopped message, the draft keeps only the text of the composer. */
+  async function releaseReturnedDraft(conversationId: string) {
+    const itemId = returnedDraftsRef.current.get(conversationId);
+    // The end of a transfer changes the queue, and that change calls this function again.
+    if (!itemId || heldQueueWriter.savingDraft.has(conversationId)) return;
+    const saved = await heldQueueWriter.flush(conversationId);
+    if (!saved || heldQueueWriter.savingDraft.has(conversationId) ||
+        returnedDraftsRef.current.get(conversationId) !== itemId) return;
+    returnedDraftsRef.current.delete(conversationId);
+    if (deletedConversationIdsRef.current.has(conversationId)) return;
+    scheduleConversationDraftSave(conversationId, draftsByConversationRef.current.get(conversationId) ?? "");
+  }
+
   function persistConversationDraft(
     conversationId: string,
     value: string,
@@ -2390,6 +2414,7 @@ function App() {
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
+      draft = draftWithReturnedMessage(conversationId, draft);
       const keepConversation = !draft.trim() && queueKeepsConversation();
       return ipc.storage.setConversationDraft({
         conversationId,
@@ -8643,6 +8668,7 @@ function App() {
   function applyHeldQueueStep(step: HeldQueueStep) {
     heldQueueStateRef.current = step.state;
     heldQueueWriter.apply(step.writes);
+    for (const id of returnedDraftsRef.current.keys()) void releaseReturnedDraft(id);
   }
 
   function setQueueHeld(conversationId: string, held: boolean) {
@@ -9127,7 +9153,8 @@ function App() {
       const summary = await flushConversationDraft(id);
       const next = insert();
       if (!next || (placement === "retry" && !heldQueueStateRef.current.held.has(id))) return false;
-      const draftRevision = summary && summary.draft === (draft?.trim() ? draft : "")
+      const savedDraft = draftWithReturnedMessage(id, draft ?? "");
+      const draftRevision = summary && summary.draft === (savedDraft.trim() ? savedDraft : "")
         ? summary.draftRevision ?? 0 : undefined;
       const queue = await heldQueueWriter.transfer(
         id,
@@ -9873,12 +9900,10 @@ function App() {
       const isOpen = currentConversationIdRef.current === id;
       if (!composerIsEmpty(id) || (submittedReferences.length > 0 && !isOpen)) {
         setQueueHeld(id, true);
-        queueUnsentMessage(queuedMessageId(), id);
-        // Storage put the message in the draft. The saved queue has it now.
-        void heldQueueWriter.flush(id).then((saved) => {
-          if (!saved || deletedConversationIdsRef.current.has(id)) return;
-          scheduleConversationDraftSave(id, draftsByConversationRef.current.get(id) ?? "");
-        });
+        const itemId = queuedMessageId();
+        // Storage put the message in the draft.
+        returnedDraftsRef.current.set(id, itemId);
+        queueUnsentMessage(itemId, id);
         return;
       }
       restoreComposerDraftLocally(id, unsentText, attachments);
