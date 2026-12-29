@@ -35,8 +35,10 @@ jobs:
       - name: With the fix
         id: fix
         working-directory: src-tauri
-        run: cargo test --locked --lib terminal::tests::close_tests -- --nocapture
-      - name: With the killer of portable-pty
+        shell: bash
+        run: |
+          cargo test --locked --lib terminal::tests::close_tests -- --nocapture 2>&1 | tee ../fix.txt; test ${PIPESTATUS[0]} -eq 0
+      - name: With the console kept
         id: old
         if: always() && steps.fix.outcome != 'skipped'
         continue-on-error: true
@@ -45,8 +47,12 @@ jobs:
         run: |
           python - <<'P'
           p='src/terminal.rs'; s=open(p,encoding='utf-8').read()
-          a='#[cfg(windows)]\n    let killer: Box'; assert a in s
-          s=s.replace(a,'#[cfg(any())]\n    let killer: Box').replace('#[cfg(not(windows))]\n    let killer = child','let killer = child')
-          open(p,'w',encoding='utf-8',newline='\n').write(s)
+          a='        self.release_closed_console();\n'; assert s.count(a)==1
+          open(p,'w',encoding='utf-8',newline='\n').write(s.replace(a,''))
           P
-          cargo test --locked --lib terminal::tests::close_tests -- --nocapture
+          cargo test --locked --lib terminal::tests::close_tests -- --nocapture 2>&1 | tee ../old.txt; test ${PIPESTATUS[0]} -eq 0
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tests
+          path: "*.txt"

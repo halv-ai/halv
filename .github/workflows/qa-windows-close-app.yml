@@ -16,8 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: fix, os: windows-2025, sha: 1c9974243bf8e144db22ae25faa5962e81651026 }
-          - { build: main, os: windows-2025, sha: c335b916a2bcddcde67b7905c44cd79a14bd96fe }
+          - { build: fix, os: windows-2025, sha: 9135e0035d87de372757880265b1bab3ef592ea3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
