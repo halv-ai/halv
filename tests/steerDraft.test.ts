@@ -42,7 +42,9 @@ function openConversationA({ tabs = false } = {}) {
     [referenceScope("a", null), ["old"]],
     [referenceScope("b", null), ["old", "kept"]],
   ]);
-  const field = { text: "" };
+  // React shows a state change in a later task, unless flushSync asks for it now.
+  const field = { text: "", shown: "" };
+  const render = () => { field.shown = field.text; };
   const noOp = () => {};
   const scope = {
     holdForSend, referencedText, referenceScope,
@@ -57,6 +59,7 @@ function openConversationA({ tabs = false } = {}) {
     heldQueueWriter: { savingDraft: new Map<string, { edited: boolean; submitted: string }>() },
     showProTerminalSurface: false, forgetReturnedMessage: noOp, setDraftSaveFailed: noOp, setDraftAttachmentsState: noOp,
     setDraftState: (text: string) => { field.text = text; },
+    flushSync: (update: () => void) => { update(); render(); },
     scheduleConversationDraftSave: (id: string, text: string) => { saves.push([id, text]); },
     references: [], referenceIds: ["old"],
     setReferenceIds: (change: (current: string[]) => string[], key: string) => {
@@ -76,11 +79,17 @@ function openConversationA({ tabs = false } = {}) {
   const show = (id: string | null) => {
     handlers.switchComposerDraft(id);
     scope.currentConversationIdRef.current = id;
+    render();
   };
-  handlers.setDraft(SENT);
+  /** A key adds to the text that the field shows. */
+  const type = (keys: string) => {
+    handlers.setDraft(field.shown + keys);
+    render();
+  };
+  type(SENT);
   const done = handlers.steer(SENT, [], SENT).then(() => null, (error: Error) => error);
   return {
-    ...handlers, scope, steers, saves, references, field, show, done, refuse,
+    ...handlers, scope, steers, saves, references, field, show, type, done, refuse,
     deliver: async () => { await setImmediate(); deliver(); return done; },
   };
 }
@@ -136,6 +145,17 @@ for (const tabs of [false, true]) {
     assert.deepEqual(chat.references.get(referenceScope("a", null)), ["old"]);
     chat.show("a");
     assert.equal(chat.field.text, SENT);
+  });
+}
+
+for (const before of ["", " and"]) {
+  test(`a key typed before React renders again does not bring the sent text back (${before ? "typing" : "idle"} during the steer)`, async () => {
+    const chat = openConversationA();
+    if (before) chat.type(before);
+    assert.equal(await chat.deliver(), null);
+    chat.type(" wait");
+    assert.equal(chat.field.text, `${before} wait`);
+    assert.deepEqual(chat.saves.at(-1), ["a", `${before} wait`]);
   });
 }
 

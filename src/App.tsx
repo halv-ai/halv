@@ -15785,14 +15785,15 @@ function App() {
           onSteer={async (text, paths, submittedDraft) => {
             const conversationId = currentConversationId;
             const receipt = holdForSend({
-              discard() {
+              // Until React renders, the field still shows the sent text, and the next key would bring it back.
+              discard: () => flushSync(() => {
                 if (!conversationId) return;
                 removeSentText(conversationId, submittedDraft);
                 setReferenceIds(
                   (current) => current.filter((id) => !referenceIds.includes(id)),
                   referenceScope(conversationId, null),
                 );
-              },
+              }),
             });
             await handleSteerMessage(referencedText(text, references), paths, conversationId, referenceIds);
             receipt.stored();

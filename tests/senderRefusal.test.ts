@@ -67,7 +67,7 @@ const SENDERS: Sender[] = [
       setReferenceIds: (change: (current: string[]) => string[]) => {
         if (change(["reference"]).length === 0) fixture.drop("references");
       },
-      referenceScope, currentConversationId: "a",
+      referenceScope, currentConversationId: "a", flushSync: (update: () => void) => update(),
     }),
   },
   {
