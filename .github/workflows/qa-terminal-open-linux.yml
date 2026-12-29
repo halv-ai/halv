@@ -1,21 +1,20 @@
-name: QA of a locked draft of PR 496 (Linux app)
+name: QA of a new terminal on a locked database (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr496-locked-draft]
-    paths: [qa/**, .github/workflows/qa-pr496-linux.yml]
+    branches: [qa/terminal-open-locked-database]
+    paths: [qa/**, .github/workflows/qa-terminal-open-linux.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-pr496-linux-${{ github.run_id }}
+  group: qa-terminal-open-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 065f5e4bcbab15737084924bd1574a604846d0f8
 
 jobs:
   build:
@@ -28,16 +27,18 @@ jobs:
       matrix:
         include:
           - build: main
-            sha: c13a0392dbe1e0892cad7815030da098122b16c1
-          - build: head
-            sha: 065f5e4bcbab15737084924bd1574a604846d0f8
+            sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0
+          - build: fix
+            sha: 0b9bb5fd87677ef5a6eb546a833c89375e2c1e46
+          - build: both
+            sha: da2fd54e26ab3a80d2522b176b9a1e888b60b1a5
     steps:
       - name: Restore the built app
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr496-linux-${{ matrix.sha }}
+          key: qa-terminal-open-${{ matrix.sha }}
 
       - name: Checkout the tested commit
         if: steps.app.outputs.cache-hit != 'true'
@@ -106,7 +107,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr496-linux-${{ matrix.sha }}
+          key: qa-terminal-open-${{ matrix.sha }}
 
   drive:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
@@ -118,20 +119,15 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: c2, only: "5,view,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: codex, part: c2, only: "5,view,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: main, control: 1, cli: claude, part: c2, only: "5,view,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: codex, part: c2, only: "5,view,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: head, control: 0, cli: claude, part: b2, only: "4", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: codex, part: b2, only: "4", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: main, control: 1, cli: claude, part: b2, only: "4", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: codex, part: b2, only: "4", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: fix, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 0b9bb5fd87677ef5a6eb546a833c89375e2c1e46 }
+          - { build: both, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: da2fd54e26ab3a80d2522b176b9a1e888b60b1a5 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr496-linux-${{ matrix.sha }}
+          key: qa-terminal-open-${{ matrix.sha }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
@@ -161,7 +157,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: locked_draft.py
+          QA_SCRIPT: terminal_open.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
