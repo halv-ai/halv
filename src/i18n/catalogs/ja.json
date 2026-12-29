@@ -2063,6 +2063,7 @@
   "This session stays open. Continue in this terminal when you have quota again.": "このセッションは開いたままです。利用枠が戻ったら、このターミナルで続けてください。",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.": "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.": "このターミナルは専用のタブに表示されます。",
+  "This terminal still runs on the account from before the switch. The terminal stays open. Select Restart or Keep old account in its account notice, then send again.": "このターミナルは切り替え前のアカウントで動作しています。ターミナルは開いたままです。ターミナルのアカウント通知で「再起動」または「以前のアカウントを使い続ける」を選択してから、もう一度送信してください。",
   "This turn changed files outside the project. Halv cannot undo these changes.": "このターンでプロジェクト外のファイルが変更されました。Halv はこれらの変更を元に戻せません。",
   "This turn is not revertible because Halv could not safely capture its preimage.": "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.": "This update includes reliability improvements, bug fixes, and interface polish.",

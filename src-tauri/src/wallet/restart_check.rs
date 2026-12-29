@@ -7,7 +7,7 @@
 
 use super::{
     cached_identity, codex, launches::LaunchHome, live_identity, ActiveHome, SystemFolders,
-    WalletProvider,
+    WalletProvider, WalletStaleSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -41,6 +41,10 @@ pub struct WalletRestartCheck {
     /// active one. Only a check of the active account has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept_account_id: Option<String>,
+    /// The account switch that the user did not answer for this pane yet.
+    /// Only a check of the active account has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unanswered_switch: Option<WalletStaleSession>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub terminal_limit_eligible: bool,
 }
@@ -51,6 +55,7 @@ impl WalletRestartCheck {
             blocker: Some(blocker),
             fresh: false,
             kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
         }
     }
@@ -88,6 +93,7 @@ pub(super) fn check(
             blocker: None,
             fresh: false,
             kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
         };
     }
@@ -101,6 +107,7 @@ pub(super) fn check(
             blocker: None,
             fresh: true,
             kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
         },
         _ => WalletRestartCheck::blocked(RestartBlocker::TranscriptMissing),
@@ -290,6 +297,7 @@ mod tests {
             blocker: None,
             fresh: false,
             kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
         }
     }
@@ -416,6 +424,7 @@ mod tests {
                 blocker: None,
                 fresh: true,
                 kept_account_id: None,
+                unanswered_switch: None,
                 terminal_limit_eligible: false,
             }
         );

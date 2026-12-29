@@ -1007,6 +1007,7 @@ export class FixtureTransport implements Transport {
       if (terminalRestart.live) {
         this.agentSessions.push(clone(terminalRestart.live.agent));
         this.terminalSessions.push(clone(terminalRestart.live.terminal));
+        if (terminalRestart.live.stale) this.walletStale = [clone(terminalRestart.live.stale)];
       }
     }
     if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
@@ -3365,9 +3366,14 @@ export class FixtureTransport implements Transport {
           }
         }
         const blocker = harness.__harnessRestartBlocker ?? null;
+        const unansweredSwitch = accountId === null
+          ? this.liveStaleSessions().find((stale) =>
+              stale.sessionId === sessionId && stale.previousAccountId !== stale.nextAccountId)
+          : undefined;
         return {
           blocker,
           fresh: false,
+          ...(unansweredSwitch ? { unansweredSwitch } : {}),
           ...(args.terminalLimit === true && blocker === null ? { terminalLimitEligible: true } : {}),
         };
       }
@@ -5944,7 +5950,7 @@ export type HarnessTerminalRestartWindow = Window & {
   __harnessPendingTerminalSuccessor?: HarnessTerminalSuccessor;
   __harnessTerminalRestart?: {
     conversation: ConversationSummary;
-    live?: { agent: AgentSession; terminal: TerminalSession };
+    live?: { agent: AgentSession; terminal: TerminalSession; stale?: WalletStaleSession };
   };
 };
 

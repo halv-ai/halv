@@ -168,6 +168,20 @@ impl LaunchRegistry {
         stale
     }
 
+    /// The account switch of a live pane that still waits for the user's
+    /// answer. A new sign-in of the same account is not a switch.
+    pub(super) fn unanswered_switch(
+        &self,
+        session_id: &str,
+        provider: WalletProvider,
+        active_id: Option<&str>,
+        current: impl Fn(WalletProvider) -> Option<LaunchHome>,
+    ) -> Option<StaleLaunch> {
+        self.stale(&[(session_id.to_string(), provider)], current)
+            .pop()
+            .filter(|launch| launch.previous_account_id.as_deref() != active_id)
+    }
+
     /// Marks the panes as kept on their account while `current` gives the
     /// active folder. A later switch to another folder asks again.
     pub(super) fn keep(
@@ -438,6 +452,37 @@ mod tests {
         assert_eq!(on("codex-a", "/c"), None);
         assert_eq!(on("codex-a", "/a"), None);
         assert_eq!(on("unknown", "/b"), None);
+    }
+
+    #[test]
+    fn a_switch_is_unanswered_until_the_user_keeps_the_pane() {
+        let mut registry = registry();
+        for (id, pinned) in [("codex-a", false), ("codex-pinned", true)] {
+            registry.record(
+                id,
+                WalletProvider::Codex,
+                folder("/a"),
+                Some("a".into()),
+                pinned,
+                1,
+            );
+        }
+        let asks = |registry: &LaunchRegistry, id: &str, active: Option<&str>, home: &str| {
+            registry
+                .unanswered_switch(id, WalletProvider::Codex, active, |_| Some(folder(home)))
+                .is_some()
+        };
+        assert!(asks(&registry, "codex-a", Some("b"), "/b"));
+        assert!(asks(&registry, "codex-a", None, "/system"));
+        assert!(!asks(&registry, "codex-a", Some("a"), "/a"));
+        // A new sign-in of the same account has another folder.
+        assert!(!asks(&registry, "codex-a", Some("a"), "/a-again"));
+        assert!(!asks(&registry, "codex-pinned", Some("b"), "/b"));
+        assert!(!asks(&registry, "unknown", Some("b"), "/b"));
+
+        registry.keep(&["codex-a".to_string()], |_| Some(folder("/b")));
+        assert!(!asks(&registry, "codex-a", Some("b"), "/b"));
+        assert!(asks(&registry, "codex-a", Some("c"), "/c"));
     }
 
     #[test]

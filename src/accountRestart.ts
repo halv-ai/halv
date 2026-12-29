@@ -72,6 +72,21 @@ export function restartAwaitsAnswer(entry: AccountRestartEntry | undefined) {
   return entry?.phase === "ask" || entry?.phase === "failed";
 }
 
+/**
+ * True when the user already selected Restart for this switch. An answer to
+ * an earlier switch does not count.
+ */
+export function restartChosen(
+  entry: AccountRestartEntry | undefined,
+  session: WalletStaleSession,
+) {
+  return (
+    entry !== undefined &&
+    entry.nextAccountId === session.nextAccountId &&
+    !restartAwaitsAnswer(entry)
+  );
+}
+
 export type AccountRestartSummary = {
   // Panes that wait for an answer.
   askIds: string[];

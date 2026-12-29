@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { WalletRestartCheck } from "../src/accountWallet.ts";
+import { mergeStaleSessions, restartChosen, type AccountRestartEntries } from "../src/accountRestart.ts";
+import type { WalletRestartCheck, WalletStaleSession } from "../src/accountWallet.ts";
 import type { AgentSession, AgentSessionCreateInput } from "../src/agentSessions.ts";
 import { cliSessionResume } from "../src/cliSessionResume.ts";
 import {
@@ -83,8 +84,16 @@ test("a send restarts only a read-only terminal of the conversation's agent", ()
 
 const ready: WalletRestartCheck = { blocker: null, fresh: false };
 
+const accountSwitch = (nextAccountId: string): WalletStaleSession => ({
+  sessionId: "plan-pane", provider: "claude", previousAccountId: "old", nextAccountId,
+});
+
 /** `checks` has the answer for each target. The key of the active account is "active". */
-function steps(busy: boolean, checks: Record<string, WalletRestartCheck | Error> = { active: ready }) {
+function steps(
+  busy: boolean,
+  checks: Record<string, WalletRestartCheck | Error> = { active: ready },
+  notices: AccountRestartEntries = {},
+) {
   const calls: string[] = [];
   let launch: AgentSessionCreateInput | null = null;
   return {
@@ -99,6 +108,8 @@ function steps(busy: boolean, checks: Record<string, WalletRestartCheck | Error>
         const answer = checks[accountId];
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       },
+      restartChosen: (stale: WalletStaleSession) => restartChosen(notices[stale.sessionId], stale),
+      chooseAccountMessage: () => "choose an account",
       blockedMessage: (blocker: string) => `blocked: ${blocker}`,
       stop: (id: string) => Promise.resolve(calls.push(`stop ${id}`)),
       waitForExit: (id: string) => Promise.resolve(calls.push(`exit ${id}`)),
@@ -156,6 +167,18 @@ const refusals: [string, Record<string, WalletRestartCheck | Error>, RegExp][] =
     { active: { ...ready, keptAccountId: "old" }, old: { blocker: "signedOut", fresh: false } },
     /blocked: signedOut/,
   ],
+  [
+    "the user did not answer an account switch",
+    { active: { ...ready, unansweredSwitch: accountSwitch("new") } },
+    /choose an account/,
+  ],
+  ...(["signedOut", "accountFolderMissing", "transcriptMissing"] as const).map(
+    (blocker): [string, Record<string, WalletRestartCheck>, RegExp] => [
+      `an account switch has no answer and the active account has ${blocker}`,
+      { active: { blocker, fresh: false, unansweredSwitch: accountSwitch("new") } },
+      /choose an account/,
+    ],
+  ),
   ["the check fails", { active: new Error("no answer") }, /no answer/],
 ];
 for (const [name, checks, message] of refusals) {
@@ -208,6 +231,48 @@ test("a terminal that the user kept on its account stays on that account", async
   ]);
   assert.equal(run.launch()?.accountId, "old");
   assert.equal(run.launch()?.resumeMissing, "fail");
+});
+
+const queued: AccountRestartEntries = {
+  "plan-pane": { ...accountSwitch("new"), phase: "queued", error: null },
+};
+
+test("a send uses the active account after the user selected Restart", async () => {
+  const checks = { active: { ...ready, unansweredSwitch: accountSwitch("new") } };
+  const run = steps(false, checks, queued);
+  await restartPlanTerminal(session(), launch, run.steps);
+  assert.equal(run.calls.includes("stop plan-pane"), true);
+  assert.equal(run.launch()?.accountId, undefined);
+
+  const blocked = steps(false, { active: { ...checks.active, blocker: "signedOut" } }, queued);
+  await assert.rejects(restartPlanTerminal(session(), launch, blocked.steps), /blocked: signedOut/);
+  assert.deepEqual(blocked.calls, ["check plan-pane active"]);
+});
+
+test("another account switch refuses the send again after Keep or Restart", async () => {
+  // Rust no longer names the kept account after another switch.
+  const checks: Record<string, WalletRestartCheck> = {
+    active: { ...ready, keptAccountId: "old" }, old: ready,
+  };
+  const kept = steps(false, checks);
+  await restartPlanTerminal(session(), launch, kept.steps);
+  assert.equal(kept.launch()?.accountId, "old");
+
+  checks.active = { ...ready, unansweredSwitch: accountSwitch("third") };
+  // The list of the panel can still have the answer to the earlier switch.
+  for (const notices of [{}, queued, mergeStaleSessions(queued, [accountSwitch("third")])]) {
+    const run = steps(false, checks, notices);
+    await assert.rejects(restartPlanTerminal(session(), launch, run.steps), /choose an account/);
+    assert.deepEqual(run.calls, ["check plan-pane active"]);
+  }
+});
+
+test("a new sign-in of the same account does not refuse the send", async () => {
+  // Rust reports no switch, and the notice of the panel still has no answer.
+  const again = { ...accountSwitch("old"), phase: "ask", error: null } as const;
+  const run = steps(false, { active: ready }, { "plan-pane": again });
+  await restartPlanTerminal(session(), launch, run.steps);
+  assert.equal(run.launch()?.accountId, undefined);
 });
 
 test("a pinned Claude terminal and a lane without a wallet account still restart", async () => {
