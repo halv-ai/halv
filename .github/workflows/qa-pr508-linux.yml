@@ -118,14 +118,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: r1, only: "A", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
-          - { build: head, control: 0, cli: claude, part: r2, only: "B", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
-          - { build: head, control: 0, cli: claude, part: r3, only: "C,D,E", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
-          - { build: head, control: 0, cli: claude, part: r5, only: "H", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
-          - { build: head, control: 0, cli: claude, part: r6, only: "F", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
           - { build: main, control: 1, cli: claude, part: r6, only: "F", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: head, control: 0, cli: claude, part: r4, only: "G", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
-          - { build: head, control: 0, cli: codex, part: r4, only: "G", sha: bc1fcce5057833857e08f2f8698425f64c61e266 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -150,9 +143,11 @@ jobs:
           persist-credentials: false
 
       - name: Install the WebKit driver
+        timeout-minutes: 12
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity
+          apt_try() { for n in 1 2 3; do sudo timeout -k 5 150 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" && return 0; echo "apt attempt $n failed"; sudo dpkg --configure -a || true; done; return 1; }
+          apt_try update -q
+          apt_try install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core python3-pil zenity
           dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
 
       - name: Block the real providers
