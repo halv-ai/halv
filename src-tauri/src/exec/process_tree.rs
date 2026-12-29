@@ -479,13 +479,18 @@ mod tests {
         process::{Child, Command, Stdio},
     };
 
-    fn spawn_daemon(launcher: &mut Command, directory: &Path, timing: [&str; 3]) -> Child {
+    fn spawn_daemon(
+        launcher: &mut Command,
+        directory: &Path,
+        timing: [&str; 3],
+        stdin: Stdio,
+    ) -> Child {
         launcher
             .arg(PERL_PATH)
             .arg(directory.join("daemon.pl"))
             .arg(directory)
             .args(timing)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
@@ -515,6 +520,16 @@ mod tests {
         let mut launcher = Command::new("/usr/bin/sandbox-exec");
         launcher.arg("-p").arg(policy).arg("--");
         launcher
+    }
+
+    /// Runs `launcher` in the same process, but only after its stdin closes.
+    fn wait_for_stdin(launcher: &Command) -> Command {
+        let mut waiting = Command::new("/bin/sh");
+        waiting
+            .args(["-c", r#"read -r _; exec "$0" "$@""#])
+            .arg(launcher.get_program())
+            .args(launcher.get_args());
+        waiting
     }
 
     fn sandbox_blocked(status: std::process::ExitStatus) -> bool {
@@ -554,11 +569,13 @@ mod tests {
 
     #[test]
     fn cleanup_leaves_a_process_whose_identity_does_not_match_the_record() {
-        let mut root = Command::new("/usr/bin/true")
+        let mut root = Command::new("/bin/sleep")
+            .arg("30")
             .spawn()
-            .expect("true should start");
+            .expect("sleep should start");
         let root_identity = identity_of(&root);
-        root.wait().expect("true should exit");
+        root.kill().expect("sleep should be killed");
+        root.wait().expect("sleep should exit");
 
         let mut unrelated = Command::new("/bin/sleep")
             .arg("30")
@@ -596,6 +613,7 @@ mod tests {
             &mut Command::new("/usr/bin/env"),
             &directory,
             ["0.4", "0.6", "1.5"],
+            Stdio::null(),
         );
         let tree = ProcessTree::track(root.id(), SandboxTag::new()).expect("tracking should start");
         root.wait().expect("root should exit");
@@ -669,8 +687,15 @@ mod tests {
             tag.seatbelt_rule()
         );
         // The first child detaches, forks the daemon, and exits at once.
-        let mut root = spawn_daemon(&mut seatbelt_launcher(&policy), &directory, ["0", "0", "0"]);
+        let mut root = spawn_daemon(
+            &mut wait_for_stdin(&seatbelt_launcher(&policy)),
+            &directory,
+            ["0", "0", "0"],
+            Stdio::piped(),
+        );
+        // The root can exit only after its stdin closes, thus it is alive here.
         let root_identity = identity_of(&root);
+        drop(root.stdin.take());
         let status = root.wait().expect("root should exit");
         if sandbox_blocked(status) {
             let _ = std::fs::remove_dir_all(&directory);
