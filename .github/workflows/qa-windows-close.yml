@@ -3,7 +3,6 @@ name: QA of the terminal close (Windows tests)
 on:
   push:
     branches: ["qa/windows-close-terminal"]
-    paths: [.github/workflows/qa-windows-close.yml]
 permissions:
   contents: read
 jobs:
@@ -34,12 +33,11 @@ jobs:
       - run: node scripts/build-supervisor.mjs
       - name: With the fix
         id: fix
-        continue-on-error: true
         working-directory: src-tauri
         run: cargo test --locked --lib terminal::tests::close_tests -- --nocapture
       - name: With the killer of portable-pty
         id: old
-        if: steps.fix.outcome != 'skipped'
+        if: always() && steps.fix.outcome != 'skipped'
         continue-on-error: true
         shell: bash
         working-directory: src-tauri
