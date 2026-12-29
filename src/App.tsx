@@ -530,7 +530,9 @@ import {
   withMessageAfterFailedFirst,
 } from "./heldQueue";
 import { holdForSend, takeBackFailure } from "./sendReceipt";
-import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
+import {
+  browserDraftStashStorage, draftStashScope, movedReferences, referenceScope, writeDraftStash,
+} from "./draftStash";
 import {
   addNoticeSession,
   AGENT_RESUME_ID_IGNORED_EVENT,
@@ -2293,6 +2295,10 @@ function App() {
       window.clearTimeout(timer);
       draftSaveTimersRef.current.delete(conversationId);
     }
+    const row = conversationsRef.current.find((conversation) => conversation.id === conversationId);
+    // Clearing the text deletes the draft. Its references go back to the new conversation of the project.
+    const projectId = row ? row.projectId ?? null : selectedProjectIdRef.current;
+    moveReferences(referenceScope(conversationId, projectId), referenceScope(null, projectId));
     const next = conversationsRef.current.filter(
       (conversation) => conversation.id !== conversationId,
     );
@@ -2485,6 +2491,7 @@ function App() {
       void openConversation(conversationId, { load: false, preserveChatVisit: true });
     }
     draftsByConversationRef.current.set(conversationId, value);
+    moveReferences(referenceScope(null, projectId), referenceScope(conversationId, projectId));
     conversationRequestSettingsRef.current.set(conversationId, {
       model,
       effort: selectedEffortRef.current,
@@ -2693,6 +2700,10 @@ function App() {
         ? draftAttachmentsRef.current
         : (draftAttachmentsByConversationRef.current.get(conversationId) ?? [])
       : [];
+    if (conversationId && previousConversationId === null && carryNewConversationDraft) {
+      const projectId = selectedProjectIdRef.current;
+      moveReferences(referenceScope(null, projectId), referenceScope(conversationId, projectId));
+    }
     if (conversationId && carryNewConversationDraft) {
       draftsByConversationRef.current.set(conversationId, nextDraft);
       draftAttachmentsByConversationRef.current.set(
@@ -5731,25 +5742,33 @@ function App() {
     environmentProjectIdRef.current = composerProject?.id ?? null;
     localEnvironmentsRequestRef.current++;
   }, [composerProject?.id]);
-  const referenceScope = draftStashScope({
+  const stashScope = draftStashScope({
     conversationId: currentConversationId,
     draftOnly: currentConversation?.draftOnly ?? true,
     projectId: composerProject?.id ?? null,
   });
   const [referencesByScope, setReferencesByScope] = useState(new Map<string, string[]>());
-  const references = (referencesByScope.get(referenceScope) ?? []).flatMap((id) =>
+  const references = (referencesByScope.get(referenceScope(currentConversationId, selectedProjectId)) ?? []).flatMap((id) =>
     conversations.filter((row) => row.id === id &&
       canReference(row, composerProject?.id ?? null, currentConversationId)),
   );
   const referenceIds = references.map((row) => row.id);
-  function setReferenceIds(change: string[] | ((current: string[]) => string[])) {
+  // A send can end after the composer gets its conversation, so the default scope comes from the refs.
+  function setReferenceIds(
+    change: string[] | ((current: string[]) => string[]),
+    scope = referenceScope(currentConversationIdRef.current, selectedProjectIdRef.current),
+  ) {
     setReferencesByScope((previous) => {
       const next = new Map(previous);
-      const ids = typeof change === "function" ? change(previous.get(referenceScope) ?? []) : change;
-      if (ids.length) next.set(referenceScope, ids);
-      else next.delete(referenceScope);
+      const ids = typeof change === "function" ? change(previous.get(scope) ?? []) : change;
+      if (ids.length) next.set(scope, ids);
+      else next.delete(scope);
       return next;
     });
+  }
+
+  function moveReferences(from: string, to: string) {
+    setReferencesByScope((previous) => movedReferences(previous, from, to));
   }
 
   async function loadReferenceContext(ids: string[], projectId: number | null, target: string | null) {
@@ -9124,8 +9143,8 @@ function App() {
       rest,
       attachments.filter((entry) => !item.attachments?.some((sent) => sent.id === entry.id)),
     );
-    if (item.referenceIds?.length && currentConversationIdRef.current === id) {
-      setReferenceIds((current) => current.filter((entry) => !item.referenceIds?.includes(entry)));
+    if (item.referenceIds?.length) {
+      setReferenceIds((current) => current.filter((entry) => !item.referenceIds?.includes(entry)), referenceScope(id, null));
     }
     if (rest === text) return;
     scheduleConversationDraftSave(id, rest);
@@ -9196,7 +9215,7 @@ function App() {
           removeSubmittedInput(id, item, transfer.submitted);
         } else if (draftsByConversationRef.current.get(id) === draft) {
           clearComposerDraftLocally(id);
-          if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
+          if (item.referenceIds?.length) setReferenceIds([], referenceScope(id, null));
         }
       }),
     }).stored();
@@ -9616,8 +9635,11 @@ function App() {
         if (id && (draftSaveTimersRef.current.has(id) || (lastSave && lastSave !== sentDraftSave))) {
           scheduleConversationDraftSave(id, newerText);
         }
-        if (submittedReferences.length > 0 && currentConversationIdRef.current === id) {
-          setReferenceIds((current) => current.filter((entry) => !submittedReferences.includes(entry)));
+        if (submittedReferences.length > 0) {
+          setReferenceIds(
+            (current) => current.filter((entry) => !submittedReferences.includes(entry)),
+            referenceScope(id, inputProjectId),
+          );
         }
       },
       discard() {
@@ -12584,7 +12606,8 @@ function App() {
       const retryAttachments = retry.options.attachments ?? [];
       // The user can replace the returned text before the retry. That text is not part of this message.
       const composerHasOnlyRetry =
-        draftsByConversationRef.current.get(retry.conversationId) === retry.restoredDraft &&
+        // An @ mention leaves its space in the text.
+        draftsByConversationRef.current.get(retry.conversationId)?.trimEnd() === retry.restoredDraft?.trimEnd() &&
         (draftAttachmentsByConversationRef.current.get(retry.conversationId) ?? [])
           .every((attachment) => retryAttachments.some((entry) => entry.id === attachment.id));
       const retryOptions: SendMessageOptions = {
@@ -15633,7 +15656,7 @@ function App() {
             shortcutForAction("input.dictation", shortcutOverrides),
           )}
           shortcutOverrides={shortcutOverrides}
-          stashScope={referenceScope}
+          stashScope={stashScope}
           conversations={conversations}
           references={references}
           onReferencesChange={setReferenceIds}
@@ -15681,7 +15704,7 @@ function App() {
             void refreshCustomPrompts(composerProject?.rootPath ?? null);
           }}
           onSteer={async (text, paths) => {
-            const receipt = holdForSend({ discard: () => setReferenceIds([]) });
+            const receipt = holdForSend({ discard: () => setReferenceIds([], referenceScope(currentConversationId, null)) });
             await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);
             receipt.stored();
           }}

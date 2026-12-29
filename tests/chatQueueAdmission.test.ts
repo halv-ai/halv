@@ -15,6 +15,7 @@ import {
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
+import { referenceScope } from "../src/draftStash.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
@@ -120,7 +121,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     chatRoutePublications: { current: new Map() }, captureChatError: () => noOp,
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
     activeRewind: () => false, conversationRewindsRef: { current: new Map() },
-    references: [], referenceIds: [], referencedText, textWithoutReferences, recordAnalyticsEvent: noOp,
+    references: [], referenceIds: [], referenceScope, referencedText, textWithoutReferences, recordAnalyticsEvent: noOp,
     messages: [], setDraftState: (_text: string) => {}, setDraftAttachmentsState: noOp,
     flushSync: (update: () => void) => update(), renderedDraft: () => scope.draftRef.current,
     draftAttachmentsByConversationRef: { current: new Map() }, draftAttachmentsRef: { current: [] },

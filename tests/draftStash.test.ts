@@ -7,7 +7,9 @@ import {
   DRAFT_STASH_LIMIT,
   draftStashScope,
   mentionPathsInText,
+  movedReferences,
   readDraftStash,
+  referenceScope,
   removeStashedDraft,
   writeDraftStash,
 } from "../src/draftStash.ts";
@@ -41,6 +43,28 @@ test("a conversation with sent messages has its own stash, a draft row uses its 
     draftStashScope({ conversationId: null, draftOnly: false, projectId: null }),
     "new:none",
   );
+});
+
+test("two drafts of a project keep their own references", () => {
+  const [first, second] = [referenceScope("c1", 2), referenceScope("c2", 2)];
+  const composer = referenceScope(null, 2);
+  let references = new Map([[composer, ["a"]], [referenceScope(null, 3), ["c"]]]);
+  references = movedReferences(references, composer, first);
+  references.set(composer, ["b"]);
+  references = movedReferences(references, composer, second);
+  assert.deepEqual([references.get(first), references.get(second)], [["a"], ["b"]]);
+  assert.equal(references.has(composer), false);
+  assert.deepEqual(references.get(referenceScope(null, 3)), ["c"]);
+  // The first message changes the stash of a draft, and not its references.
+  assert.equal(draftStashScope({ conversationId: "c1", draftOnly: true, projectId: 2 }), composer);
+  assert.equal(draftStashScope({ conversationId: "c1", draftOnly: false, projectId: 2 }), first);
+});
+
+test("a draft that loses its row adds its references to the new conversation, once each", () => {
+  const references = new Map([["new:2", ["a", "b"]], ["conversation:c1", ["b", "c"]]]);
+  assert.deepEqual([...movedReferences(references, "conversation:c1", "new:2")], [["new:2", ["a", "b", "c"]]]);
+  assert.equal(movedReferences(references, "conversation:c2", "new:2"), references);
+  assert.equal(movedReferences(references, "new:2", "new:2"), references);
 });
 
 test("the mentions of a text are its @{path} tokens, once each", () => {

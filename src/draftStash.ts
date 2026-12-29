@@ -39,6 +39,20 @@ export function draftStashScope(input: {
   return `new:${input.projectId ?? "none"}`;
 }
 
+/** The references a composer shows. Each conversation has its own, and a draft too. */
+export function referenceScope(conversationId: string | null, projectId: number | null) {
+  return draftStashScope({ conversationId, draftOnly: false, projectId });
+}
+
+/** The references of a composer that gets or loses its conversation. */
+export function movedReferences(references: Map<string, string[]>, from: string, to: string) {
+  const moved = references.get(from);
+  if (!moved || from === to) return references;
+  const next = new Map(references).set(to, [...new Set([...(references.get(to) ?? []), ...moved])]);
+  next.delete(from);
+  return next;
+}
+
 /** The paths of the `@{path}` file mentions in a text, in order, once each. */
 export function mentionPathsInText(text: string) {
   const paths: string[] = [];
