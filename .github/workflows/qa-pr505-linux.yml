@@ -27,7 +27,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: retry-late, only: '3c', sha: 3f6a6e0636fe88a3816f6f5a5bfc4b34b0ef0648 }
+          - { build: head, control: 0, cli: claude, part: retry, only: '2,3,3c', sha: 3f6a6e0636fe88a3816f6f5a5bfc4b34b0ef0648 }
           - { build: head, control: 0, cli: codex, part: retry-late, only: '3c', sha: 3f6a6e0636fe88a3816f6f5a5bfc4b34b0ef0648 }
           - { build: main, control: 1, cli: claude, part: retry-late, only: '3c', sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     steps:
