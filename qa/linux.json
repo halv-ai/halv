@@ -1,44 +1,10 @@
 {
 "include": [
-{
-"name": "after-refusal",
-"dir": "plan",
-"script": "more.py",
-"build": "head",
-"pkg": "deb",
-"only": "after_refusal",
-"cli": "",
-"suite": ""
-},
-{
-"name": "after-refusal",
-"dir": "plan",
-"script": "more.py",
-"build": "old",
-"pkg": "deb",
-"only": "after_refusal",
-"cli": "",
-"suite": ""
-},
-{
-"name": "stop-before-claude",
-"dir": "refused",
-"script": "refused_send.py",
-"build": "head",
-"pkg": "deb",
-"only": "stopbefore",
-"cli": "claude",
-"suite": ""
-},
-{
-"name": "matrix-rest-codex",
-"dir": "refused",
-"script": "early_stop.py",
-"build": "head",
-"pkg": "deb",
-"only": "matrix_rest",
-"cli": "codex",
-"suite": ""
-}
+{"name": "account-typed", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "typed", "cli": "", "suite": ""},
+{"name": "account-typed", "dir": "plan", "script": "account.py", "build": "old", "pkg": "deb", "only": "typed", "cli": "", "suite": ""},
+{"name": "account-switch-claude", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "switch", "cli": "claude", "suite": ""},
+{"name": "account-switch-claude", "dir": "plan", "script": "account.py", "build": "old", "pkg": "deb", "only": "switch", "cli": "claude", "suite": ""},
+{"name": "account-switch-codex", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "switch", "cli": "codex", "suite": ""},
+{"name": "account-switch-codex", "dir": "plan", "script": "account.py", "build": "old", "pkg": "deb", "only": "switch", "cli": "codex", "suite": ""}
 ]
 }
