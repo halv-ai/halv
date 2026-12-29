@@ -6,9 +6,9 @@ from plan import *
 
 A, B = "a" * 24, "b" * 24
 MAIL = {A: "first@halv-qa.invalid", B: "second@halv-qa.invalid"}
-ERR = r"could not find this|folder of (the active|this)|saved subscription route|route was not confirmed|Sign in to this|SQLite error|Invalid column"
+ERR = r"could not find this|Open Agent Sessions and sign in|did not confirm an active|folder of (the active|this)|saved subscription route|route was not confirmed|Sign in to this|SQLite error|Invalid column"
 ACC = "select subscription_account_id, agent_backend from conversations where id=?"
-RETRY = "//button[normalize-space(.)='Regenerate']"
+RETRY = ["//button[normalize-space(.)='Retry']", "//button[normalize-space(.)='Regenerate']"]  # after an error, and on a normal reply
 root = lambda a, agent: a.data + "/accounts/" + agent
 
 
@@ -45,9 +45,9 @@ def registry(a, agent):
 def errors(a): return [l for l in a.js("return document.body.innerText").splitlines() if re.search(ERR, l)]
 def step(a, n, id, agent, name, by):
     """One try. `by`: Retry when the button is there, or a typed message. Returns what the user sees and what the CLI got."""
-    can = bool(a.find(RETRY)); real = "Retry" if by == "Retry" and can else "typed"; tok = P.SEED + "-0" if real == "Retry" else "QA464-" + name.upper()
-    c = len(P.turn(a.home, agent, tok)); before = msgs(a, id); e0 = len(errors(a)); row = a.db(ACC, id)[0]
-    if real == "Retry": regenerate(a)
+    hit = next((b for b in RETRY if a.find(b)), None) if by == "Retry" else None; real = "Retry" if hit else "typed"; before = msgs(a, id); last = [x for r, x in before if r == "user"][-1]
+    tok = re.findall(r"QA464-[A-Z0-9-]+", last)[-1] if hit else "QA464-" + name.upper(); c = len(P.turn(a.home, agent, tok)); e0 = len(errors(a)); row = a.db(ACC, id)[0]
+    if hit: say("button", hit); a.click("(%s)[last()]" % hit)
     else: send(a, tok)
     time.sleep(1.5); a.until(lambda: not cases.ui(a)["running"], 60, "end of the turn"); time.sleep(3); m = msgs(a, id); u = cases.ui(a); t = P.turn(a.home, agent, tok)[c:]; a.shot(name)
     texts = [x for _, x in m]; lost = [x for r, x in before if x not in texts and not (real == "Retry" and r == "assistant" and len(t) == 1)]
@@ -94,7 +94,8 @@ def switch(agent, how, by):
     n = "Switch in Settings, %s, %s, by %s" % (agent.title(), how, by); id = P.cid(84); pin = {"subscription_account_id": A} if how == "removed" else {}
     a = base("switch-%s-%s-%s" % (agent, how, by), [(id, "Switch", agent, "ask", pin), P.OTHER]); fake_cli(a); wallet(a, agent, A)
     a.start(); cases.ready(a); window(); choose(a, "Switch", agent); say("wallet", registry(a, agent), a.db(ACC, id))
-    r = step(a, n, id, agent, "works-before", "typed"); check(n + ": before, the first account answers", r["answer"] and r["account_folder"] == "first", [r["answer"], r["account_folder"], r["error"]])
+    # A pinned account needs a subscription that the provider confirms, so a simulated one cannot answer: `removed` starts from the seeded reply.
+    if how == "folder": r = step(a, n, id, agent, "works-before", "typed"); check(n + ": before, the first account answers", r["answer"] and r["account_folder"] == "first", [r["answer"], r["account_folder"], r["error"]])
     if how == "folder": os.rename("%s/%s/home" % (root(a, agent), A), a.home + "/moved-home")
     else:
         accounts_page(a); a.shot("settings-before"); a.click("//button[@aria-label='Remove %s']" % MAIL[A]); time.sleep(1); a.shot("remove-asked"); a.click("//*[@role='dialog']//button[@type='submit'][normalize-space(.)='Remove']"); time.sleep(3); a.shot("removed"); say("after Remove", registry(a, agent), rows_ui(a, agent)); check(n + ": Settings removes the account", registry(a, agent)["accounts"] == [MAIL[B]], registry(a, agent)); close_settings(a)

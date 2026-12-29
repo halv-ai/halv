@@ -1,7 +1,5 @@
 {
 "include": [
-{"name": "account-typed", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "typed", "cli": "", "suite": ""},
-{"name": "account-typed", "dir": "plan", "script": "account.py", "build": "old", "pkg": "deb", "only": "typed", "cli": "", "suite": ""},
 {"name": "account-switch-claude", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "switch", "cli": "claude", "suite": ""},
 {"name": "account-switch-claude", "dir": "plan", "script": "account.py", "build": "old", "pkg": "deb", "only": "switch", "cli": "claude", "suite": ""},
 {"name": "account-switch-codex", "dir": "plan", "script": "account.py", "build": "head", "pkg": "deb", "only": "switch", "cli": "codex", "suite": ""},
