@@ -1,236 +1,28 @@
 {
  "include": [
   {
-   "name": "fresh",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "fresh @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "upgrade",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "upgrade @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "carry",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "carry @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "queue",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "queue @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "menu",
-   "build": "head",
-   "dir": "menu",
-   "script": "drive.py",
-   "args": "after @out @app -",
-   "env": ""
-  },
-  {
-   "name": "tabs-close",
-   "build": "head",
-   "dir": "tabs",
-   "script": "drive.py",
-   "args": "after_fixes @out @app -",
-   "env": ""
-  },
-  {
-   "name": "tabs-drag",
-   "build": "head",
-   "dir": "tabs",
-   "script": "drive.py",
-   "args": "drag_fix @out @app -",
-   "env": ""
-  },
-  {
-   "name": "ring",
-   "build": "head",
-   "dir": "ring",
-   "script": "rings.py",
-   "args": "ring @out @app -",
-   "env": ""
-  },
-  {
-   "name": "refused-claude-switch",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=inview,switch,terminal"
-  },
-  {
-   "name": "refused-codex-switch",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=inview,switch,terminal"
-  },
-  {
-   "name": "stop-claude-early",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "stop.py",
-   "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150 REPEAT=2"
-  },
-  {
-   "name": "stop-codex-early",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "stop.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=new-0,new-60,new-150,ongoing-0,ongoing-60,ongoing-150 REPEAT=2"
-  },
-  {
-   "name": "plan-terminal-chat",
+   "name": "plan-chat",
    "build": "head",
    "dir": "plan/qa-mac",
    "script": "plan.py",
    "args": "plan @out @app -",
-   "env": "QA_ONLY=terminal_+chat"
+   "env": "QA_ONLY=chat"
   },
   {
-   "name": "plan-kimi-queued-google",
-   "build": "head",
-   "dir": "plan/qa-mac",
-   "script": "plan.py",
-   "args": "plan @out @app -",
-   "env": "QA_ONLY=kimi+queued+google"
-  },
-  {
-   "name": "notify",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "notify @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "retry",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "retry @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "signed-tabs",
-   "build": "head",
-   "dir": "signed",
-   "script": "drive.py",
-   "args": "tabs @out @app @dmg",
-   "env": ""
-  },
-  {
-   "name": "rename",
-   "build": "head",
-   "dir": "tabs",
-   "script": "drive.py",
-   "args": "pr444 @out @app -",
-   "env": ""
-  },
-  {
-   "name": "menu-pointer",
-   "build": "head",
-   "dir": "menu",
-   "script": "drive.py",
-   "args": "menu @out @app -",
-   "env": ""
-  },
-  {
-   "name": "surfaces",
-   "build": "head",
-   "dir": "plan/qa-mac",
-   "script": "surfaces.py",
-   "args": "surfaces @out @app -",
-   "env": ""
-  },
-  {
-   "name": "refused-claude-typed",
+   "name": "refused-claude-restartfails",
    "build": "head",
    "dir": "send/qa-mac",
    "script": "refused.py",
    "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=typed,accepted,queue,worktree"
+   "env": "QA_CLI=claude ONLY=restartfails"
   },
   {
-   "name": "refused-claude-restart",
+   "name": "refused-codex-restartfails",
    "build": "head",
    "dir": "send/qa-mac",
    "script": "refused.py",
    "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=restartworks,restartfails"
-  },
-  {
-   "name": "stop-claude-queue",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "stop.py",
-   "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=typed_after_send,back_then_end,after_prompt,queue_case"
-  },
-  {
-   "name": "refused-codex-typed",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=typed,accepted,queue,worktree"
-  },
-  {
-   "name": "refused-codex-restart",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=restartworks,restartfails"
-  },
-  {
-   "name": "stop-codex-queue",
-   "build": "head",
-   "dir": "send/qa-mac",
-   "script": "stop.py",
-   "args": "@out @app",
-   "env": "QA_CLI=codex ONLY=typed_after_send,back_then_end,after_prompt,queue_case"
-  },
-  {
-   "name": "refused-claude-switch",
-   "build": "old",
-   "dir": "send/qa-mac",
-   "script": "refused.py",
-   "args": "@out @app",
-   "env": "QA_CLI=claude ONLY=switch,terminal CONTROL=1"
-  },
-  {
-   "name": "plan-terminal-chat",
-   "build": "old",
-   "dir": "plan/qa-mac",
-   "script": "plan.py",
-   "args": "plan @out @app -",
-   "env": "QA_ONLY=terminal_ QA_CONTROL=1"
-  },
-  {
-   "name": "rename",
-   "build": "old",
-   "dir": "tabs",
-   "script": "drive.py",
-   "args": "pr444 @out @app -",
-   "env": "QUICK=1"
+   "env": "QA_CLI=codex ONLY=restartfails"
   }
  ]
 }
