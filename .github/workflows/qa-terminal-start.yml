@@ -1,0 +1,115 @@
+name: QA terminal start
+# Temporary QA workflow. Read access only, no secrets, publishes nothing.
+on:
+  push:
+    branches: ["qa/silent-terminal-exit-app"]
+    paths: [qa/start.mjs, qa/keys.rs, .github/workflows/qa-terminal-start.yml]
+permissions:
+  contents: read
+concurrency:
+  # The same group as the other QA run: this one waits for it.
+  group: qa-silent-terminal-exit
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: ${{ matrix.os }} ${{ matrix.what }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { os: windows-2025, what: all }
+          - { os: windows-2022, what: start }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      APP_REF: 351cf161e615d59dae28277f21cfd8a826df4fd8
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: app
+        with:
+          path: pkg
+          key: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.APP_REF }}
+          clean: false
+          persist-credentials: false
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: node scripts/fetch-rtk.mjs
+      - name: Build the app
+        if: steps.app.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APP_REF"
+          node scripts/fetch-crux.mjs & b=$!
+          (pnpm install --frozen-lockfile && pnpm build) & c=$!
+          node scripts/build-supervisor.mjs
+          wait $b; wait $c
+          pnpm tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+          mkdir -p pkg; cp src-tauri/target/debug/*.exe pkg/; cp src-tauri/target/debug/*.dll pkg/ 2>/dev/null || true
+          ls -la pkg
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: pkg
+          key: qa-terminal-start-app-351cf161e615d59dae28277f21cfd8a826df4fd8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: driver
+          persist-credentials: false
+          sparse-checkout: qa
+      - name: Prepare
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          set -euo pipefail
+          cmd //c ver; sha256sum pkg/halv.exe
+          printf '\n0.0.0.0 halv.ai\n0.0.0.0 www.halv.ai\n0.0.0.0 api.halv.ai\n0.0.0.0 relay.halv.ai\n' >> /c/Windows/System32/drivers/etc/hosts
+          mkdir -p bin; rustc --edition 2021 -O -o bin/claude.exe driver/qa/keys.rs
+          (cd driver/qa && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.66.1)
+          if ! ls -d "/c/Program Files (x86)/Microsoft/EdgeWebView/Application/"*/msedgewebview2.exe; then
+            curl -sSLo wv2.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; ./wv2.exe //silent //install; fi
+      # WebView2 150+ ignores WEBVIEW2_* variables in an elevated process
+      # (MicrosoftEdge/WebView2Feedback#5640), and this runner is elevated.
+      - name: Open the debugging port by policy
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name 'halv.exe' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
+          Get-ItemProperty -Path $k | Format-List 'halv.exe'
+      - name: Drive the app
+        shell: bash
+        timeout-minutes: 20
+        run: node driver/qa/start.mjs ${{ matrix.what }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: out-${{ matrix.os }}
+          path: out
