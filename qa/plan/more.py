@@ -26,6 +26,9 @@ def again(a, n, tabs, shell, tui, label):
     check(n + ": the shell takes a typed command", r is not None, r)
     if shell["lives"]: check(n + ": it is the same shell, with its variables", r == "qa4062:%d" % shell["pid"], [r, shell["pid"]])
     a.click("//*[@data-workspace-tab-key=%s]" % json.dumps(tui["key"])); time.sleep(4); a.shot(label + "-agent"); word = "hello-" + label
+    if not tui["lives"]:
+        b = "//button[normalize-space()='Resume']"; saved = bool(a.find(b)); check(n + ": a stopped terminal agent says that it is saved and offers Resume", saved, a.js("return document.body.innerText")[-300:])
+        if saved: a.click(b); time.sleep(6); a.shot(label + "-agent-resumed")
     line(a, word); g = [(p, s) for p, s in P.typed(a.home, "gemini") if word in s]; a.shot(label + "-agent-typed")
     check(n + ": the terminal agent takes a typed line, once", len(g) == 1, [P.typed(a.home, "gemini"), P.lines(a.home, "gemini")[-4:]])
     if tui["lives"]: check(n + ": it is the same agent process, never stopped", bool(g) and g[0][0] == tui["pid"] and not P.ended(a.home, "gemini", tui["pid"]), [g, tui["pid"], P.ended(a.home, "gemini", tui["pid"])])

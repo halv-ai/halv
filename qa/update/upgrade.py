@@ -38,7 +38,7 @@ def upgrade():
     tab(a, "QA421-HELLO"); a.shot("history-new"); t = a.text()
     check("1.13.0 shows the old message and its answer", "QA421-HELLO keep this history" in t and "QA fixture answer #1" in t)
     a.click("//*[@data-workspace-tab-key='conversation:%s']" % r1["held_queues"][0][0]); time.sleep(3)
-    q = u["queue"]; i = 1 if q and q[0] == F else 0; want = q[:i] + [u["box"]] + q[i:]
+    q = u["queue"]; want = [F, u["box"]] + q[1:] if q and q[0] == F else q + [u["box"]]  # A restored queue is older than the new text (#433).
     a.keys(BOX, ENTER)
     cid = r1["held_queues"][0][0]; state = lambda: a.db("select 1 from held_queues where conversation_id=?", cid)
     try: a.until(lambda: len(prompts421(a, old)) >= len(want) and not state(), 60, "queue drained")
