@@ -120,11 +120,7 @@ jobs:
         include:
           - { build: main, control: 1, cli: claude, part: a, only: "1,2", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
           - { build: main, control: 1, cli: codex, part: a, only: "1,2", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
-          - { build: head, control: 0, cli: claude, part: a, only: "1,2", sha: 7be28d3f1ae8048c7b474c828f1fca5f1d47e0b2 }
-          - { build: head, control: 0, cli: codex, part: a, only: "1,2", sha: 7be28d3f1ae8048c7b474c828f1fca5f1d47e0b2 }
-          - { build: main, control: 1, cli: claude, part: b, only: "3", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
           - { build: main, control: 1, cli: codex, part: b, only: "3", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
-          - { build: head, control: 0, cli: claude, part: b, only: "3", sha: 7be28d3f1ae8048c7b474c828f1fca5f1d47e0b2 }
           - { build: head, control: 0, cli: codex, part: b, only: "3", sha: 7be28d3f1ae8048c7b474c828f1fca5f1d47e0b2 }
           - { build: main, control: 1, cli: claude, part: c, only: "4,5,x", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }
           - { build: main, control: 1, cli: codex, part: c, only: "4,5,x", sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a }

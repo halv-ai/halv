@@ -21,6 +21,8 @@ from stopped_message import TooLate, restarted
 END = 0xFF57
 REFUSE = "CREATE TRIGGER qa_queue BEFORE INSERT ON held_queues BEGIN SELECT RAISE(ABORT, 'qa refused: the queue'); END"
 KINDS = {"new": lambda h: h.new(), "live": ongoing, "reopened": restarted}
+# Codex keeps its process: in a live conversation the prompt goes to it at once, so Stop is not before delivery there.
+if CLI == "codex": del KINDS["live"]
 
 
 def refuse(a): allow(a); sql(a, REFUSE)
@@ -55,7 +57,8 @@ def send_and_type(h, s, n, seconds, wait=.5):
     a.slow(auth=seconds) if CLI == "claude" else a.slow(main=seconds, turn_start=seconds)
     x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop"); x11.type(late); time.sleep(wait)
     if at_cli(h, s): a.slow(); raise TooLate("the CLI had the prompt before Stop")
-    return late
+    # The id comes before Stop: a build that loses FIRST has it nowhere in the profile after Stop.
+    a.until(lambda: conv(a, s), 5, "FIRST in the conversation"); return late, conv(a, s)
 
 
 def stop(h, row):
@@ -105,7 +108,7 @@ def in_queue_and_box(bad, when, w, u, s, n, late):
 
 def refused(h, s, n, row, bad):
     """Stop while the database refuses the queue."""
-    a = h.a; refuse(a); late = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row); cid = conv(a, s); w, u = look(h, cid, s, n); a.shot(s + "-stopped"); row["stopped"] = [w, u]; row["saved_draft"] = a.db("select draft from conversations where id=?", cid)[0][0]
+    a = h.a; refuse(a); late, cid = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row); w, u = look(h, cid, s, n); a.shot(s + "-stopped"); row["stopped"] = [w, u]; row["saved_draft"] = a.db("select draft from conversations where id=?", cid)[0][0]
     if w[s]["queue_db"] or not triggers(a): bad("GAP: the queue was saved")
     if w[s]["queue_ui"] != 1 or u["box"] != late: bad("GAP: after Stop FIRST is not in the queue on the screen: %s, composer %r" % (w[s], u["box"]))
     return cid, late
@@ -139,7 +142,7 @@ def case2(h, kind, edit=True):
 @again
 def case3(h, kind, seconds, wait, hold):
     """The lock starts before Stop and ends `hold` s after it. Enter is `wait` s after Stop."""
-    a = h.a; s, n, row, bad, note = begin(h, "3", kind, "Enter %d ms after Stop, lock ends %d ms after Stop, CLI slow for %s s" % (wait * 1000, hold * 1000, seconds)); late = send_and_type(h, s, n, seconds); cid = conv(a, s)
+    a = h.a; s, n, row, bad, note = begin(h, "3", kind, "Enter %d ms after Stop, lock ends %d ms after Stop, CLI slow for %s s" % (wait * 1000, hold * 1000, seconds)); late, cid = send_and_type(h, s, n, seconds)
     row["draft_before"] = a.db("select draft from conversations where id=?", cid); ld.trace(h)
     with held(a) as lock:
         t = stop(h, row); time.sleep(max(0, wait - (time.time() - t))); x11.key(RETURN); row["enter_s"] = round(time.time() - t, 2)
@@ -162,9 +165,12 @@ def case3(h, kind, seconds, wait, hold):
 
 
 def case3_all(h):
-    """Different times, because the window is short. A row that shows the other case is not a row of case 3."""
+    """Different times, because the window is short. A row that shows the other case is not a row of case 3.
+    Claude: storage takes FIRST back when the slow start of the CLI ends, and Enter queues TYPED until then.
+    Codex: the button is Send again about 40 ms after Stop, so Enter goes with Stop. A later Enter sends TYPED at once, which is not case 3."""
+    times = ((1.4, .2, 1.8), (1.4, .4, 2.5), (1.4, .8, 3)) if CLI == "claude" else ((6, 0, 1.5), (6, 0, 2.5), (1.4, 0, 1.8), (1.4, .01, 3))
     for kind in ("new", "reopened"):
-        for seconds, wait, hold in ((6, .2, 1.5), (6, .3, 3.5), (1.4, .2, 1.8), (1.4, .4, 2.5), (1.4, .8, 3)): guard(h, case3, kind, seconds, wait, hold)
+        for seconds, wait, hold in times: guard(h, case3, kind, seconds, wait, hold)
 
 
 @again
@@ -172,7 +178,7 @@ def case4(h, kind, broken=False):
     a = h.a; s, n, row, bad, note = begin(h, "x" if broken else "4", kind, "FIRST removed from the queue" + (" after a refused save, the database works again" if broken else ""))
     if broken: cid, late = refused(h, s, n, row, bad); allow(a)
     else:
-        late = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row); cid = conv(a, s); w, u = look(h, cid, s, n); a.shot(s + "-stopped"); row["stopped"] = [w, u]; in_queue_and_box(bad, "after Stop", w, u, s, n, late)
+        late, cid = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row); w, u = look(h, cid, s, n); a.shot(s + "-stopped"); row["stopped"] = [w, u]; in_queue_and_box(bad, "after Stop", w, u, s, n, late)
     b = h.js("return q.rows()"); assert len(b) == 1, b; a.at(b[0][KEY]); time.sleep(2); w, u = look(h, cid, s, n); a.shot(s + "-removed"); row["removed"] = [w, u]
     if u["queue"] or u["box"] != late: bad("GAP: after Remove: queue %s, composer %r" % (u["queue"], u["box"]))
     row["reopened_by"] = ld.reopen(h, cid); w, u = look(h, cid, s, n); a.shot(s + "-reopened"); row["reopened"] = [w, u]
@@ -185,7 +191,7 @@ def case4(h, kind, broken=False):
 
 @again
 def case5(h, kind):
-    a = h.a; s, n, row, bad, note = begin(h, "5", kind, "nothing fails"); late = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row); cid = conv(a, s)
+    a = h.a; s, n, row, bad, note = begin(h, "5", kind, "nothing fails"); late, cid = send_and_type(h, s, n, 6); t = stop(h, row); taken_back(h, s, t, row)
     w, u = look(h, cid, s, n); a.shot(s + "-stopped"); row["stopped"] = [w, u]; in_queue_and_box(bad, "after Stop", w, u, s, n, late)
     row["reopened_by"] = ld.reopen(h, cid); w, u = look(h, cid, s, n); a.shot(s + "-reopened"); row["reopened"] = [w, u]; in_queue_and_box(bad, "reopened", w, u, s, n, late)
     if not u["held"]: bad("no notice that the queue waits")
@@ -208,8 +214,8 @@ def away(h, kind):
     done(h, row)
 
 
-def g1(h): [guard(h, case1, k) for k in ("new", "live", "reopened", "new", "reopened")]
-def g2(h): [guard(h, case2, k) for k in ("new", "live", "reopened", "new", "reopened")]
+def g1(h): [guard(h, case1, k) for k in [*KINDS, "new", "reopened"]]
+def g2(h): [guard(h, case2, k) for k in [*KINDS, "new", "reopened"]]
 def g4(h): [guard(h, case4, k) for k in KINDS]
 def g5(h): [guard(h, case5, k) for k in KINDS]
 def gx(h): guard(h, case2, "new", False); guard(h, case4, "new", True); guard(h, case4, "reopened", True); guard(h, away, "new")
