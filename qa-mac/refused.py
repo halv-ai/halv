@@ -126,15 +126,33 @@ def terminals(cli):
     tok = "qa3848%stermp" % cli[1]; seed_conversation(tok); quit_(); sql("update conversations set mode='agent' where id=(select conversation_id from messages where content like '%%%s%%' limit 1)" % tok); reopened(); info("terminal conversation", db("select id,title,mode from conversations"))
 
 
+def restart(cli, still):
+    """The app opens again after the refusal, with the ended pane still there. The CLI works again, or it still fails."""
+    n = "%s: restart with the ended pane open, CLI %s" % (cli, "still fails" if still else "works again"); s = "qa3848%sz%ds" % (cli[1], still); text_ = s + " write the report"; flag = H + "/.fake-term-refuse"
+    def look(k): t = snap(s + "-" + k); w, u = places(s); b = box(t); return {"where": w, "box": (b or {}).get("value"), "box_at": b and [round(b[x]) for x in "xywh"], "references": refs(t), "error": SHOWN["terminal"] in text(t), "held": u["held"], "refusals": sum(e["ev"] == "terminal refused" for e in events()), "starts": sum(e["ev"] == "start" for e in events())}
+    def again(k): quit_(); start("start again"); time.sleep(6); how = show(TERM); time.sleep(6); return dict(look(k), opened_by=how)
+    show(TERM); refer(); fill(text_); time.sleep(1); assert (box() or {}).get("value") == text_, box()
+    open(flag, "w").write("1"); pointer("click", box()); key(RETURN); wait(lambda: any(e["ev"] == "terminal refused" for e in events(s)), 20, "start of the CLI in the terminal"); time.sleep(7)
+    r = look("refused"); check(n + ": the text is back before the restart", r["box"] == text_ and not r["where"]["cli"], r)
+    if not still: os.remove(flag)
+    r = again("restarted"); kept = check(n + ": after the restart the text is in view once, not sent", r["box"] == text_ and r["where"]["composer"] == 1 and not (r["where"]["queue_db"] or r["where"]["cli"]), r); info(n + ": reference and error after the restart", {"references": r["references"], "error": r["error"]})
+    if os.path.exists(flag): os.remove(flag)
+    r = again("restarted-twice"); check(n + ": a second restart keeps it", r["box"] == text_ and not r["where"]["cli"], r)
+    if not kept or r["box"] != text_: return
+    pointer("click", box()); key(RETURN); time.sleep(12); clean = lambda r: r["where"]["cli"] == 1 and not (r["where"]["composer"] or r["where"]["queue_db"] or r["where"]["draft_db"])
+    r = look("sent"); check(n + ": one Send delivers it once", clean(r), r)
+    r = again("restarted-after-send"); check(n + ": nothing of it is left after the Send and a restart", clean(r), r)
+
+
 PLAN = [("inview", inview, "new"), ("inview", inview, "ongoing"), ("switch", switch, "ongoing"), ("switch", switch, "new"), ("typed", typed, "new"), ("typed", typed, "ongoing"), ("accepted", accepted, "new"), ("accepted", accepted, "ongoing"),
-        ("queue", queue, "new", "SIGKILL"), ("queue", queue, "ongoing", "quit"), ("terminal", switch, "terminal"), ("worktree", worktree, 0), ("worktree", worktree, 1)]
+        ("queue", queue, "new", "SIGKILL"), ("queue", queue, "ongoing", "quit"), ("terminal", switch, "terminal"), ("worktree", worktree, 0), ("worktree", worktree, 1), ("restartworks", restart, False), ("restartfails", restart, True)]
 def run(cli):
     profile(cli); start(); onboard(); open_item("Text conversation"); wait(box, 30, "composer"); time.sleep(2); snap(cli + "-composer"); warm = "qa3848%swarmp" % cli[1]; m.send("Hello " + warm); answered(warm, 60); time.sleep(3); dismiss(); snap(cli + "-warm-up")
     for name, fn, *a in PLAN:
         if name not in ONLY: continue
         try:
             log("=====", name, *a); allow()
-            if name == "terminal": terminals(cli)
+            if name == "terminal" or name.startswith("restart"): terminals(cli)
             fn(cli, *a)
         except Exception as e:
             traceback.print_exc(); check("%s: GAP, driver: %s %s" % (cli, name, a), False, str(e)); snap(name + "-error"); log(text()[:2500])

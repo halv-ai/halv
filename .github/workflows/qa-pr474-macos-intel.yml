@@ -24,10 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: head, control: 0, cli: codex, part: send, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'inview,switch,typed,accepted' }
-          - { build: head, control: 0, cli: codex, part: queue, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'queue,terminal,worktree,stop' }
-          - { build: head, control: 0, cli: claude, part: send, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'inview,switch,typed,accepted' }
-          - { build: head, control: 0, cli: claude, part: queue, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'queue,terminal,worktree,stop' }
+          - { build: head, control: 0, cli: claude, part: restartworks, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartworks' }
+          - { build: head, control: 0, cli: claude, part: restartfails, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartfails' }
+          - { build: head, control: 0, cli: codex, part: restartworks, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartworks' }
+          - { build: head, control: 0, cli: codex, part: restartfails, arch: x64, runner: macos-15-intel, sha: 4b4c4b35dce7dd272e54166192267ac81acd78ae, only: 'restartfails' }
     timeout-minutes: 120
     env:
       HEAD_UNDER_TEST: ${{ matrix.sha }}
