@@ -4,7 +4,7 @@ name: QA of a stopped message of PR 492 (macOS app, Intel)
 on:
   push:
     branches: [qa/pr492-stopped-message]
-    paths: [qa-mac/**, qa/fake.py, .github/workflows/qa-pr492-macos-intel.yml]
+    paths: [qa-mac/**]
 
 permissions:
   contents: read

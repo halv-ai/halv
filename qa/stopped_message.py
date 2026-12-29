@@ -3,7 +3,8 @@
 The app is not changed. A counted row has no prompt of the stopped message in the log of the fake CLI at the time of the checks.
 Stop is before the prompt for sure in one of two ways:
   lock  another process holds the write lock of SQLite from Send to Stop, for less than the 5 s that the app waits
-  slow  the fake Codex waits 6 s before it takes a turn
+  slow  the fake CLI waits 6 s: Codex before it takes a turn, Claude in the sign-in check that the app runs after it stored the message
+With a lock the app cannot queue TAIL, so the rows of the storage failure use only `slow`.
 The storage failure is the trigger `fail_take_back` in the SQLite file of the test profile."""
 import json, os, shutil, subprocess, sys, time, traceback
 import lib, early_stop as es, refused_send as rs
@@ -13,7 +14,7 @@ from refused_send import conv, held, show, sql
 
 TRIGGER = "CREATE TRIGGER fail_take_back BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'delete failed'); END;"
 SAY = {"en": "The agent did not get the message. Halv could not remove it from the conversation: ", "pt-BR": "O agente não recebeu a mensagem. O Halv não conseguiu removê-la da conversa: "}
-HOLDS = ("lock",) if CLI == "claude" else ("lock", "slow")
+HOLDS = ("lock", "slow")
 
 
 class TooLate(Exception): pass
@@ -34,7 +35,7 @@ def early(h, first, hold, typed=None, tail=None, click=False):
     a = h.a; r = {"hold": hold}; x11_focus(h)
     if click: h.aim()
     h.js("q.log.length=0")
-    if hold == "slow": a.slow(main=6, turn_start=6)
+    if hold == "slow": a.slow(auth=6) if CLI == "claude" else a.slow(main=6, turn_start=6)
     try:
         with held(a, hold == "lock") as lock:
             x11.click() if click else x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop")
@@ -174,21 +175,25 @@ def ordinary(h, kind, trigger=False):
     row["result"] = "NO ERROR" if not row["problems"] else "PROBLEM"; done(h, row)
 
 
-def group_normal(h):
-    for hold in HOLDS:
+def group_normal_slow(h, holds=("slow",)):
+    for hold in holds:
         for kind in ("new", "live", "reopened"):
             for typed in (False, True): guard(h, normal, kind, typed, hold, "quit" if kind != "live" else "SIGKILL")
+def group_normal(h):
+    group_normal_slow(h, HOLDS)
     for kind in ("new", "reopened"):
         for typed in (False, True): guard(h, normal, kind, typed, "lock", "SIGKILL at once") if not typed else guard(h, normal, kind, typed, "lock", "SIGKILL")
 def group_failure(h):
     hold = HOLDS[-1]; clean = lambda: sql(h.a, "drop trigger if exists fail_take_back")
-    plan = [("ongoing", "en", hold), ("new", "en", hold)] if CONTROL else [("ongoing", "en", hold), ("new", "en", hold), ("ongoing", "pt-BR", hold), ("ongoing", "en", hold, True), ("new", "en", hold, True)] + ([("ongoing", "en", "lock"), ("new", "en", "lock")] if hold == "slow" else [])
-    for c in plan: clean(); guard(h, failure, *c); clean(); h.a.slow(); h.a.flags(**{"halv.language": "en"})
+    plan = [("ongoing", "en", hold), ("new", "en", hold)] if CONTROL else [("ongoing", "en", hold), ("new", "en", hold), ("ongoing", "pt-BR", hold), ("ongoing", "en", hold, True), ("new", "en", hold, True)]
+    for c in plan:
+        clean(); guard(h, failure, *c); clean(); h.a.slow()
+        if ROWS[-1].get("result") == "GAP": h.a.flags(**{"halv.language": "en"}); time.sleep(.5); h.a.quit(); h.start(); time.sleep(3)
 def group_ordinary(h): [guard(h, ordinary, *c) for c in (("new",), ("ongoing",), ("ongoing", True))]
 def group_natural(h):
     """No lock and no wait: a click on Stop as soon as the page shows it. The CLI can have the prompt by then."""
     for _ in range(3): [guard(h, es.one, k, 0) for k in ("new", "ongoing")]
-GROUPS = dict(normal=group_normal, failure=group_failure, ordinary=group_ordinary, natural=group_natural)
+GROUPS = dict({"normal-slow": group_normal_slow}, normal=group_normal, failure=group_failure, ordinary=group_ordinary, natural=group_natural)
 
 
 if __name__ == "__main__":

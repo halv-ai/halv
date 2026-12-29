@@ -12,7 +12,7 @@ def slow(k):
 def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 note("start", argv=[x[:160] for x in a][:60])
 if "--version" in a: print("2.1.100 (Claude Code)" if KIND == "claude" else "codex-cli 0.174.0"); sys.exit(0)
-if a[:2] in (["auth", "status"], ["login", "status"]): print("Logged in (Halv QA fixture)" if KIND == "claude" else "Logged in using ChatGPT"); sys.exit(0)
+if a[:2] in (["auth", "status"], ["login", "status"]): slow("auth"); print("Logged in (Halv QA fixture)" if KIND == "claude" else "Logged in using ChatGPT"); sys.exit(0)
 if not ("stream-json" in a if KIND == "claude" else "app-server" in a):
     if not (sys.stdin.isatty() and sys.stdout.isatty()): print("QA fixture"); sys.exit(0)
     # The terminal CLI. The message is the positional argument, or typed text. HOME/.fake-term-refuse holds the seconds of silence before it exits with code 1. With a second value, it writes a line first and exits with that code. A third value is the silence before that line.
