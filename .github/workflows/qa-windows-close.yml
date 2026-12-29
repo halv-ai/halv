@@ -29,8 +29,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-      - run: node scripts/fetch-rtk.mjs && node scripts/fetch-crux.mjs && node scripts/build-supervisor.mjs
-        shell: bash
+      - run: node scripts/fetch-rtk.mjs
+      - run: node scripts/fetch-crux.mjs
+      - run: node scripts/build-supervisor.mjs
       - name: With the fix
         id: fix
         continue-on-error: true
@@ -38,7 +39,7 @@ jobs:
         run: cargo test --locked --lib terminal::tests::close_tests -- --nocapture
       - name: With the killer of portable-pty
         id: old
-        if: always()
+        if: steps.fix.outcome != 'skipped'
         continue-on-error: true
         shell: bash
         working-directory: src-tauri
