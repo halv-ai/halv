@@ -93,6 +93,7 @@ function steps(
   busy: boolean,
   checks: Record<string, WalletRestartCheck | Error> = { active: ready },
   notices: AccountRestartEntries = {},
+  pin?: string,
 ) {
   const calls: string[] = [];
   let launch: AgentSessionCreateInput | null = null;
@@ -108,6 +109,7 @@ function steps(
         const answer = checks[accountId];
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       },
+      pinnedAccount: () => Promise.resolve(pin),
       restartChosen: (stale: WalletStaleSession) => restartChosen(notices[stale.sessionId], stale),
       chooseAccountMessage: () => "choose an account",
       blockedMessage: (blocker: string) => `blocked: ${blocker}`,
@@ -275,10 +277,41 @@ test("a new sign-in of the same account does not refuse the send", async () => {
   assert.equal(run.launch()?.accountId, undefined);
 });
 
+const onlyRustKnowsPin = new Error("claude_pane_has_pinned_account");
+
+test("a send is refused and a pinned terminal stays open when its account cannot resume it", async () => {
+  const answers: [WalletRestartCheck | Error, RegExp][] = [
+    [{ blocker: "signedOut", fresh: false }, /blocked: signedOut/],
+    [{ blocker: "accountFolderMissing", fresh: false }, /blocked: accountFolderMissing/],
+    [{ blocker: "transcriptMissing", fresh: false }, /blocked: transcriptMissing/],
+    // Rust never starts a pinned terminal without its transcript.
+    [{ blocker: null, fresh: true }, /blocked: transcriptMissing/],
+    [new Error("the account is gone"), /the account is gone/],
+  ];
+  for (const [answer, message] of answers) {
+    const known = steps(false, { active: ready, old: answer });
+    await assert.rejects(
+      restartPlanTerminal(session({ pinnedAccountId: "old" }), launch, known.steps),
+      message,
+    );
+    assert.deepEqual(known.calls, ["check plan-pane old"]);
+
+    const late = steps(false, { active: onlyRustKnowsPin, old: answer }, {}, "old");
+    await assert.rejects(restartPlanTerminal(session(), launch, late.steps), message);
+    assert.deepEqual(late.calls, ["check plan-pane active", "check plan-pane old"]);
+  }
+});
+
+test("a send is refused when Halv cannot find the pinned account", async () => {
+  const run = steps(false, { active: onlyRustKnowsPin });
+  await assert.rejects(restartPlanTerminal(session(), launch, run.steps), /cannot resume/);
+  assert.deepEqual(run.calls, ["check plan-pane active"]);
+});
+
 test("a pinned Claude terminal and a lane without a wallet account still restart", async () => {
-  const pinned = steps(false);
+  const pinned = steps(false, { old: ready });
   await restartPlanTerminal(session({ pinnedAccountId: "old" }), launch, pinned.steps);
-  const late = steps(false, { active: new Error("claude_pane_has_pinned_account") });
+  const late = steps(false, { active: onlyRustKnowsPin, old: ready }, {}, "old");
   await restartPlanTerminal(session(), launch, late.steps);
   const apiKey = steps(false, {});
   await restartPlanTerminal(
@@ -289,8 +322,11 @@ test("a pinned Claude terminal and a lane without a wallet account still restart
   for (const run of [pinned, late, apiKey]) {
     assert.deepEqual(run.calls.slice(-4), ["stop plan-pane", "exit plan-pane", "create", "forget plan-pane"]);
     assert.equal(run.launch()?.resumeMissing, undefined);
+    assert.equal(run.launch()?.accountId, undefined);
   }
-  assert.deepEqual([...pinned.calls, ...apiKey.calls].filter((call) => call.startsWith("check")), []);
+  assert.deepEqual(pinned.calls.slice(0, -4), ["check plan-pane old"]);
+  assert.deepEqual(late.calls.slice(0, -4), ["check plan-pane active", "check plan-pane old"]);
+  assert.deepEqual(apiKey.calls.slice(0, -4), []);
 });
 
 const kimi = { agentKind: "kimi", laneKind: "kimiSubscription" } as const;

@@ -8416,6 +8416,8 @@ function App() {
             cannotResumeMessage: () =>
               t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
             check: (id, accountId) => ipc.wallet.restartCheck({ sessionId: id, accountId }),
+            pinnedAccount: async (id) =>
+              (await agentSessionStore.refreshSessions()).find((row) => row.id === id)?.pinnedAccountId,
             restartChosen: (stale) =>
               restartChosen(accountRestartStore.getSnapshot().entries[stale.sessionId], stale),
             chooseAccountMessage: () => {
@@ -8430,7 +8432,7 @@ function App() {
                 case "signedOut":
                   return t("The account that continues this terminal is signed out. The terminal stays open. Sign in to the account, then send again.");
                 case "transcriptMissing":
-                  return t("The active account cannot open the conversation of this terminal. The terminal stays open. Switch to the account that started it, then send again.");
+                  return t("The account that continues this terminal cannot open its conversation. The terminal stays open. Use the account that started the conversation, or close the terminal. Then send again.");
               }
             },
             stop: (id) => agentSessionStore.kill(id),
@@ -8569,8 +8571,8 @@ function App() {
 
   // The CLI must have its TUI up before input lands in its composer; text
   // and the Enter key go separately so the submit never races the paste.
-  // A message for a terminal that just opened waits for the first one, so
-  // two messages cannot mix in a composer that is not ready.
+  // A message for a terminal that just opened waits for the last one before
+  // it, so messages cannot mix in the composer.
   function deliverTextToTerminal(
     sessionId: string,
     conversationId: string,
@@ -8581,10 +8583,12 @@ function App() {
     const deliveries = firstTerminalDeliveriesRef.current;
     const type = (opened: boolean) =>
       typeTextIntoTerminal(sessionId, conversationId, text, reportChatError, opened);
-    const first = deliveries.get(sessionId);
-    if (first) return first.then((delivered) => type(!delivered));
-    if (!justOpened) return type(false);
-    const delivery = type(true).finally(() => deliveries.delete(sessionId));
+    const previous = deliveries.get(sessionId);
+    if (!previous && !justOpened) return type(false);
+    const typed = previous ? previous.then((delivered) => type(!delivered)) : type(true);
+    const delivery = typed.finally(() => {
+      if (deliveries.get(sessionId) === delivery) deliveries.delete(sessionId);
+    });
     deliveries.set(sessionId, delivery);
     return delivery;
   }
