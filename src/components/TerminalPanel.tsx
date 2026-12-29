@@ -142,6 +142,7 @@ import {
 import { checkTerminalLimitAccount, useTerminalLimitRunner, type TerminalLimitOutcome } from "../useTerminalLimitRunner";
 import { terminalLimitAccountNote } from "./TerminalLimitCard";
 import { terminalStopping } from "../terminalStopping";
+import { cliSessionResume } from "../cliSessionResume";
 import {
   terminalPanelRegistry,
   type TerminalPanelPaneFact,
@@ -2222,9 +2223,10 @@ export function TerminalPanel({
       // A launch error does not prove that the saved transcript is missing.
       // Preserve the session ID so the user can retry the same conversation.
       const createdByResume = !startFresh && Boolean(pane.cliSessionId);
-      const created = await create(
-        startFresh ? undefined : pane.cliSessionId ?? undefined,
-      );
+      const cliSessionId = startFresh ? null : pane.cliSessionId;
+      const created = cliSessionId
+        ? await cliSessionResume.run(pane.agentKind, cliSessionId, () => create(cliSessionId))
+        : await create();
       expectedTerminalSessionIds.add(created.id);
       if (pane.customTitle) {
         await agentSessionStore.rename(created.id, pane.customTitle);
@@ -2311,6 +2313,16 @@ export function TerminalPanel({
       for (const pane of resumablePanes) {
         if (storageKeyRef.current !== scopeKey) {
           autoResumeClaimedPaneIds.delete(pane.paneId);
+          continue;
+        }
+        // A send can open the CLI session while an earlier pane resumes.
+        const { droppedPaneIds } = filterRestoredPanesForAutoResume(
+          [pane],
+          [],
+          agentSessionStore.getSnapshot().entries,
+        );
+        if (droppedPaneIds.length > 0) {
+          releaseAutoResumePaneClaims(autoResumeClaimedPaneIds, droppedPaneIds);
           continue;
         }
         try {
@@ -2655,7 +2667,14 @@ export function TerminalPanel({
           pinnedAccountId: entry.session.pinnedAccountId,
         };
       },
-      resumeBusy: () => resumeGuardRef.current.active(),
+      resumeBusy: () => {
+        const session = agentSessionStore
+          .getSnapshot()
+          .entries.find((candidate) => candidate.session.id === sessionId)?.session;
+        return resumeGuardRef.current.active() || Boolean(
+          session?.cliSessionId && cliSessionResume.running(session.agentKind, session.cliSessionId),
+        );
+      },
       stop: () => {
         expectedTerminalSessionIds.delete(sessionId);
         // The close drops the PTY, but the pane shows the old session until

@@ -1424,6 +1424,10 @@ pub struct AgentSession {
     pub savings_sources: SavingsSources,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_limit_refusal: Option<transcript_watcher::TerminalUsageLimit>,
+    /// True for a terminal that Plan mode opened read-only. The saved mode
+    /// needs a new process.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan_read_only: bool,
     /// The modes of a live ACP agent; None when it announced none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) acp_modes: Option<acp::AcpModes>,
@@ -3341,6 +3345,9 @@ impl ManagedAgentSession {
         if let Err(error) = storage.set_agent_session_headroom_route(&id, route.storage_name()) {
             eprintln!("failed to save the Halv Engine route of agent session `{id}`: {error}");
         }
+        if let Err(error) = storage.set_agent_session_plan_read_only(&id, snapshot.plan_read_only) {
+            eprintln!("failed to save the Plan permission of agent session `{id}`: {error}");
+        }
         storage
             .update_agent_session_savings_paths(
                 &id,
@@ -5150,6 +5157,7 @@ fn rehydrated_agent_session_record(
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
             terminal_limit_refusal: None,
+            plan_read_only: row.plan_read_only,
             acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &savings_paths.rtk,
@@ -6809,6 +6817,7 @@ impl AgentSessionManager {
             last_active_at: now,
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &rtk_source_path,
@@ -6996,6 +7005,8 @@ impl AgentSessionManager {
                     proxy_source,
                     rtk_instruction,
                 ),
+                plan_read_only: mode == SessionMode::TerminalEmbedded
+                    && permission_mode != saved_permission_mode,
                 spawned_at,
             })),
             adapter,
@@ -7626,6 +7637,7 @@ struct ExternalSessionRecordInput<'a> {
     conversation: &'a ConversationTag,
     cli_session_id: Option<&'a str>,
     savings_sources: SavingsSources,
+    plan_read_only: bool,
     spawned_at: SystemTime,
 }
 
@@ -7657,6 +7669,7 @@ fn external_session_record(input: ExternalSessionRecordInput<'_>) -> AgentSessio
         last_active_at: stamp,
         exit_code: None,
         terminal_limit_refusal: None,
+        plan_read_only: input.plan_read_only,
         acp_modes: None,
         savings_sources: input.savings_sources,
     }
@@ -10769,6 +10782,7 @@ mod tests {
                 title: None,
                 model: None,
             },
+            plan_read_only: false,
             cli_session_id: None,
             savings_sources: SavingsSources::from_paths(
                 Path::new("/nonexistent/rtk"),
@@ -11229,6 +11243,7 @@ mod tests {
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -13126,6 +13141,7 @@ mod tests {
             crux_ledger_path: None,
             headroom_route: None,
             account_id: None,
+            plan_read_only: true,
         };
         let terminal = TerminalSession {
             id: row.id.clone(),
@@ -13174,6 +13190,7 @@ mod tests {
         assert_eq!(record.default_title, "Grok 3");
         assert_eq!(record.generated_title.as_deref(), Some("Generated"));
         assert_eq!(record.generation, 8);
+        assert!(record.plan_read_only);
         assert!(record.savings_sources.proxy);
         assert_eq!(
             record.ai_vault_title,
@@ -14839,6 +14856,7 @@ mod tests {
             last_active_at: "2026-12-14T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -14918,6 +14936,7 @@ mod tests {
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
@@ -15874,6 +15893,7 @@ mod tests {
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            plan_read_only: false,
             acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,

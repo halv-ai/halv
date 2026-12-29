@@ -1,7 +1,18 @@
 import { canReference, conversationContext, referencedText, textWithoutReferences } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
 import { acpComposerModes, afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
-import { stopTerminalSessionForTabClose } from "./terminalClose";
+import {
+  forgetStoppedAgentSession,
+  forgetTerminalSession,
+  stopTerminalSessionForTabClose,
+} from "./terminalClose";
+import {
+  conversationTerminalForSend,
+  restartPlanTerminal,
+  restartTitleState,
+} from "./planTerminal";
+import { waitForTerminalExit } from "./accountRestart";
+import { agentPaneBusy } from "./agentPaneStatus";
 import { dismissSignInTerminal } from "./signInTerminal";
 import {
   clearPreviousPanelLogins,
@@ -1738,6 +1749,7 @@ function App() {
     useState<ConversationRewinds>(() => new Map());
   const conversationRewindsRef = useRef<ConversationRewinds>(conversationRewinds);
   const rewindSendsPendingRef = useRef(new Set<string>());
+  const unfinishedPlanRestartsRef = useRef(new Set<string>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [heldQueueConversationIds, setHeldQueueConversationIds] =
     useState<ReadonlySet<string>>(() => new Set());
@@ -5587,14 +5599,7 @@ function App() {
         resumeCliSessionId: entry.session.cliSessionId ?? undefined,
         mode: decision.mode,
         permissionMode: approvalPolicyForConversation(currentConversation),
-        titleState: {
-          defaultTitle:
-            entry.session.defaultTitle ?? agentSessionTitle(entry.session),
-          generatedTitle: entry.session.generatedTitle,
-          aiVaultTitle: entry.session.aiVaultTitle,
-          customTitle: entry.session.customTitle,
-          generation: entry.session.generation ?? 0,
-        },
+        titleState: restartTitleState(entry.session, agentSessionTitle(entry.session)),
       });
       if (opensTerminal && decision.mode === "terminal_ghostty") {
         updateTerminalOpening(currentConversation.id, { type: "attach" });
@@ -8237,21 +8242,25 @@ function App() {
     const agentKind = agentKindForBackend(input.agentBackend);
     if (!agentKind) return "unavailable";
     const snapshot = agentSessionStore.getSnapshot();
-    const liveEntry = input.conversationId
-      ? snapshot.entries.find(
-          (entry) =>
-            entry.session.conversationId === input.conversationId &&
-            entry.session.mode === "terminal_embedded" &&
-            ["starting", "running", "waiting_input"].includes(
-              entry.session.status,
-            ),
-        ) ?? null
+    const receiver = input.conversationId
+      ? conversationTerminalForSend(
+          snapshot.entries, input.conversationId, agentKind, unfinishedPlanRestartsRef.current,
+        )
       : null;
+    const liveEntry = receiver?.entry ?? null;
+    const planEntry = receiver?.restart ? receiver.entry : null;
     const project =
       projects.find((item) => item.id === input.projectId) ?? null;
     if (!liveEntry && !project) return "unavailable";
     let lane: AgentSessionCreateLane | null = null;
-    if (!liveEntry) {
+    if (planEntry) {
+      lane = restartLaneForAgentSession(
+        planEntry.session,
+        conversationsRef.current.find((item) => item.id === input.conversationId)
+          ?.credentialProfileId,
+      );
+    }
+    if (!liveEntry || (planEntry && !lane)) {
       try {
         lane = await resolveTerminalSplitAgentLane(
           snapshot.laneOptions,
@@ -8307,7 +8316,41 @@ function App() {
       // A fresh CLI gets the message as its positional prompt argument;
       // typing into a booting TUI raced its raw-mode setup and lost text.
       let promptAtSpawn = false;
-      if (liveEntry) {
+      if (planEntry) {
+        const restarted = await restartPlanTerminal(
+          planEntry.session,
+          {
+            lane: lane!,
+            model: input.model,
+            effort: input.effort,
+            permissionMode: input.permissionMode,
+            conversationId,
+            conversationTitle: conversationTitle ?? t("Conversation"),
+            fallbackTitle: agentSessionTitle(planEntry.session),
+          },
+          {
+            busy: (id) =>
+              agentPaneBusy(agentPaneViewFor(terminalActivityStore.getSnapshot(), id)),
+            busyMessage: () =>
+              t("The terminal still runs a read-only turn from Plan mode. Wait for it to end or stop it, then send again."),
+            cannotResumeMessage: () =>
+              t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
+            stop: (id) => agentSessionStore.kill(id),
+            waitForExit: (id) => waitForTerminalExit(id, () => ipc.terminal.list()),
+            create: (launch) => agentSessionStore.create(launch),
+            forget: async (id) => {
+              await forgetTerminalSession(id, (old) => ipc.terminal.forget({ sessionId: old }));
+              await forgetStoppedAgentSession(id, {
+                forgetAgent: forgetAgentSession,
+                refreshAgentSessions: () => agentSessionStore.refreshSessions(),
+              });
+              void refreshTerminalSessions().catch(() => undefined);
+            },
+            unfinished: unfinishedPlanRestartsRef.current,
+          },
+        );
+        sessionId = restarted.id;
+      } else if (liveEntry) {
         sessionId = liveEntry.session.id;
       } else {
         promptAtSpawn = agentSupportsInitialPrompt(agentKind);
@@ -8338,7 +8381,7 @@ function App() {
       const target = conversationId;
       const delivery = (promptAtSpawn
         ? watchTerminalOpening(sessionId, target, reportChatError)
-        : deliverTextToTerminal(sessionId, target, input.text, reportChatError)
+        : deliverTextToTerminal(sessionId, target, input.text, reportChatError, planEntry !== null)
       ).then((delivered) => {
         input.onSettled(target, delivered);
         return delivered;
@@ -8433,12 +8476,17 @@ function App() {
     conversationId: string,
     text: string,
     reportChatError: (message: string) => void,
+    justOpened = false,
   ) {
     // An opening watcher that already follows the session keeps it.
     const ownsWatch = !terminalOpeningWatchesRef.current.has(sessionId);
     if (ownsWatch) terminalOpeningWatchesRef.current.set(sessionId, Promise.resolve(true));
     try {
       const deadline = Date.now() + 15_000;
+      // A TUI that starts loses input until it draws its composer. Wait
+      // until its output stops for a moment.
+      let lastSequence = -1;
+      let quietSince = performance.now();
       for (;;) {
         const attached = await terminalAttachWithin(sessionId, deadline);
         if (attached.session.status !== "running") {
@@ -8446,7 +8494,16 @@ function App() {
             t("The agent terminal exited before the message could be delivered."),
           );
         }
-        if (attached.sequence > 0 || attached.scrollback.length > 0) {
+        if (attached.sequence !== lastSequence) {
+          lastSequence = attached.sequence;
+          quietSince = performance.now();
+        }
+        if (
+          (attached.sequence > 0 || attached.scrollback.length > 0) &&
+          (!justOpened ||
+            performance.now() - quietSince >= 1_000 ||
+            Date.now() > deadline)
+        ) {
           break;
         }
         if (Date.now() > deadline) {

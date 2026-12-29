@@ -84,6 +84,7 @@ const MIGRATION_TASK_ROUTE_RECEIPTS: &str = "0056_task_route_receipts";
 const MIGRATION_AGENT_SESSION_HEADROOM_ROUTE: &str = "0060_agent_session_headroom_route";
 const MIGRATION_AGENT_SESSION_ACCOUNT: &str = "0061_agent_session_account";
 const MIGRATION_CONVERSATION_SUBSCRIPTION: &str = "0062_conversation_subscription";
+const MIGRATION_AGENT_SESSION_PLAN_READ_ONLY: &str = "0064_agent_session_plan_read_only";
 const DEFAULT_STORAGE_MODEL: &str = "gpt-5.5";
 const MAX_CONVERSATION_DRAFT_CHARS: usize = 100_000;
 const MAX_AGENT_MEMORIES_PER_SCOPE: usize = 50;
@@ -895,6 +896,8 @@ pub(crate) struct AgentSessionRow {
     /// ID da conta no lançamento, ou `system` para a pasta padrão do CLI.
     /// `None` quando não se conhece a conta ou a lane não usa a carteira.
     pub account_id: Option<String>,
+    /// True for a terminal that Plan mode opened read-only.
+    pub plan_read_only: bool,
 }
 
 fn agent_session_from_row(row: &Row<'_>) -> rusqlite::Result<AgentSessionRow> {
@@ -925,6 +928,7 @@ fn agent_session_from_row(row: &Row<'_>) -> rusqlite::Result<AgentSessionRow> {
         crux_ledger_path: row.get(20)?,
         headroom_route: row.get(21)?,
         account_id: row.get(22)?,
+        plan_read_only: row.get(23)?,
     })
 }
 
@@ -2135,7 +2139,7 @@ impl Storage {
                         conversation_id, cwd, cli_session_id, custom_title, default_title,
                         generated_title, ai_vault_title, ai_vault_session_id, generation,
                         status, created_at, last_active_at, exit_code, rtk_db_path,
-                        crux_ledger_path, headroom_route, account_id
+                        crux_ledger_path, headroom_route, account_id, plan_read_only
                  FROM agent_sessions
                  WHERE id = ?1",
                 params![id],
@@ -2155,7 +2159,7 @@ impl Storage {
                     conversation_id, cwd, cli_session_id, custom_title, default_title,
                     generated_title, ai_vault_title, ai_vault_session_id, generation,
                     status, created_at, last_active_at, exit_code, rtk_db_path,
-                    crux_ledger_path, headroom_route, account_id
+                    crux_ledger_path, headroom_route, account_id, plan_read_only
              FROM agent_sessions
              WHERE status = ?1
              ORDER BY created_at DESC",
@@ -2245,6 +2249,23 @@ impl Storage {
             .execute(
                 "UPDATE agent_sessions SET headroom_route = ?2 WHERE id = ?1",
                 params![id, headroom_route],
+            )?;
+        Ok(())
+    }
+
+    /// Saves that Plan mode opened the terminal read-only. The process can
+    /// outlive the app, and it keeps that permission.
+    pub(crate) fn set_agent_session_plan_read_only(
+        &self,
+        id: &str,
+        plan_read_only: bool,
+    ) -> StorageResult<()> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .execute(
+                "UPDATE agent_sessions SET plan_read_only = ?2 WHERE id = ?1",
+                params![id, plan_read_only],
             )?;
         Ok(())
     }
@@ -6967,6 +6988,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_task_route_receipts_migration(connection)?;
         apply_agent_session_headroom_route_migration(connection)?;
         apply_agent_session_account_migration(connection)?;
+        apply_agent_session_plan_read_only_migration(connection)?;
         apply_conversation_subscription_migration(connection)?;
         turn_tool_calls::apply_turn_tool_calls_migration(connection)?;
         apply_gui_chat_launch_migration(connection)?;
@@ -7844,6 +7866,20 @@ fn apply_agent_session_account_migration(connection: &Connection) -> StorageResu
     connection.execute(
         "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
         params![MIGRATION_AGENT_SESSION_ACCOUNT, now_string()],
+    )?;
+    Ok(())
+}
+
+fn apply_agent_session_plan_read_only_migration(connection: &Connection) -> StorageResult<()> {
+    if !column_exists(connection, "agent_sessions", "plan_read_only")? {
+        connection.execute(
+            "ALTER TABLE agent_sessions ADD COLUMN plan_read_only INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    connection.execute(
+        "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
+        params![MIGRATION_AGENT_SESSION_PLAN_READ_ONLY, now_string()],
     )?;
     Ok(())
 }
@@ -11421,6 +11457,55 @@ mod tests {
     }
 
     #[test]
+    fn agent_session_plan_permission_survives_later_saves_and_a_reopen() {
+        let path = test_db_path("agent-session-plan-read-only");
+        let storage = Storage::open(&path).expect("storage should open");
+        let session_id = new_uuid_v4();
+        let record = |status| AgentSessionRecord {
+            id: &session_id,
+            agent_kind: "claude",
+            lane: "claude_api_key",
+            mode: "terminal_embedded",
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            cwd: "/tmp/project",
+            cli_session_id: None,
+            custom_title: None,
+            default_title: "Claude 1",
+            generated_title: None,
+            ai_vault_title: None,
+            ai_vault_session_id: None,
+            generation: 0,
+            status,
+            created_at: "2026-10-22T12:00:00Z",
+            last_active_at: "2026-10-22T12:00:00Z",
+            exit_code: None,
+        };
+        let plan_read_only = |storage: &Storage| {
+            storage
+                .get_agent_session(&session_id)
+                .expect("agent session should load")
+                .expect("agent session should exist")
+                .plan_read_only
+        };
+        storage
+            .upsert_agent_session(&record("running"))
+            .expect("agent session should insert");
+        assert!(!plan_read_only(&storage));
+
+        storage
+            .set_agent_session_plan_read_only(&session_id, true)
+            .expect("the permission should save");
+        storage
+            .upsert_agent_session(&record("waiting_input"))
+            .expect("agent session should update");
+        drop(storage);
+        let storage = Storage::open(&path).expect("storage should reopen");
+        assert!(plan_read_only(&storage));
+    }
+
+    #[test]
     fn agent_session_headroom_route_survives_later_saves() {
         let path = test_db_path("agent-session-headroom-route");
         let storage = Storage::open(&path).expect("storage should open");
@@ -11539,6 +11624,7 @@ mod tests {
             crux_ledger_path: Some(crux_ledger_path.to_string_lossy().into_owned()),
             headroom_route: None,
             account_id: None,
+            plan_read_only: false,
         };
         assert_eq!(
             storage
@@ -13286,8 +13372,9 @@ mod tests {
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 64);
+        assert_eq!(migration_count, 65);
         assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
+        assert!(column_exists(&connection, "agent_sessions", "plan_read_only").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")
         );
