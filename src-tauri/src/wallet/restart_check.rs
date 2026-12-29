@@ -37,6 +37,10 @@ pub struct WalletRestartCheck {
     /// The CLI session ran no turn, so no account has its transcript. The
     /// restart starts it again under the same id and loses nothing.
     pub fresh: bool,
+    /// The account that the user kept the pane on, when it is not the
+    /// active one. Only a check of the active account has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_account_id: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub terminal_limit_eligible: bool,
 }
@@ -46,6 +50,7 @@ impl WalletRestartCheck {
         Self {
             blocker: Some(blocker),
             fresh: false,
+            kept_account_id: None,
             terminal_limit_eligible: false,
         }
     }
@@ -82,6 +87,7 @@ pub(super) fn check(
         return WalletRestartCheck {
             blocker: None,
             fresh: false,
+            kept_account_id: None,
             terminal_limit_eligible: false,
         };
     }
@@ -94,6 +100,7 @@ pub(super) fn check(
         Some(previous) if !transcript(&previous) => WalletRestartCheck {
             blocker: None,
             fresh: true,
+            kept_account_id: None,
             terminal_limit_eligible: false,
         },
         _ => WalletRestartCheck::blocked(RestartBlocker::TranscriptMissing),
@@ -282,6 +289,7 @@ mod tests {
         WalletRestartCheck {
             blocker: None,
             fresh: false,
+            kept_account_id: None,
             terminal_limit_eligible: false,
         }
     }
@@ -407,6 +415,7 @@ mod tests {
             WalletRestartCheck {
                 blocker: None,
                 fresh: true,
+                kept_account_id: None,
                 terminal_limit_eligible: false,
             }
         );

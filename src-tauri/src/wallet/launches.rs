@@ -108,6 +108,23 @@ impl LaunchRegistry {
         self.records.get(session_id).map(|record| &record.home)
     }
 
+    /// The account that the user kept a pane on while `current` gives the
+    /// active folder. A pane without an account id ran the user's own folder.
+    pub(super) fn kept_account(
+        &self,
+        session_id: &str,
+        current: impl Fn(WalletProvider) -> Option<LaunchHome>,
+    ) -> Option<String> {
+        let record = self.records.get(session_id)?;
+        let home = current(record.provider)?;
+        (record.home != home && record.kept_for.as_ref() == Some(&home)).then(|| {
+            record
+                .account_id
+                .clone()
+                .unwrap_or_else(|| super::SYSTEM_ACCOUNT_ID.to_string())
+        })
+    }
+
     #[cfg(any(unix, test))]
     pub(super) fn pinned_home(
         &self,
@@ -399,6 +416,28 @@ mod tests {
             registry.stale(&panes, |_| Some(LaunchHome::System)).len(),
             1
         );
+    }
+
+    #[test]
+    fn a_kept_pane_names_its_account_until_another_switch() {
+        let mut registry = registry();
+        for (id, home, account) in [
+            ("codex-a", folder("/a"), Some("a".to_string())),
+            ("codex-system", LaunchHome::System, None),
+            ("codex-asked", folder("/a"), Some("a".to_string())),
+        ] {
+            registry.record(id, WalletProvider::Codex, home, account, false, 1);
+        }
+        registry.keep(&["codex-a".to_string(), "codex-system".to_string()], |_| {
+            Some(folder("/b"))
+        });
+        let on = |id: &str, home: &str| registry.kept_account(id, |_| Some(folder(home)));
+        assert_eq!(on("codex-a", "/b").as_deref(), Some("a"));
+        assert_eq!(on("codex-system", "/b").as_deref(), Some("system"));
+        assert_eq!(on("codex-asked", "/b"), None);
+        assert_eq!(on("codex-a", "/c"), None);
+        assert_eq!(on("codex-a", "/a"), None);
+        assert_eq!(on("unknown", "/b"), None);
     }
 
     #[test]

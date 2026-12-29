@@ -1959,6 +1959,7 @@ pub async fn wallet_restart_check(
         return Ok(restart_check::WalletRestartCheck {
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
             fresh: false,
+            kept_account_id: None,
             terminal_limit_eligible: false,
         });
     };
@@ -1986,6 +1987,9 @@ pub async fn wallet_restart_check(
     let mut check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
         restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
     });
+    if account_id.is_none() {
+        check.kept_account_id = kept_account(&session.id, provider);
+    }
     if terminal_limit == Some(true)
         && account_id.is_some()
         && provider == WalletProvider::Claude
@@ -2008,6 +2012,22 @@ pub async fn wallet_restart_check(
         check.terminal_limit_eligible = true;
     }
     Ok(check)
+}
+
+/// The account that the user kept a pane on. A new sign-in of the active
+/// account has the same id and another folder, and only that sign-in can
+/// start a process.
+fn kept_account(session_id: &str, provider: WalletProvider) -> Option<String> {
+    let homes = current_launch_homes();
+    let kept = LAUNCHES
+        .lock()
+        .expect("wallet launch lock poisoned")
+        .as_ref()
+        .and_then(|registry| registry.kept_account(session_id, homes))?;
+    let active = with_wallet(|wallet| Ok(wallet.active_id(provider)))
+        .ok()
+        .flatten();
+    (active.as_deref().unwrap_or(SYSTEM_ACCOUNT_ID) != kept).then_some(kept)
 }
 
 /// Keeps panes on their account. They ask again after the next switch to

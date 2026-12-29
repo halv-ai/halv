@@ -10,6 +10,7 @@ import {
   conversationTerminalForSend,
   restartPlanTerminal,
   restartTitleState,
+  type UnfinishedPlanRestarts,
 } from "./planTerminal";
 import { waitForTerminalExit } from "./accountRestart";
 import { agentPaneBusy } from "./agentPaneStatus";
@@ -1749,7 +1750,9 @@ function App() {
     useState<ConversationRewinds>(() => new Map());
   const conversationRewindsRef = useRef<ConversationRewinds>(conversationRewinds);
   const rewindSendsPendingRef = useRef(new Set<string>());
-  const unfinishedPlanRestartsRef = useRef(new Set<string>());
+  const unfinishedPlanRestartsRef = useRef<UnfinishedPlanRestarts>(new Map());
+  // The first message of each terminal that a send just opened.
+  const firstTerminalDeliveriesRef = useRef(new Map<string, Promise<boolean>>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [heldQueueConversationIds, setHeldQueueConversationIds] =
     useState<ReadonlySet<string>>(() => new Set());
@@ -8335,6 +8338,17 @@ function App() {
               t("The terminal still runs a read-only turn from Plan mode. Wait for it to end or stop it, then send again."),
             cannotResumeMessage: () =>
               t("Halv cannot continue this read-only terminal outside Plan mode. The terminal stays open. Close it, then send again to start a new session."),
+            check: (id, accountId) => ipc.wallet.restartCheck({ sessionId: id, accountId }),
+            blockedMessage: (blocker) => {
+              switch (blocker) {
+                case "accountFolderMissing":
+                  return t("Halv cannot find the folder of the account that continues this terminal. The terminal stays open. Check the account in Connections, then send again.");
+                case "signedOut":
+                  return t("The account that continues this terminal is signed out. The terminal stays open. Sign in to the account, then send again.");
+                case "transcriptMissing":
+                  return t("The active account cannot open the conversation of this terminal. The terminal stays open. Switch to the account that started it, then send again.");
+              }
+            },
             stop: (id) => agentSessionStore.kill(id),
             waitForExit: (id) => waitForTerminalExit(id, () => ipc.terminal.list()),
             create: (launch) => agentSessionStore.create(launch),
@@ -8471,12 +8485,32 @@ function App() {
 
   // The CLI must have its TUI up before input lands in its composer; text
   // and the Enter key go separately so the submit never races the paste.
-  async function deliverTextToTerminal(
+  // A message for a terminal that just opened waits for the first one, so
+  // two messages cannot mix in a composer that is not ready.
+  function deliverTextToTerminal(
     sessionId: string,
     conversationId: string,
     text: string,
     reportChatError: (message: string) => void,
     justOpened = false,
+  ): Promise<boolean> {
+    const deliveries = firstTerminalDeliveriesRef.current;
+    const type = (opened: boolean) =>
+      typeTextIntoTerminal(sessionId, conversationId, text, reportChatError, opened);
+    const first = deliveries.get(sessionId);
+    if (first) return first.then((delivered) => type(!delivered));
+    if (!justOpened) return type(false);
+    const delivery = type(true).finally(() => deliveries.delete(sessionId));
+    deliveries.set(sessionId, delivery);
+    return delivery;
+  }
+
+  async function typeTextIntoTerminal(
+    sessionId: string,
+    conversationId: string,
+    text: string,
+    reportChatError: (message: string) => void,
+    justOpened: boolean,
   ) {
     // An opening watcher that already follows the session keeps it.
     const ownsWatch = !terminalOpeningWatchesRef.current.has(sessionId);

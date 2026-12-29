@@ -19,6 +19,7 @@ type Launch = { resumeCliSessionId?: string; previousSessionId?: string; permiss
 type ProbeWindow = HarnessTerminalRestartWindow & {
   __harnessTerminalLaunches?: Launch[];
   __harnessTerminalWriteFault?: string;
+  __harnessRestartBlocker?: string;
   __harnessTerminalWrites?: { sessionId: string; data: string }[];
 };
 
@@ -127,6 +128,19 @@ test("a Plan terminal that cannot resume stays open, and the annotation waits in
   await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
   expect(await launches(page)).toEqual([]);
 
+  await expectAnnotationInQueue(page);
+});
+
+test("a Plan terminal stays open when the active account is signed out", async ({ page }) => {
+  await openPlanTerminal(page, AGENTS[0]);
+  await page.evaluate(() => {
+    (window as unknown as ProbeWindow).__harnessRestartBlocker = "signedOut";
+  });
+  await sendAnnotation(page, "Make it blue");
+
+  await expect(notice(page)).toContainText("The account that continues this terminal is signed out.");
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  expect(await launches(page)).toEqual([]);
   await expectAnnotationInQueue(page);
 });
 
