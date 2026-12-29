@@ -127,6 +127,28 @@ for (const reference of [true, false]) {
   });
 }
 
+for (const input of ["typed text", "deleted text", "a reference"] as const) {
+  test(`a new conversation opens with ${input} after its first reply`, async ({ page }) => {
+    const turn = await openRunningNewConversation(page);
+    const reference = page.getByRole("button", { name: /Remove .*Audit agent refactor/ });
+    if (input === "a reference") {
+      await composer(page).pressSequentially("@Audit");
+      await expect(mentionOption(page)).toBeVisible();
+      await composer(page).press("Enter");
+      await expect(reference).toBeVisible();
+    } else {
+      await composer(page).pressSequentially("Next message");
+      if (input === "deleted text") await composer(page).fill("");
+    }
+    await turn.evaluate((state) => state.release());
+
+    await expect(page.getByRole("heading", { name: "Browser audit response", exact: true })).toBeVisible();
+    await expect(composer(page)).toHaveValue(input === "typed text" ? "Next message" : "");
+    await expect(reference).toHaveCount(input === "a reference" ? 1 : 0);
+    expect(await turn.evaluate((state) => state.sent.length)).toBe(1);
+  });
+}
+
 async function chooseAccess(page: Page, label: string) {
   const agent = page.getByRole("radio", { name: "Agent", exact: true });
   if ((await agent.getAttribute("aria-checked")) !== "true") await agent.click();

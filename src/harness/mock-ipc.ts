@@ -4658,7 +4658,7 @@ export class FixtureTransport implements Transport {
           tokensSaved: null,
           savingsUsd: null,
         });
-        syncConversationSummary(this.state, conversationId);
+        syncConversationSummary(this.state, conversationId, "reply");
       }
       if (task.handoff) task.handoffFinished = true;
       await this.emitChatDelta({
@@ -4988,7 +4988,7 @@ export class FixtureTransport implements Transport {
         savingsUsd: 0.0052,
         usdMethod: "effective_rate",
       });
-      syncConversationSummary(this.state, conversationId);
+      syncConversationSummary(this.state, conversationId, "reply");
       this.bumpSavingsAfterTurn();
       if (task.handoff) task.handoffFinished = true;
       // goalSignal is intentionally omitted: Rust serializes goalSignal: None this way.

@@ -7,6 +7,7 @@ import {
   type BranchStatus,
   type ChatDeltaPayload,
   type ConversationCompaction,
+  type ImageAttachment,
   type TaskPlan,
   type TokenUsage,
   type ToolCallUi,
@@ -21,6 +22,16 @@ export type PendingNewTurn = {
   cancelDispatched: boolean;
   navigationGeneration: number;
   knownConversationIds: Set<string>;
+  input?: NewTurnInput;
+};
+
+/** What the user adds to a new conversation before it opens. */
+type NewTurnInput = {
+  projectId: number | null;
+  ended: boolean;
+  queuedIds: Set<string>;
+  /** The composer that the user left. `references` is the scope that keeps its references. */
+  left?: { text: string; attachments: ImageAttachment[]; references: string };
 };
 
 export type TurnState = {
