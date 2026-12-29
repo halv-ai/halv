@@ -11,7 +11,7 @@ Rows of main are the control. They do not fail the job.
   b  Stop fails, and TAIL cannot be saved
   c  the field is cleared while TAIL is being saved, with Stop and with a refused Send. Then a turn in another conversation ends
   n  no lock: the queue with Stop, during a reply and before the CLI has the prompt"""
-import json, shutil, sqlite3, subprocess, sys, time, traceback
+import ctypes, json, shutil, sqlite3, subprocess, sys, time, traceback
 import lib, early_stop as es, locked_draft as ld, stopped_draft as sd
 from lib import OUT, install, say, sweep
 from early_stop import CLI, CONTROL, ONLY, RESULTS, RETURN, ESCAPE, ROWS, check, enqueue, guard, tok, x11, x11_focus
@@ -127,6 +127,16 @@ def deliver(h, row, cid, order, first=None):
 def fresh(h, word): g = tok("g", "p"); h.fill(word + " " + g, clear=True); time.sleep(.6); return g
 
 
+def clear_field(h):
+    """Ctrl+A and Backspace."""
+    c = x11.x.XKeysymToKeycode(x11.d, 0xFFE3)
+    for _ in range(3):
+        x11.t.XTestFakeKeyEvent(x11.d, c, 1, ctypes.c_ulong(0)); x11.key(ord("a")); x11.t.XTestFakeKeyEvent(x11.d, c, 0, ctypes.c_ulong(0)); x11.x.XFlush(x11.d); time.sleep(.05); x11.key(BACKSPACE); time.sleep(.2)
+        left = h.ui()["box"]
+        if not left: break
+    return left
+
+
 def enter_queues(h, row, t):
     """Enter, only while it puts the text in the queue."""
     row["button_at_enter"] = h.label()
@@ -214,7 +224,7 @@ def case_b(h, kind, fails, reopen):
 def case_c(h, kind, how):
     """FIRST comes back to the empty composer while TAIL is being saved."""
     a = h.a; s, n, row, bad = begin(h, "c", kind, "field cleared, " + how); tail = "tail " + n; first = "write the report " + s
-    def queue_and_clear(): x11.type(tail); time.sleep(.05); enter_queues(h, row, t); time.sleep(.12); [(x11.key(BACKSPACE), time.sleep(.004)) for _ in tail]; time.sleep(.25); row["cleared"] = h.ui()["box"]
+    def queue_and_clear(): x11.type(tail); time.sleep(.05); enter_queues(h, row, t); time.sleep(.12); row["left_in_field"] = clear_field(h)
     if how == "Stop":
         slow_queue_save(a, n); cid, end = send_first(h, s, 4)
         with held(a) as lock:
@@ -235,7 +245,7 @@ def case_c(h, kind, how):
             else: time.sleep(.8)
             lock["free"]()
     row["lock_s"] = lock["for"]
-    if row["cleared"]: raise TooLate("the field was not cleared: %r" % row["cleared"])
+    if row["left_in_field"]: raise TooLate("the field was not cleared: %r" % row["left_in_field"])
     seen = poll(lambda: h.ui()["box"] == first and not a.db("select 1 from held_queues where queue like ?", "%" + n + "%"), 5); row["first_back_before_tail_saved"] = bool(seen)
     time.sleep(9); a.slow(); allow(a); row["page"] = ld.traced(h)[1]; w, u = see(h, row, "settled", cid, s, n)
     if w[n]["cli"] + w[n]["queue_db"] == 0: raise TooLate("TAIL was not saved: %s %s" % (w[n], json.dumps(row["page"])[:1500]))
