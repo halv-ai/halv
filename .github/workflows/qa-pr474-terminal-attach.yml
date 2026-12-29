@@ -1,0 +1,93 @@
+name: QA terminal-attach spec of PR 474
+
+on:
+  push:
+    branches:
+      - qa/pr474-terminal-attach-spec
+
+permissions:
+  contents: read
+
+env:
+  HEAD_SHA: 4b4c4b35dce7dd272e54166192267ac81acd78ae
+  CONTROL_SHA: 03a33b2c2aaec00b33a671b4287b8c81658b567a
+  SPEC: tests/visual/terminal-attach.visual.spec.ts
+
+jobs:
+  spec:
+    name: terminal-attach (${{ matrix.side }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [head, control]
+    steps:
+      - name: Checkout the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Use the two source files from before the restart fix
+        if: matrix.side == 'control'
+        run: git checkout "$CONTROL_SHA" -- src/App.tsx src/terminalOpening.ts
+
+      - name: Show what is under test
+        run: |
+          git rev-parse HEAD
+          git status --short
+          git diff --stat HEAD
+          if [ "${{ matrix.side }}" = head ]; then
+            test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+            git diff --quiet HEAD
+          else
+            git diff --quiet "$CONTROL_SHA" -- src/App.tsx src/terminalOpening.ts
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the whole spec
+        id: first
+        env:
+          HALV_VISUAL_PORT: 1495
+          PLAYWRIGHT_JSON_OUTPUT_NAME: out/first.json
+        run: |
+          mkdir -p out
+          pnpm exec playwright test "$SPEC" --reporter=list,json
+
+      - name: Keep the traces of the first run
+        if: failure() && steps.first.outcome == 'failure'
+        run: cp -R test-results/playwright out/first-traces
+
+      - name: Run the failed tests once more
+        if: failure() && steps.first.outcome == 'failure'
+        env:
+          HALV_VISUAL_PORT: 1495
+          PLAYWRIGHT_JSON_OUTPUT_NAME: out/second.json
+        run: pnpm exec playwright test "$SPEC" --last-failed --reporter=list,json
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terminal-attach-${{ matrix.side }}
+          path: out/**
+          include-hidden-files: true
