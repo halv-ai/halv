@@ -104,6 +104,7 @@ for (const [name, reopen, entries, refused, sentFrom] of [
       turnStopsRef: { current: new Map() },
       navigationGenerationRef: { current: 0 },
       missedDrainsRef: { current: new Set() }, heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, holdForSend, takeBackFailure, setQueueHeld: noOp,
+      heldQueueWriter: { savingDraft: new Map() },
       deletedConversationIdsRef: { current: new Set() }, queuedRef, withFailedFirst, queuedMessageId: () => "returned",
       replaceQueuedMessages: (next: QueuedMessage[]) => { queuedRef.current = next; },
       projectIdForQueuedTarget: () => 1,
