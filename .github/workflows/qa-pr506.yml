@@ -1,29 +1,36 @@
-name: QA PR 480 shortcuts
+name: QA PR 506 shortcuts panel
 
 on:
   push:
     branches:
-      - qa/pr480-shortcuts
+      - qa/pr506-shortcuts-panel
 
 permissions:
   contents: read
 
 jobs:
-  # The main job is the control: its refusal cases must fail.
+  # The base job is the control: its "none is English" cases must fail.
   panel:
-    name: Shortcuts panel (${{ matrix.side }})
+    name: Shortcuts panel (${{ matrix.side }} ${{ matrix.locales }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include:
-          - side: pr
-            sha: 1561b33392d1a54151fdbc0d8c0dbe3b3bcf3125
+          - side: head
+            sha: de7027c6e5d449be2f832a80e9c1187f1eb3a510
             port: 4731
-          - side: main
-            sha: bd6c870fd410d24318e0557cb87fb2d449185aee
+            locales: de,fr,nl
+          - side: head
+            sha: de7027c6e5d449be2f832a80e9c1187f1eb3a510
             port: 4732
+            locales: ja,ko,zh-CN,pt-BR
+          - side: base
+            sha: 1ac93fe3d7cf4b645558095cb4f2c86f0027876a
+            port: 4733
+            locales: de,fr,nl,ja,ko,zh-CN,pt-BR
     env:
       SHA: ${{ matrix.sha }}
       APP: ${{ github.workspace }}/app
@@ -62,6 +69,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SHA"
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
 
       - name: Run the cases
         id: cases
@@ -70,10 +78,10 @@ jobs:
           (cd app && exec node_modules/.bin/vite --host 127.0.0.1 --port ${{ matrix.port }} --strictPort) > "$OUT/vite.log" 2>&1 &
           for i in $(seq 60); do curl -fs "$BASE/ux-audit.html" > /dev/null && break; sleep 1; done
           set -o pipefail
-          node script/qa/pr480/drive.mjs ${{ matrix.side }} chromium 2>&1 | tee "$OUT/cases.log"
+          node script/qa/pr506/drive.mjs ${{ matrix.side }} "${{ matrix.locales }}" 2>&1 | tee "$OUT/cases.log"
 
       - name: Run the shortcuts spec of the repository
-        if: always() && steps.cases.outcome != 'skipped'
+        if: always() && steps.cases.outcome != 'skipped' && matrix.port != 4732
         working-directory: app
         env:
           HALV_VISUAL_PORT: 1495
@@ -85,5 +93,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qa-pr480-${{ matrix.side }}
+          name: qa-pr506-${{ matrix.side }}-${{ matrix.port }}
           path: out/**
