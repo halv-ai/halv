@@ -332,6 +332,7 @@ import {
   requestProjectIdForInput,
   resolveInputRoute,
 } from "./shell";
+import { shellTabMayShow } from "./shellTabRequest";
 import {
   formatShortcut,
   shortcutDefinitionsForFlags,
@@ -1335,6 +1336,7 @@ function App() {
     "chat",
   );
   const [dotOpen, setDotOpen] = useState(false);
+  const terminalPanesCoveredRef = useRef(false);
   // The Dot pin is off until the user turns it on in Settings.
   const [showDotShortcut, setShowDotShortcut] = useState(false);
   // The Halv Engine switch. Off by default since 1.0.1.
@@ -2968,11 +2970,33 @@ function App() {
     return key;
   }
 
+  // The move of "Open in tab" can wait for a locked database. The new tab
+  // takes the screen and the keyboard only from a user who stayed in the same
+  // view and asked for no other terminal. Else it stays in the strip.
+  const openShellRequestRef = useRef(0);
+  function captureShellTabRequest() {
+    openShellRequestRef.current += 1;
+    const view = () => ({
+      request: openShellRequestRef.current,
+      visit: currentChatVisit(),
+      covered: terminalPanesCoveredRef.current,
+    });
+    const start = view();
+    return (key: TabKey, workspaceId: string) => {
+      setTabCloseError(null);
+      if (!shellTabMayShow(start, { ...view(), shownKey: shownTabKey() }, key)) return;
+      workspaceTabsStore.activate(key);
+      showShellTab(workspaceId);
+    };
+  }
+
   // "Open in tab" of a terminal row in the Chats area (ADR 0020): the tab
   // goes to the workspace that holds the terminal folder, else to the
-  // strip on screen, and it shows at once.
+  // strip on screen, and it shows when the move ends.
   async function openShellInTab(sessionId: string) {
     if (!shellTabsEnabled()) return;
+    const show = captureShellTabRequest();
+    const nav = navigationRef.current;
     // An adoption step of this terminal runs now. Its tab shows when it
     // ends, and no second move starts.
     const running = adoptionStepsRef.current.get(sessionId);
@@ -2980,15 +3004,12 @@ function App() {
       const key = await running;
       const row = key ? workspaceTabsStore.getSnapshot().tabs.rows[key] : null;
       if (key && row?.shellWorkspaceId) {
-        setTabCloseError(null);
-        workspaceTabsStore.activate(key);
-        showShellTab(row.shellWorkspaceId);
+        show(key, row.shellWorkspaceId);
         return;
       }
     }
     const terminal = terminalSessionsRef.current.find((item) => item.id === sessionId);
     if (!terminal) return;
-    const nav = navigationRef.current;
     const workspaceId =
       adoptionWorkspace(terminal, workspaceOverviewRef.current ?? [])?.id ??
       (nav.kind === "workspace" ? nav.workspaceId : null);
@@ -3005,9 +3026,7 @@ function App() {
       setTabCloseError(errorMessage(error));
       return;
     }
-    setTabCloseError(null);
-    workspaceTabsStore.activate(key);
-    showShellTab(workspaceId);
+    show(key, workspaceId);
   }
 
   // Terminal adoption (ADR 0020). Each live terminal and each live agent
@@ -4997,6 +5016,7 @@ function App() {
   // does not look at a pane then, so its news stays unread and notifies.
   const terminalPanesCovered =
     dotOpen || settingsOpen || workspaceView === "browser";
+  terminalPanesCoveredRef.current = terminalPanesCovered;
   useEffect(() => {
     terminalActivityStore.setPaneCovered(terminalPanesCovered);
   }, [terminalPanesCovered]);
