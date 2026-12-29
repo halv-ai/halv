@@ -38,6 +38,7 @@ import {
   readTerminalPalette,
   resolveTerminalMinimumContrastRatio,
   terminalContinuationPrelude,
+  terminalShellStart,
   terminalPlainText,
 } from "../terminalSurface";
 import {
@@ -647,9 +648,10 @@ export function TerminalPane({
     let fitFrame: number | undefined;
     let followUpFitFrame: number | undefined;
     let fitDisposed = false;
+    let fitPaused = false;
     const fit = (remainingFollowUps = MAX_TERMINAL_FIT_FOLLOW_UPS) => {
       // A hidden surface still has a layout. Its pane fits when it shows.
-      if (!visibleRef.current) return;
+      if (!visibleRef.current || fitPaused) return;
       const terminalElement = terminal.element;
       const screen =
         terminalElement?.querySelector<HTMLElement>(".xterm-screen");
@@ -891,8 +893,21 @@ export function TerminalPane({
         }
         if (attached.prelude) {
           // Do not let historical terminal queries reach the live shell.
-          await replaySnapshot(terminalContinuationPrelude(attached.prelude), true);
+          const prelude = terminalContinuationPrelude(attached.prelude);
+          // A fit between the count of the rows and their use changes the grid.
+          fitPaused = true;
+          try {
+            await replaySnapshot(
+              /^win/iu.test(navigator.platform)
+                ? prelude + terminalShellStart(terminal.rows)
+                : prelude,
+              true,
+            );
+          } finally {
+            fitPaused = false;
+          }
           if (!isCurrentAttach()) return;
+          scheduleFit();
         }
         if (attached.scrollback) {
           await replaySnapshot(attached.scrollback);

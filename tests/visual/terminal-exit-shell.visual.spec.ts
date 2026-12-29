@@ -215,6 +215,62 @@ test("a failed agent keeps its exit card and can open a shell here", async ({
   });
 });
 
+// ConPTY draws its first screen from the second row, whatever the pane shows.
+const CONPTY_START = `\x1b[?25l${Array.from(
+  { length: 39 },
+  (_, index) => `\x1b[${index + 2};1H${index === 0 ? "Microsoft Windows" : ""}\x1b[K`,
+).join("")}\x1b[4;1HC:\\alpha>\x1b[?25h`;
+const TRANSCRIPT = Array.from({ length: 30 }, (_, index) => `answer ${index + 1}.`);
+
+for (const [change, height] of [["larger", 1200], ["smaller", 520], ["same", 800]] as const) {
+  for (const exitCode of [0, 1]) {
+    test(`a Windows shell after exit ${exitCode} keeps the transcript in a ${change} window`, async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, "platform", { get: () => "Win32" });
+      });
+      const { pane, agentId } = await openAgentPane(page, "window size check");
+      const rows = pane.locator(".xterm-rows > div");
+      const before = await rows.count();
+      await page.evaluate(async (start) => {
+        // @ts-expect-error Served by the harness dev server.
+        const { ipc } = (await import("/src/ipc.ts")) as typeof import("../../src/ipc.ts");
+        const attach = ipc.terminal.attach;
+        ipc.terminal.attach = async (args) => {
+          const attached = await attach(args);
+          if (!attached.prelude) return attached;
+          // The window changes while the shell starts.
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          return { ...attached, scrollback: start };
+        };
+      }, CONPTY_START);
+
+      await exitTerminal(page, agentId, { exitCode, lastScreen: `${TRANSCRIPT.join("\r\n")}\r\n` });
+      await page.setViewportSize({ width: 1280, height });
+      if (exitCode === 1) {
+        await pane.getByRole("button", { name: "Open shell here", exact: true }).click();
+      }
+      await expect(pane).not.toHaveAttribute("data-terminal-session-id", agentId);
+      await expect(rows.nth(0)).toHaveText(new RegExp(`exited ${exitCode} · shell\\]`));
+      await expect(rows.nth(1)).toHaveText("Microsoft Windows");
+      await expect(rows.nth(3)).toHaveText("C:\\alpha>");
+      if (height > 800) expect(await rows.count()).toBeGreaterThan(before);
+      if (height < 800) expect(await rows.count()).toBeLessThan(before);
+
+      // A user who scrolls up reads the whole transcript.
+      const seen = new Set<string>();
+      await pane.locator(".xterm-screen").hover();
+      for (let step = 0; step < 40; step += 1) {
+        for (const text of await rows.allTextContents()) seen.add(text.trim());
+        await page.mouse.wheel(0, -120);
+        await page.waitForTimeout(20);
+      }
+      expect(TRANSCRIPT.filter((line) => !seen.has(line))).toEqual([]);
+    });
+  }
+}
+
 test("a clean exit without a shell shows its card after the grace delay", async ({
   page,
 }) => {

@@ -12,7 +12,7 @@ impl Read for ByteByByte<'_> {
 }
 
 /// Returns what the pane shows and what the terminal program receives.
-fn read_all(output: &[u8], after_prelude: Option<u16>) -> (String, Vec<String>) {
+fn read_all(output: &[u8], after_prelude: bool) -> (String, Vec<String>) {
     let mut answers = Vec::new();
     let mut reader = ByteByByte(output);
     let mut shown = answer_cursor_request(&mut reader, after_prelude, |answer| {
@@ -25,7 +25,7 @@ fn read_all(output: &[u8], after_prelude: Option<u16>) -> (String, Vec<String>) 
 #[test]
 fn answers_the_first_cursor_request_once_and_hides_it() {
     assert_eq!(
-        read_all(b"\x1b[6n\x1b[?25hready", None),
+        read_all(b"\x1b[6n\x1b[?25hready", false),
         ("\x1b[?25hready".into(), vec!["\x1b[1;1R".into()])
     );
 }
@@ -33,11 +33,11 @@ fn answers_the_first_cursor_request_once_and_hides_it() {
 #[test]
 fn leaves_a_later_cursor_request_to_the_pane() {
     assert_eq!(
-        read_all(b"\x1b[6nready\x1b[6n", None),
+        read_all(b"\x1b[6nready\x1b[6n", false),
         ("ready\x1b[6n".into(), vec!["\x1b[1;1R".into()])
     );
     assert_eq!(
-        read_all(b"ready\x1b[6n", None),
+        read_all(b"ready\x1b[6n", false),
         ("ready\x1b[6n".into(), Vec::new())
     );
 }
@@ -46,7 +46,7 @@ fn leaves_a_later_cursor_request_to_the_pane() {
 fn keeps_output_that_only_starts_like_a_cursor_request() {
     for output in ["", "\x1b", "\x1b[6", "\x1b[6mready", "\x1b[?25h", "ready"] {
         assert_eq!(
-            read_all(output.as_bytes(), Some(24)),
+            read_all(output.as_bytes(), true),
             (output.into(), Vec::new())
         );
     }
@@ -55,8 +55,8 @@ fn keeps_output_that_only_starts_like_a_cursor_request() {
 #[test]
 fn starts_below_the_marker_of_an_earlier_transcript() {
     assert_eq!(
-        read_all(b"\x1b[6nready", Some(4)),
-        ("\r\n\r\n\x1b[2;1Hready".into(), vec!["\x1b[2;1R".into()])
+        read_all(b"\x1b[6nready", true),
+        ("ready".into(), vec!["\x1b[2;1R".into()])
     );
 }
 

@@ -10,14 +10,13 @@ const REQUEST: &[u8] = b"\x1b[6n";
 /// the returned bytes, so a pane that attaches later cannot answer it again
 /// and type into the program.
 ///
-/// `after_prelude` is the number of rows of a terminal whose pane already
-/// shows the transcript of an earlier program and a marker line below it. Only
-/// the pane knows where its cursor is. The returned bytes thus scroll the
-/// transcript away until the marker is the first row, and the program starts on
-/// the second row.
+/// `after_prelude` is true for a terminal that goes on below the transcript of
+/// an earlier program. Its pane puts the marker line of that transcript on the
+/// first row, so the program starts on the second row. The pane does this and
+/// not the returned bytes, because only the pane knows its own grid.
 pub(super) fn answer_cursor_request(
     reader: &mut impl Read,
-    after_prelude: Option<u16>,
+    after_prelude: bool,
     answer: impl FnOnce(&str),
 ) -> Vec<u8> {
     let mut start = Vec::with_capacity(REQUEST.len());
@@ -32,12 +31,10 @@ pub(super) fn answer_cursor_request(
             return start;
         }
     }
-    let Some(rows) = after_prelude else {
-        answer("\x1b[1;1R");
-        return Vec::new();
-    };
-    answer("\x1b[2;1R");
-    let mut scroll = b"\r\n".repeat(usize::from(rows.saturating_sub(2)));
-    scroll.extend_from_slice(b"\x1b[2;1H");
-    scroll
+    answer(if after_prelude {
+        "\x1b[2;1R"
+    } else {
+        "\x1b[1;1R"
+    });
+    Vec::new()
 }

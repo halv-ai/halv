@@ -3537,7 +3537,7 @@ fn spawn_output_reader(
     thread::spawn(move || {
         #[cfg(windows)]
         let mut reader = {
-            let after_prelude = session.prelude.is_some().then(|| session.snapshot().rows);
+            let after_prelude = session.prelude.is_some();
             let start =
                 cursor_request::answer_cursor_request(&mut reader, after_prelude, |answer| {
                     // This write fails only when the terminal is already closed.
