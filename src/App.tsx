@@ -530,7 +530,10 @@ import {
   withMessageAfterFailedFirst,
 } from "./heldQueue";
 import { holdForSend, takeBackFailure } from "./sendReceipt";
-import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
+import {
+  browserDraftStashStorage, draftStashScope, referencesAfterFirstMessage, sameReferenceOwner, writeDraftStash,
+  type ReferenceOwner,
+} from "./draftStash";
 import {
   addNoticeSession,
   AGENT_RESUME_ID_IGNORED_EVENT,
@@ -5712,6 +5715,14 @@ function App() {
     projectId: composerProject?.id ?? null,
   });
   const [referencesByScope, setReferencesByScope] = useState(new Map<string, string[]>());
+  const [referenceOwner, setReferenceOwner] = useState<ReferenceOwner>({ id: null, draftOnly: undefined, scope: "" });
+  const nextReferenceOwner = {
+    id: currentConversationId, draftOnly: currentConversation?.draftOnly, scope: referenceScope,
+  };
+  if (!sameReferenceOwner(referenceOwner, nextReferenceOwner)) {
+    setReferenceOwner(nextReferenceOwner);
+    setReferencesByScope((previous) => referencesAfterFirstMessage(previous, referenceOwner, nextReferenceOwner));
+  }
   const references = (referencesByScope.get(referenceScope) ?? []).flatMap((id) =>
     conversations.filter((row) => row.id === id &&
       canReference(row, composerProject?.id ?? null, currentConversationId)),
@@ -12558,7 +12569,8 @@ function App() {
       const retryAttachments = retry.options.attachments ?? [];
       // The user can replace the returned text before the retry. That text is not part of this message.
       const composerHasOnlyRetry =
-        draftsByConversationRef.current.get(retry.conversationId) === retry.restoredDraft &&
+        // An @ mention leaves its space in the text.
+        draftsByConversationRef.current.get(retry.conversationId)?.trimEnd() === retry.restoredDraft?.trimEnd() &&
         (draftAttachmentsByConversationRef.current.get(retry.conversationId) ?? [])
           .every((attachment) => retryAttachments.some((entry) => entry.id === attachment.id));
       const retryOptions: SendMessageOptions = {

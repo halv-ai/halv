@@ -39,6 +39,33 @@ export function draftStashScope(input: {
   return `new:${input.projectId ?? "none"}`;
 }
 
+/** The conversation whose composer shows the references of a scope. */
+export type ReferenceOwner = {
+  id: string | null;
+  /** Undefined while the conversation is not loaded. */
+  draftOnly: boolean | undefined;
+  scope: string;
+};
+
+export function sameReferenceOwner(a: ReferenceOwner, b: ReferenceOwner) {
+  return a.id === b.id && a.draftOnly === b.draftOnly && a.scope === b.scope;
+}
+
+/** The first message changes the scope of a draft. References added after Send stay in its composer. */
+export function referencesAfterFirstMessage(
+  references: Map<string, string[]>,
+  previous: ReferenceOwner,
+  current: ReferenceOwner,
+) {
+  const kept = references.get(previous.scope);
+  if (!kept || previous.id !== current.id || previous.draftOnly !== true || current.draftOnly !== false) {
+    return references;
+  }
+  const next = new Map(references).set(current.scope, kept);
+  next.delete(previous.scope);
+  return next;
+}
+
 /** The paths of the `@{path}` file mentions in a text, in order, once each. */
 export function mentionPathsInText(text: string) {
   const paths: string[] = [];

@@ -8,6 +8,7 @@ import {
   draftStashScope,
   mentionPathsInText,
   readDraftStash,
+  referencesAfterFirstMessage,
   removeStashedDraft,
   writeDraftStash,
 } from "../src/draftStash.ts";
@@ -41,6 +42,25 @@ test("a conversation with sent messages has its own stash, a draft row uses its 
     draftStashScope({ conversationId: null, draftOnly: false, projectId: null }),
     "new:none",
   );
+});
+
+test("the first message of a draft moves the references of its composer to the conversation", () => {
+  const references = new Map([["new:2", ["b"]], ["new:3", ["c"]]]);
+  const draftRow = { id: "c1", draftOnly: true, scope: "new:2" };
+  const sent = { id: "c1", draftOnly: false, scope: "conversation:c1" };
+  assert.deepEqual(
+    [...referencesAfterFirstMessage(references, draftRow, sent)],
+    [["new:3", ["c"]], ["conversation:c1", ["b"]]],
+  );
+  const kept = [
+    ["another conversation opens", { ...draftRow, id: "c0" }, sent],
+    ["a saved conversation loads", { ...draftRow, draftOnly: undefined }, sent],
+    ["the draft changes its project", draftRow, { ...draftRow, scope: "new:3" }],
+    ["the draft has no references", { ...draftRow, scope: "new:4" }, sent],
+  ] as const;
+  for (const [change, previous, current] of kept) {
+    assert.equal(referencesAfterFirstMessage(references, previous, current), references, change);
+  }
 });
 
 test("the mentions of a text are its @{path} tokens, once each", () => {
