@@ -29,6 +29,32 @@ async function expectTarget(target: Locator) {
   })).toEqual({ size: true, hit: true });
 }
 
+/** The "more" button hides when every tab fits. A resize can change that between
+ *  two reads, so each read finds the state and checks it. */
+async function expectMoreButton(more: Locator) {
+  await expect.poll(() => more.evaluate((node) => {
+    const strip = node.closest("[data-workspace-tab-strip]")!;
+    const hiddenTabs = strip.querySelectorAll(".workspace-tab[data-overflow]").length;
+    if (node.matches(":disabled")) {
+      const list = strip.querySelector('[role="tablist"]')!.getBoundingClientRect();
+      const tabsFit = [...strip.querySelectorAll(".workspace-tab")].every((tab) => {
+        const box = tab.getBoundingClientRect();
+        return box.width > 0 && box.left >= list.left && box.right <= list.right;
+      });
+      return hiddenTabs === 0 && tabsFit && getComputedStyle(node).visibility === "hidden"
+        ? "ready"
+        : { button: "off", hiddenTabs, tabsFit };
+    }
+    const { left, top, right, bottom, width, height } = node.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const points = [[x, y], [left + 1, y], [right - 1, y], [x, top + 1], [x, bottom - 1]];
+    const size = width >= 24 && height >= 24;
+    const hit = points.every(([x, y]) => node.contains(document.elementFromPoint(x, y)));
+    return hiddenTabs > 0 && size && hit ? "ready" : { button: "on", hiddenTabs, size, hit };
+  })).toBe("ready");
+}
+
 const viewports = [
   { width: 1024, height: 768 },
   { width: 1023, height: 768 },
@@ -193,7 +219,7 @@ for (const theme of ["light", "dark"] as const) {
           await expectTarget(plus);
           await expectTarget(page.getByRole("button", { name: "Commands", exact: true }));
           await expectTarget(page.locator(".workspace-panel-toggle"));
-          if (await more.isEnabled()) await expectTarget(more);
+          await expectMoreButton(more);
           if (viewport.width === 900 && size === 14) {
             const titles = tabs.getByRole("tab").locator(".workspace-tab-title");
             await expect(titles).toHaveText(["Ship checkout v2", "Fix flaky webhook test"]);
@@ -223,6 +249,34 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("the check of the more button accepts that it hides after a resize", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.goto("/ux-audit.html?state=marketing-workspace-dark");
+  const more = strip(page).locator("[data-workspace-tab-more]");
+  await expectTarget(more);
+  // The cover keeps the first read from passing. The resize then hides the button.
+  const reads = await more.evaluateHandle((node) => {
+    const cover = document.createElement("div");
+    const { left, top, width, height } = node.getBoundingClientRect();
+    cover.style.cssText =
+      `position:fixed;z-index:9999;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+    document.body.append(cover);
+    const reads = { covered: 0 };
+    const elementFromPoint = document.elementFromPoint.bind(document);
+    document.elementFromPoint = (x, y) => {
+      const found = elementFromPoint(x, y);
+      if (found === cover) reads.covered += 1;
+      return found;
+    };
+    return reads;
+  });
+  const check = expectMoreButton(more);
+  await expect.poll(() => reads.evaluate(({ covered }) => covered)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await check;
+  await expect(more).toBeDisabled();
+});
 
 test("keyboard selection from overflow and closing a shell return focus to the surviving pane", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("halv.uiFontSize", "20"));
