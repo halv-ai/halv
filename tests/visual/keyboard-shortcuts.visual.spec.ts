@@ -57,6 +57,21 @@ test("a clicked shortcut still refuses terminal keys and conflicts", async ({ pa
   await expect(terminal).toHaveText("Press keys…");
 });
 
+test("a clicked shortcut refuses the terminal split chords on macOS", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
+  });
+  const dialog = await openShortcuts(page);
+  const recorder = bindingRow(dialog, "Toggle sidebar").locator("[data-shortcut-recorder]");
+
+  await clickLikeWebKit(page, recorder);
+  await page.keyboard.press("Meta+KeyD");
+  await expect(dialog.getByRole("alert")).toHaveText("⌘D is already assigned to Split terminal right.");
+  await page.keyboard.press("Meta+Shift+KeyD");
+  await expect(dialog.getByRole("alert")).toHaveText("⌘⇧D is already assigned to Split terminal down.");
+  await expect(recorder).toHaveText("Press keys…");
+});
+
 test("a click outside ends the recording", async ({ page }) => {
   const dialog = await openShortcuts(page);
   const recorder = bindingRow(dialog, "Toggle sidebar").locator("[data-shortcut-recorder]");
