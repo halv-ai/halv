@@ -2,7 +2,7 @@
 
 Send, Stop and Escape are real X11 events (XTest). The page only records the times. The offset of Stop counts from
 the first moment that the page shows "Stop response"; the time from the Send click is recorded too."""
-import base64, ctypes, json, os, shutil, sqlite3, subprocess, sys, threading, time, traceback
+import base64, ctypes, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, traceback
 import lib
 from lib import App, KEY, LS, OUT, install, say, sweep
 
@@ -223,7 +223,7 @@ def matrix(h):
 def live(h):
     """The CLI processes that run now. The app refuses a new session when 32 are active."""
     out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines()[1:]
-    return [l.strip()[:160] for l in out if h.a.home + "/.qa/bin/" + CLI in l and "--version" not in l and " status" not in l]
+    return [l.strip()[:160] for l in out if h.a.home + "/.qa/bin/" + CLI in l and not re.search(r"/\.qa/bin/\w+ (--version|auth status|login status)", l)]
 
 
 def matrix_rest(h):

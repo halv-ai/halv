@@ -10,7 +10,7 @@ For `disk`, a short write lock holds the refusal until the driver changed the vi
 import contextlib, json, os, shutil, sqlite3, subprocess, sys, time, traceback
 import lib, early_stop as es
 from lib import KEY, OUT, install, say, sweep
-from early_stop import CLI, CONTROL, ONLY, RESULTS, RETURN, ROWS, attach, check, guard, lock_db, ongoing, refer, restarted, enqueue, tok, verdict, x11, x11_focus
+from early_stop import CLI, CONTROL, ESCAPE, ONLY, RESULTS, RETURN, ROWS, attach, check, guard, lock_db, ongoing, refer, restarted, enqueue, tok, verdict, x11, x11_focus
 
 ERRORS = {"disk": "qa refused: the disk", "busy": "database is locked", "image": "do not support image", "workspace": "Workspace is busy in another", "terminal": "exited while opening"}
 TITLE = [None]
@@ -488,8 +488,12 @@ def stop_switch(h, kind, when):
         lockit = CLI == "claude"
         if not lockit: a.slow(main=6, turn_start=6)
         with held(a, lockit) as lock:
-            x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop"); enqueue(h, q1); h.aim(); h.js("q.log.length=0"); x11.click()
-            a.until(lambda: h.js("return q.log.some(e=>e.ev==='click'&&e.label==='Stop response')"), 4, "click on Stop"); row["stop_at"] = h.js("return q.log.find(e=>e.ev==='click'&&e.label==='Stop response').t"); time.sleep(.4); lock["free"]()
+            x11.key(RETURN); a.until(lambda: h.label() == "Stop response", 5, "Stop")
+            if lockit:
+                # A queued message shows only after it is saved, so it cannot show while the lock is held. Escape stops the turn while the second message is on its way.
+                x11.type("queued " + q1); time.sleep(.2); x11.key(RETURN); time.sleep(.5); h.js("q.log.length=0"); x11.key(ESCAPE); seen = "e.ev==='keydown'&&e.key==='Escape'"
+            else: enqueue(h, q1); h.aim(); h.js("q.log.length=0"); x11.click(); seen = "e.ev==='click'&&e.label==='Stop response'"
+            a.until(lambda: h.js("return q.log.some(e=>%s)" % seen), 4, "Stop in the page"); row["stop_at"] = h.js("return q.log.find(e=>%s).t" % seen); time.sleep(.4); lock["free"]()
         row["lock_s"] = lock.get("for"); time.sleep(9); a.slow(); row["prompt_minus_stop_ms"] = [round(e["t"] - row["stop_at"]) for e in h.events(m, "prompt")]
         if lockit and row["lock_s"] > 4.5: bad("GAP: the lock was held for %s s, near the limit of the app" % row["lock_s"])
         wq, uq = h.where(q1); row["queue_after_stop"] = [wq, uq]
@@ -541,13 +545,14 @@ def group_queue(h): [guard(h, queue_case, *c) for c in (("new", "quit", False), 
 def group_typed(h): [guard(h, typed_case, k, how) for k in ("new", "ongoing") for how in ("disk", "busy")]
 def group_worktree(h): [guard(h, worktree, k, t) for k in ("new", "ongoing") for t in ("no new text", "text after the refusal", "text during the Send")]; guard(h, worktree, "ongoing", "second reference")
 def group_stopswitch(h): [guard(h, stop_switch, k, w) for k in ("ongoing", "new") for w in ("after the first words", "before the prompt")]
+def group_stopbefore(h): [guard(h, stop_switch, k, "before the prompt") for k in ("ongoing", "new")]
 def group_accepted(h): [guard(h, accepted, k) for k in ("new", "ongoing")]
 def group_stop(h):
     for kind in ("new", "ongoing"):
         for ms in (0, 60): guard(h, es.one, kind, ms, "reference", TITLE[0])
         guard(h, es.later, kind, 0, True)
 def group_stoptime(h): [guard(h, es.later, k, 0, True) for _ in range(4) for k in ("new", "ongoing")]
-GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, live=group_live, restart=group_restart, away=group_away, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch)
+GROUPS = dict(stoptime=group_stoptime, view=group_view, switch=group_switch, terminal=group_terminal, resume=group_resume, live=group_live, restart=group_restart, away=group_away, queue=group_queue, typed=group_typed, worktree=group_worktree, accepted=group_accepted, stop=group_stop, stopswitch=group_stopswitch, stopbefore=group_stopbefore)
 
 
 if __name__ == "__main__":

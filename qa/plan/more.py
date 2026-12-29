@@ -100,6 +100,40 @@ def refused(agent):
     a.kill()
 
 
+ERR = r"Invalid column type|could not find this|saved subscription route|SQLite error"
+
+
+def after_refusal(agent, how):
+    """Which Retry works after a refusal. `title`: the row cannot be read. `account`: the pinned account is not there.
+    `loaded`: the app opens with that account, and only the file is corrected, so the app still holds the old value."""
+    n = "After a refusal, %s, %s" % (agent.title(), how); id = P.cid(82); a = base("after-%s-%s" % (agent, how), [(id, "Retry", agent, "ask", {}), P.OTHER]); button = "//button[normalize-space(.)='Regenerate']"
+    col, value = ("title", b"\xff") if how == "title" else ("subscription_account_id", "qa-missing-account")
+    def put(v):
+        c = sqlite3.connect(a.db_path, timeout=20, isolation_level=None)
+        try: old = c.execute("select %s from conversations where id=?" % col, (id,)).fetchone()[0]; c.execute("update conversations set %s=? where id=?" % col, (v, id)); return old
+        finally: c.close()
+    def act(name):
+        """Retry, or a typed message when no Retry button is left. Returns what the user sees."""
+        b = bool(a.find(button)); tok = P.SEED + "-0" if b else "QA464-" + name.upper(); c = len(P.turn(a.home, agent, tok)); account = a.db("select subscription_account_id from conversations where id=?", id)[0][0]
+        if b: regenerate(a)
+        else: send(a, tok)
+        time.sleep(1); a.until(lambda: not cases.ui(a)["running"], 60, "end of the turn"); time.sleep(2.5); m = msgs(a, id); a.shot(name)
+        err = [l for l in a.js("return document.body.innerText").splitlines() if re.search(ERR, l)]; r = {"by": "Retry" if b else "typed message", "account_in_file": account, "at_cli": len(P.turn(a.home, agent, tok)) - c, "error": err, "old_reply": [x for _, x in m].count("Old answer 0 of the fixture"), "old_reply_shown": visible(a, "Old answer 0"), "answer": "QA fixture answer" in m[-1][1], "history": m}
+        say("STEP", n, name, json.dumps(r)); return r
+    old = put(value) if how == "loaded" else None
+    a.start(); cases.ready(a); window(); choose(a, "Retry", agent); steps = []
+    if how == "loaded": put(old)
+    else:
+        old = put(value)
+        try: r = act("refused")
+        finally: put(old)
+        check(n + ": the refusal is on the screen, nothing goes to the agent", r["at_cli"] == 0 and bool(r["error"]), r); check(n + ": the old reply stays", r["old_reply"] == 1 and r["old_reply_shown"], r)
+    for i in (1, 2, 3):
+        r = act("next-%d" % i); steps.append("answer" if r["answer"] and r["at_cli"] == 1 else "refused: %s" % r["error"] if r["error"] else "nothing"); say("RESULT", n, "try", i, "by", r["by"], steps[-1])
+        if steps[-1] == "answer": break
+    check(n + ": a later try gets the answer, in the same app run", steps[-1] == "answer", steps); a.kill()
+
+
 def outside(agent, policy):
     """"Continue in terminal" without Plan mode has the access of the conversation."""
     n = "%s terminal outside Plan, %s" % (agent.title(), P.NAME[policy]); id = P.cid(90); a = base("outside-%s-%s" % (agent, policy), [(id, "Normal terminal", agent, policy, {}), P.OTHER]); a.start(); a.flags(**{"halv.agent-terminal-app": "built-in"}); cases.ready(a); window(); choose(a, "Normal terminal", agent)
@@ -111,7 +145,7 @@ def outside(agent, policy):
 
 MENU = "//summary[@aria-label='Workspace and application menu']"
 if __name__ == "__main__":
-    JOBS = [(carry, "quit"), (carry, "SIGKILL"), (carry, "restart of the computer"), (retry, "claude"), (retry, "codex"), (refused, "claude"), (refused, "codex"), (outside, "claude", "ask"), (outside, "claude", "skip_all"), (outside, "codex", "ask"), (outside, "codex", "skip_all")]
+    JOBS = [(carry, "quit"), (carry, "SIGKILL"), (carry, "restart of the computer"), (retry, "claude"), (retry, "codex"), (refused, "claude"), (refused, "codex"), *[(after_refusal, g, h) for g in ("claude", "codex") for h in ("title", "account", "loaded")], (outside, "claude", "ask"), (outside, "claude", "skip_all"), (outside, "codex", "ask"), (outside, "codex", "skip_all")]
     JOBS = [j for j in JOBS if not ONLY or j[0].__name__ in ONLY]
     if any(j[0] is not carry for j in JOBS): install(lib.DEFAULT); cases.template(); sweep()
     for j in JOBS: run(*j)
