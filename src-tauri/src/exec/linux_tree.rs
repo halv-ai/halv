@@ -9,7 +9,7 @@
 //! This module stops every process of the command before it kills one. A
 //! stopped process cannot fork or exit, and its PID stays valid until the kill.
 
-use std::{collections::HashMap, fs, thread, time::Duration};
+use std::{collections::HashMap, fs, path::Path, thread, time::Duration};
 
 const MAX_STOP_ROUNDS: usize = 64;
 /// A scan reads the processes one by one, so it is not a snapshot. A process
@@ -29,15 +29,21 @@ struct Identity {
 #[derive(Clone, Copy, Debug)]
 struct Process {
     identity: Identity,
+    /// The state of the first thread only.
     state: char,
     ppid: i32,
     pgid: i32,
+    threads: usize,
 }
 
 impl Process {
     fn read(pid: i32) -> Option<Self> {
+        Self::read_stat(pid, Path::new(&format!("/proc/{pid}/stat")))
+    }
+
+    fn read_stat(pid: i32, path: &Path) -> Option<Self> {
         // The kernel cuts the name after 15 bytes, also inside a character.
-        let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let stat = fs::read(path).ok()?;
         Self::parse(pid, &String::from_utf8_lossy(&stat))
     }
 
@@ -53,12 +59,30 @@ impl Process {
             state: fields.first()?.chars().next()?,
             ppid: fields.get(1)?.parse().ok()?,
             pgid: fields.get(2)?.parse().ok()?,
+            threads: fields.get(17)?.parse().ok()?,
         })
     }
 
     /// Whether the process can run no more code before a SIGCONT or its end.
+    /// A thread can complete a fork after the first thread stopped or ended.
     fn is_halted(&self) -> bool {
+        self.first_thread_is_halted() && (self.threads <= 1 || self.all_threads_are_halted())
+    }
+
+    fn first_thread_is_halted(&self) -> bool {
         matches!(self.state, 'T' | 't' | 'Z' | 'X')
+    }
+
+    /// Reads the threads now, so the result can be newer than `self`. A thread
+    /// that ended in the meantime counts as halted.
+    fn all_threads_are_halted(&self) -> bool {
+        let pid = self.identity.pid;
+        fs::read_dir(format!("/proc/{pid}/task")).map_or(true, |threads| {
+            threads
+                .flatten()
+                .filter_map(|thread| Self::read_stat(pid, &thread.path().join("stat")))
+                .all(|thread| thread.first_thread_is_halted())
+        })
     }
 }
 
@@ -276,6 +300,7 @@ mod tests {
             }
         );
         assert_eq!((process.state, process.ppid, process.pgid), ('S', 7, 42));
+        assert_eq!(process.threads, 1);
     }
 
     /// The root waits for its last child and then exits normally. The children
@@ -341,11 +366,13 @@ mod tests {
         }
     }
 
+    const CHILD_WITH_A_SESSION: &str = "setsid sh -c 'echo $$; exec sleep 60' & wait";
+
     /// Hides the child of the root from the scans until `is_shown` accepts the
     /// table, then makes sure that the child dies with the command. The child
     /// has its own session, so the signal to the group does not reach it.
-    fn assert_a_late_child_ends(mut is_shown: impl FnMut(&mut Process) -> bool) {
-        let (mut child, root, printed) = start("setsid sh -c 'echo $$; exec sleep 60' & wait", 1);
+    fn assert_a_late_child_ends(script: &str, mut is_shown: impl FnMut(&mut Process) -> bool) {
+        let (mut child, root, printed) = start(script, 1);
         let identity = root.identity.unwrap();
         let descendants = stop(identity, || {
             let mut table = process_table();
@@ -363,20 +390,75 @@ mod tests {
     #[test]
     fn a_child_that_the_first_quiet_scan_misses_dies() {
         let mut was_halted = false;
-        assert_a_late_child_ends(|root| std::mem::replace(&mut was_halted, root.is_halted()));
+        assert_a_late_child_ends(CHILD_WITH_A_SESSION, |root| {
+            std::mem::replace(&mut was_halted, root.is_halted())
+        });
     }
 
     /// The root is in a fork when it gets the signal, and completes it later.
     #[test]
     fn a_child_of_a_fork_that_ends_after_the_signal_dies() {
         let mut scans = 0;
-        assert_a_late_child_ends(|root| {
+        assert_a_late_child_ends(CHILD_WITH_A_SESSION, |root| {
             scans += 1;
             if scans <= 10 {
                 root.state = 'R';
             }
             scans > 10
         });
+    }
+
+    /// The first thread stops at once, but a second one is still in a fork. The
+    /// flag CLONE_VFORK keeps that thread in the kernel while the child runs.
+    /// The child has no other thread, so it hangs if it must give the lock of
+    /// the interpreter to one. The sleep and the long interval prevent that.
+    #[test]
+    fn a_child_of_a_fork_in_a_second_thread_dies() {
+        let script = format!(
+            r#"exec python3 -c '
+import ctypes, os, signal, sys, threading, time
+sys.setswitchinterval(1000)
+def fork():
+    time.sleep(0.1)
+    if ctypes.PyDLL(None).syscall({}, {}, 0, 0, 0, 0) == 0:
+        os.setsid()
+        os.write(1, b"%d\n" % os.getpid())
+        time.sleep(60)
+        os._exit(0)
+threading.Thread(target=fork, daemon=True).start()
+signal.pause()
+'"#,
+            libc::SYS_clone,
+            libc::CLONE_VFORK | libc::SIGCHLD
+        );
+        let mut scans = 0;
+        assert_a_late_child_ends(&script, |root| {
+            scans += usize::from(root.first_thread_is_halted());
+            scans > 10
+        });
+    }
+
+    /// The scans before the first child and after it are quiet, but they are
+    /// not in sequence.
+    #[test]
+    fn a_new_process_starts_the_count_of_quiet_scans_again() {
+        let (mut child, root, printed) = start("sleep 60 & echo $!; sleep 60 & echo $!; wait", 2);
+        let identity = root.identity.unwrap();
+        let mut hidden = vec![&printed[..], &printed[1..], &printed[1..]].into_iter();
+        let mut stopping = vec![identity, identity, printed[0]].into_iter();
+        let descendants = stop(identity, || {
+            if let Some(process) = stopping.next() {
+                wait_until("a process did not stop", || state(process) == Some('T'));
+            }
+            let mut table = process_table();
+            for process in hidden.next().unwrap_or_default() {
+                table.remove(&process.pid);
+            }
+            table
+        });
+        kill(identity, &descendants);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_eq!(descendants, printed);
     }
 
     /// Each process of the command starts more processes, each with its own
