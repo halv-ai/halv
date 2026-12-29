@@ -104,7 +104,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/smol-rs/async-channel
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### async-executor 1.14.0
+### async-executor 1.14.1
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/smol-rs/async-executor
@@ -853,7 +853,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mit-plv/fiat-crypto
 - License texts: [t-d9b4bc525768](#t-d9b4bc525768) (`COPYRIGHT`), [t-f1954d2b51ee](#t-f1954d2b51ee) (`LICENSE-APACHE`), [t-cb320ccefaa5](#t-cb320ccefaa5) (`LICENSE-BSD-1`), [t-5abb4b606ff4](#t-5abb4b606ff4) (`LICENSE-MIT`)
 
-### field-offset 0.3.6
+### field-offset 0.3.8
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/Diggsey/rust-field-offset
@@ -1951,7 +1951,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### pin-project-lite 0.2.17
+### pin-project-lite 0.2.19
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/taiki-e/pin-project-lite
