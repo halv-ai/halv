@@ -21,6 +21,15 @@ class AppBoundary extends Component<BoundaryProps, BoundaryState> {
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error("App render failed", error, info);
+    const detail = document.createElement("pre");
+    detail.id = "qa-render-error";
+    detail.textContent = JSON.stringify({
+      message: String(error),
+      stack: error instanceof Error ? error.stack : null,
+      componentStack: info.componentStack,
+    });
+    detail.style.display = "none";
+    document.body.append(detail);
   }
 
   private retry = () => {
