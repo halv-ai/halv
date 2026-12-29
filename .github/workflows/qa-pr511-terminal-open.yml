@@ -30,20 +30,28 @@ jobs:
             sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0
           - build: fix
             sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0
+          - build: merged # the tested head with the main of today
+            sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0
+            merge: 42debe546b50f7608c62d39bcf3709f272be7f6c
     steps:
       - name: Restore the built app
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr511-${{ matrix.sha }}
+          key: qa-pr511-${{ matrix.sha }}${{ matrix.merge }}
 
       - name: Checkout the tested commit
         if: steps.app.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.sha }}
+          fetch-depth: ${{ matrix.merge && '0' || '1' }}
           persist-credentials: false
+
+      - name: Merge the main of today
+        if: steps.app.outputs.cache-hit != 'true' && matrix.merge != ''
+        run: git -c user.name=qa -c user.email=qa@example.invalid merge --no-edit ${{ matrix.merge }}
 
       - name: Install Linux system dependencies
         if: steps.app.outputs.cache-hit != 'true'
@@ -105,7 +113,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr511-${{ matrix.sha }}
+          key: qa-pr511-${{ matrix.sha }}${{ matrix.merge }}
 
   drive:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
@@ -117,18 +125,20 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { build: fix, control: 0, cli: claude, part: open, script: terminal_open.py, only: "one,two,closed,restored", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
-          - { build: main, control: 1, cli: claude, part: open, script: terminal_open.py, only: "one,two,closed,restored", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: fix, control: 0, cli: claude, part: close, script: pr511.py, only: "after,split", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
-          - { build: main, control: 1, cli: claude, part: close, script: pr511.py, only: "after,split", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: fix, control: 0, cli: claude, part: rest, script: pr511.py, only: "away,goon,panes,leave", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
-          - { build: main, control: 1, cli: claude, part: rest, script: pr511.py, only: "away,goon,panes,leave", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: fix, control: 0, cli: claude, part: split, script: pr511.py, only: "split", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
+          - { build: fix, control: 0, cli: claude, part: rest, script: pr511.py, only: "goon,panes,away,leave", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
+          - { build: fix, control: 0, cli: claude, part: close, script: pr511.py, only: "after", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
+          - { build: main, control: 1, cli: claude, part: split, script: pr511.py, only: "split", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: main, control: 1, cli: claude, part: rest, script: pr511.py, only: "goon,panes,leave", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: main, control: 1, cli: claude, part: close, script: pr511.py, only: "after", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: merged, control: 0, cli: claude, part: open, script: terminal_open.py, only: "one,two,closed,restored", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0, merge: 42debe546b50f7608c62d39bcf3709f272be7f6c }
+          - { build: merged, control: 0, cli: claude, part: panes, script: pr511.py, only: "goon,panes,split", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0, merge: 42debe546b50f7608c62d39bcf3709f272be7f6c }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/builds
-          key: qa-pr511-${{ matrix.sha }}
+          key: qa-pr511-${{ matrix.sha }}${{ matrix.merge }}
           fail-on-cache-miss: true
 
       - name: Install Linux system dependencies
