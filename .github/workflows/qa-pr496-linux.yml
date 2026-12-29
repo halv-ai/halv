@@ -31,9 +31,6 @@ jobs:
             sha: c13a0392dbe1e0892cad7815030da098122b16c1
           - build: head
             sha: 065f5e4bcbab15737084924bd1574a604846d0f8
-          # The head without its last commit: a control for step 8.
-          - build: previous
-            sha: e7322997f6e6d4160ee93e77eee13823497afe16
     steps:
       - name: Restore the built app
         id: app
@@ -121,19 +118,14 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: head, control: 0, cli: claude, part: b, only: "4,6,7", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: claude, part: c, only: "5,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: codex, part: b, only: "4,6,7", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: codex, part: c, only: "5,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: main, control: 1, cli: claude, part: b, only: "4,6,7", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: claude, part: c, only: "5,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: codex, part: b, only: "4,6,7", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: codex, part: c, only: "5,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: previous, control: 1, cli: claude, part: step8, only: "8", sha: e7322997f6e6d4160ee93e77eee13823497afe16 }
-          - { build: head, control: 0, cli: claude, part: a, only: "1,2,3,8", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: head, control: 0, cli: codex, part: a, only: "1,2,3,8", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
-          - { build: main, control: 1, cli: claude, part: a, only: "1,2,3,8", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
-          - { build: main, control: 1, cli: codex, part: a, only: "1,2,3,8", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: head, control: 0, cli: claude, part: c2, only: "5,view,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: head, control: 0, cli: codex, part: c2, only: "5,view,terminal", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: main, control: 1, cli: claude, part: c2, only: "5,view,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: codex, part: c2, only: "5,view,terminal", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: head, control: 0, cli: claude, part: b2, only: "4", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: head, control: 0, cli: codex, part: b2, only: "4", sha: 065f5e4bcbab15737084924bd1574a604846d0f8 }
+          - { build: main, control: 1, cli: claude, part: b2, only: "4", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
+          - { build: main, control: 1, cli: codex, part: b2, only: "4", sha: c13a0392dbe1e0892cad7815030da098122b16c1 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
