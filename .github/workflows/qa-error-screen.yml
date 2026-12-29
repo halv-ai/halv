@@ -110,13 +110,13 @@ jobs:
     name: Linux (${{ matrix.build }}, ${{ matrix.cli }}, ${{ matrix.part }})
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         build: [head]
         cli: [codex, claude]
-        part: [1, 2]
+        part: [forced]
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -151,8 +151,8 @@ jobs:
           QA_BUILD: ${{ matrix.build }}
           QA_CONTROL: 0
           QA_CLI: ${{ matrix.cli }}
-          QA_ROUNDS: 14
-          QA_SCRIPT: error_screen.py
+          QA_ROUNDS: 4
+          QA_SCRIPT: forced_error.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
