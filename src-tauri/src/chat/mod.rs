@@ -986,8 +986,8 @@ pub struct ChatSendResponse {
     pub service_tier: Option<String>,
     #[serde(skip_serializing_if = "bool_is_false")]
     pub fast_mode_fallback: bool,
-    /// Stop ended the turn before the CLI had the prompt. The message is not
-    /// in the conversation.
+    /// Stop ended the turn before the CLI had the prompt. After a send, the
+    /// message is not in the conversation. After a Retry, it stays there.
     #[serde(skip_serializing_if = "bool_is_false")]
     pub prompt_not_delivered: bool,
 }
@@ -1007,6 +1007,9 @@ pub enum ChatSendError {
 #[serde(rename_all = "camelCase")]
 pub enum ChatSendErrorCode {
     PreSubmitRejected,
+    /// Stop ended the turn before the CLI had the prompt, and storage could not
+    /// give the message back. The message stays in the conversation.
+    TakeBackFailed,
 }
 
 impl From<String> for ChatSendError {
@@ -1062,6 +1065,91 @@ mod pre_submit_rejection_tests {
             .unwrap(),
             serde_json::json!(message)
         );
+    }
+}
+
+#[cfg(test)]
+mod take_back_tests {
+    use super::*;
+
+    /// Sends TEXT, stops the turn before delivery, and gives back the result,
+    /// the messages that stay and the draft.
+    fn stop_before_delivery(
+        handoff: bool,
+        break_storage: bool,
+    ) -> (Result<ChatSendResponse, ChatSendError>, usize, String) {
+        let path = std::env::temp_dir().join(format!("halv-take-back-{}.sqlite", Uuid::new_v4()));
+        let storage = Storage::open(&path).unwrap();
+        let conversation_id = storage
+            .ensure_conversation(None, "TEXT", "model", None)
+            .unwrap();
+        let message = storage
+            .insert_message(NewMessage {
+                conversation_id: &conversation_id,
+                role: "user",
+                content: "TEXT",
+                model: None,
+                input_tokens: None,
+                output_tokens: None,
+                error: false,
+                mentions: None,
+            })
+            .unwrap();
+        if break_storage {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER fail_take_back BEFORE DELETE ON messages
+                     BEGIN SELECT RAISE(ABORT, 'delete failed'); END;",
+                )
+                .unwrap();
+        }
+        let result = take_back_undelivered_message(
+            &storage,
+            ChatSendResponse {
+                conversation_id: conversation_id.clone(),
+                assistant_message: String::new(),
+                usage: None,
+                skipped_mentions: Vec::new(),
+                service_tier: None,
+                fast_mode_fallback: false,
+                prompt_not_delivered: true,
+            },
+            (!handoff).then_some(message.id.as_str()),
+            None,
+            Some("TEXT"),
+        );
+        let messages = storage.get_messages(&conversation_id).unwrap().len();
+        let draft = storage
+            .conversation_summary(&conversation_id)
+            .unwrap()
+            .draft;
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+        (result, messages, draft)
+    }
+
+    #[test]
+    fn an_undelivered_message_goes_back_to_the_draft() {
+        let (result, messages, draft) = stop_before_delivery(false, false);
+        assert!(result.unwrap().prompt_not_delivered);
+        assert_eq!((messages, draft.as_str()), (0, "TEXT"));
+    }
+
+    #[test]
+    fn a_handoff_that_stored_no_message_gives_none_back() {
+        let (result, messages, draft) = stop_before_delivery(true, false);
+        assert!(!result.unwrap().prompt_not_delivered);
+        assert_eq!((messages, draft.as_str()), (1, ""));
+    }
+
+    #[test]
+    fn a_message_that_storage_cannot_give_back_uses_a_typed_ipc_error() {
+        let (result, messages, draft) = stop_before_delivery(false, true);
+        let error = serde_json::to_value(result.unwrap_err()).unwrap();
+        assert_eq!(error["code"], "takeBackFailed");
+        assert!(error["message"].as_str().unwrap().contains("delete failed"));
+        assert_eq!((messages, draft.as_str()), (1, ""));
     }
 }
 
@@ -2131,6 +2219,7 @@ pub async fn chat_send(
     dispatch_id: Option<Uuid>,
     held_queue_id: Option<String>,
     held_queue_conversation_id: Option<String>,
+    unsent_draft: Option<String>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -2315,6 +2404,7 @@ pub async fn chat_send(
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
                 queue_head,
+                unsent_draft.as_deref(),
                 &launch,
             )
             .await;
@@ -2366,6 +2456,7 @@ pub async fn chat_send(
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
                 queue_head,
+                unsent_draft.as_deref(),
                 &launch,
             )
             .await;
@@ -2587,6 +2678,7 @@ async fn send_agent_session_chat_turn(
     has_attachments: bool,
     project: Option<&storage::Project>,
     queue_head: Option<storage::HeldQueueHead<'_>>,
+    unsent_draft: Option<&str>,
     launch: &agent_sessions::ConversationLaunch,
 ) -> Result<ChatSendResponse, ChatSendError> {
     if has_attachments {
@@ -2627,7 +2719,7 @@ async fn send_agent_session_chat_turn(
             .map_err(|error| error.to_string())?;
         stored = Some(message.id);
     }
-    let mut response = run_agent_session_chat_turn(
+    let response = run_agent_session_chat_turn(
         app,
         chat,
         agent_sessions,
@@ -2647,16 +2739,33 @@ async fn send_agent_session_chat_turn(
         None,
     )
     .await?;
+    take_back_undelivered_message(
+        storage,
+        response,
+        stored.as_deref(),
+        queue_head.zip(queued_item.as_deref()),
+        unsent_draft,
+    )
+}
+
+/// Removes the message of a turn that Stop ended before the CLI had the prompt.
+/// `stored` is the id of the message that this send put in the conversation.
+fn take_back_undelivered_message(
+    storage: &Storage,
+    mut response: ChatSendResponse,
+    stored: Option<&str>,
+    queued: Option<(storage::HeldQueueHead<'_>, &str)>,
+    unsent_draft: Option<&str>,
+) -> Result<ChatSendResponse, ChatSendError> {
     // A handoff stores its message only when the CLI accepts it.
     response.prompt_not_delivered &= stored.is_some();
     if let Some(message_id) = stored.filter(|_| response.prompt_not_delivered) {
         storage
-            .take_back_message(
-                conversation_id,
-                &message_id,
-                queue_head.zip(queued_item.as_deref()),
-            )
-            .map_err(|error| error.to_string())?;
+            .take_back_message(&response.conversation_id, message_id, queued, unsent_draft)
+            .map_err(|error| ChatSendError::Rejected {
+                code: ChatSendErrorCode::TakeBackFailed,
+                message: error.to_string(),
+            })?;
     }
     Ok(response)
 }

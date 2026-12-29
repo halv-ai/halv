@@ -5053,12 +5053,14 @@ impl Storage {
 
     /// Removes a user message that did not reach the CLI. A conversation with
     /// no other message is a draft again. `queued` puts the message back at the
-    /// head of the queue that it came from.
+    /// head of the queue that it came from. A message with no queue goes to the
+    /// draft as `unsent_draft`, before the text that the draft has now.
     pub(crate) fn take_back_message(
         &self,
         conversation_id: &str,
         message_id: &str,
         queued: Option<(HeldQueueHead<'_>, &str)>,
+        unsent_draft: Option<&str>,
     ) -> StorageResult<()> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
@@ -5079,6 +5081,15 @@ impl Storage {
         )?;
         if let Some((head, item)) = queued {
             return_held_head(&transaction, head, item)?;
+        } else if let Some(text) = unsent_draft.filter(|text| !text.trim().is_empty()) {
+            transaction.execute(
+                "UPDATE conversations
+                 SET draft = CASE WHEN draft IN ('', ?2) THEN ?2
+                                  ELSE ?2 || char(10, 10) || draft END,
+                     draft_revision = draft_revision + 1
+                 WHERE id = ?1",
+                params![conversation_id, text],
+            )?;
         }
         transaction.commit()?;
         Ok(())
@@ -14789,22 +14800,30 @@ mod tests {
         assert!(!storage.conversation_summary(&id).unwrap().draft_only);
 
         // The conversation is a draft again.
-        storage.take_back_message(&id, &first.id, None).unwrap();
+        storage
+            .take_back_message(&id, &first.id, None, None)
+            .unwrap();
         assert!(storage.get_messages(&id).unwrap().is_empty());
         assert!(storage.conversation_summary(&id).unwrap().draft_only);
 
         let kept = storage.insert_message(user_message(&id, "KEPT")).unwrap();
         let next = storage.insert_message(user_message(&id, "NEXT")).unwrap();
         // Another conversation cannot remove the message.
-        storage.take_back_message("other", &next.id, None).unwrap();
+        storage
+            .take_back_message("other", &next.id, None, None)
+            .unwrap();
         assert_eq!(storage.get_messages(&id).unwrap().len(), 2);
-        storage.take_back_message(&id, &next.id, None).unwrap();
+        storage
+            .take_back_message(&id, &next.id, None, None)
+            .unwrap();
         let rows = storage.get_messages(&id).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, kept.id);
         assert!(!storage.conversation_summary(&id).unwrap().draft_only);
         // A second call finds nothing and changes nothing.
-        storage.take_back_message(&id, &next.id, None).unwrap();
+        storage
+            .take_back_message(&id, &next.id, None, None)
+            .unwrap();
         assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
     }
 
@@ -14845,10 +14864,12 @@ mod tests {
                 assert_eq!(held_queue_receipts(&storage), 1);
                 for _ in 0..2 {
                     storage
-                        .take_back_message(&id, &message.id, Some((head, &item)))
+                        .take_back_message(&id, &message.id, Some((head, &item)), Some("DRAFT"))
                         .unwrap();
                     assert_eq!(stored(), queue);
                 }
+                // The queue has the message, so the draft does not get it.
+                assert_eq!(storage.conversation_summary(&id).unwrap().draft, "");
                 assert_eq!(held_queue_receipts(&storage), 0);
                 assert!(storage.get_messages(&id).unwrap().is_empty());
                 // The app saves the queue with the message again, and it stays.
@@ -14858,6 +14879,72 @@ mod tests {
                 assert_eq!(stored(), queue);
             }
         }
+    }
+
+    #[test]
+    fn undelivered_message_survives_an_app_that_closes_before_it_saves_the_draft() {
+        let db = TestDb(test_db_path("take-back-draft"));
+        let storage = Storage::open(&db.0).unwrap();
+        let id = storage
+            .ensure_conversation(None, "TEXT", "model", None)
+            .unwrap();
+        let send = |storage: &Storage| storage.insert_message(user_message(&id, "TEXT")).unwrap();
+        let first = send(&storage);
+        storage
+            .take_back_message(&id, &first.id, None, Some("TEXT"))
+            .unwrap();
+        drop(storage);
+
+        // The app closed here. It did not save the draft.
+        let storage = Storage::open(&db.0).unwrap();
+        assert_eq!(storage.prune_orphan_draft_conversations().unwrap(), 0);
+        let summary = storage.conversation_summary(&id).unwrap();
+        assert_eq!((summary.draft.as_str(), summary.draft_only), ("TEXT", true));
+        assert!(storage.get_messages(&id).unwrap().is_empty());
+
+        // Text that the person wrote during the stop stays after the message.
+        for (typed, draft) in [("TEXT", "TEXT"), ("LATER", "TEXT\n\nLATER")] {
+            let message = send(&storage);
+            let revision = storage
+                .set_conversation_draft(&id, typed, false)
+                .unwrap()
+                .unwrap()
+                .draft_revision;
+            for _ in 0..2 {
+                storage
+                    .take_back_message(&id, &message.id, None, Some("TEXT"))
+                    .unwrap();
+                let summary = storage.conversation_summary(&id).unwrap();
+                assert_eq!(summary.draft, draft);
+                // A queue save that read the older draft must not clear this one.
+                assert_eq!(summary.draft_revision, revision + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn undelivered_message_with_no_receipt_does_not_enter_the_queue() {
+        let db = TestDb(test_db_path("take-back-no-receipt"));
+        let storage = Storage::open(&db.0).unwrap();
+        let id = storage
+            .ensure_conversation(None, "FIRST", "model", None)
+            .unwrap();
+        let queue = r#"[{"id":"next"}]"#;
+        storage.set_held_queue(&id, Some(queue)).unwrap();
+        // The queue did not supply this message, so the queue still has the item.
+        let message = storage.insert_message(user_message(&id, "next")).unwrap();
+        storage
+            .take_back_message(
+                &id,
+                &message.id,
+                Some((held_head(&id, "next"), r#"{"id":"next"}"#)),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            storage.list_held_queues().unwrap(),
+            vec![(id, queue.to_string())]
+        );
     }
 
     #[test]
