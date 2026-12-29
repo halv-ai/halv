@@ -201,6 +201,22 @@ export function withMessageAfterFailedFirst(
   return next;
 }
 
+/**
+ * The queue after the user sends while a stopped send ends: the new message
+ * follows `sentAfterStop`, the messages that the user sent since Stop, and goes
+ * before the older queue.
+ */
+export function withMessageAfterStop(
+  queued: readonly QueuedMessage[],
+  conversationId: string,
+  item: QueuedMessage,
+  sentAfterStop: readonly string[],
+) {
+  const last = Math.max(...queued.map((entry, index) => sentAfterStop.includes(entry.id) ? index : -1));
+  if (last >= 0) return [...queued.slice(0, last + 1), item, ...queued.slice(last + 1)];
+  return withMessageAfterFailedFirst(queued, conversationId, item) ?? [...queued, item];
+}
+
 /** Serialize writes per conversation. Keep failed snapshots for the next sync. */
 export function createHeldQueueWriter(
   write: (change: HeldQueueWrite) => Promise<void>,

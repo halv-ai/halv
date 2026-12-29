@@ -528,6 +528,7 @@ import {
   type HeldQueueStep,
   withFailedFirst,
   withMessageAfterFailedFirst,
+  withMessageAfterStop,
 } from "./heldQueue";
 import { holdForSend, takeBackFailure } from "./sendReceipt";
 import {
@@ -2040,6 +2041,8 @@ function App() {
   // Conversations whose queue could not go out when its turn ended, because
   // the route was held or a message was still being saved.
   const missedDrainsRef = useRef(new Set<string>());
+  // Messages that the user sent after Stop gave a message back, until the stopped send ends.
+  const sentAfterStopRef = useRef(new Map<string, string[]>());
   // Empty draft saves that wait for a first send. Newer input ends the wait.
   const waitingDraftSavesRef = useRef(new Map<string, () => void>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
@@ -9163,9 +9166,14 @@ function App() {
     const transfer = { edited: false, submitted: draft ?? "" };
     heldQueueWriter.savingDraft.set(id, transfer);
     waitingDraftSavesRef.current.get(id)?.();
-    const insert = () => placement === "retry"
-      ? withMessageAfterFailedFirst(queuedRef.current, id, item)
-      : [...queuedRef.current, item];
+    // The stopped send can end during this save, so keep its list.
+    const sentAfterStop = placement === "append" ? sentAfterStopRef.current.get(id) : undefined;
+    const insert = () => {
+      if (sentAfterStop) return withMessageAfterStop(queuedRef.current, id, item, sentAfterStop);
+      return placement === "retry"
+        ? withMessageAfterFailedFirst(queuedRef.current, id, item)
+        : [...queuedRef.current, item];
+    };
     // Queue edits can continue in memory. Only the transfer can write until we know its outcome.
     let stored = heldQueueStateRef.current.saved.get(id);
     let transferred = false;
@@ -9225,9 +9233,11 @@ function App() {
       heldQueueStateRef.current = { ...heldQueueStateRef.current, releasing };
     }
     replaceQueuedMessages(insert() ?? [...queuedRef.current, item]);
-    if (heldQueuesToAppendRef.current.has(id)) setQueueHeld(id, false);
+    sentAfterStop?.push(item.id);
+    const stoppedSendEnded = sentAfterStop !== undefined && sentAfterStopRef.current.get(id) !== sentAfterStop;
+    if (stoppedSendEnded || heldQueuesToAppendRef.current.has(id)) setQueueHeld(id, false);
     if (placement === "append" && !chatSendIsPending(id) &&
-        (queueIsReleasing(id) || missedDrainsRef.current.delete(id))) {
+        (stoppedSendEnded || queueIsReleasing(id) || missedDrainsRef.current.delete(id))) {
       dispatchNextQueuedMessage(id);
     }
     return true;
@@ -9923,6 +9933,7 @@ function App() {
       }
       // The review card and a retry in a new worktree keep their own copy.
       if (options.waitForDelivery || options.outcome) return;
+      sentAfterStopRef.current.set(id, []);
       const isOpen = currentConversationIdRef.current === id;
       if (!composerIsEmpty(id) || (submittedReferences.length > 0 && !isOpen)) {
         setQueueHeld(id, true);
@@ -10356,7 +10367,14 @@ function App() {
           queuedRef.current.some((item) => item.conversationId === queueConversationId)) {
         setQueueHeld(queueConversationId, true);
       }
-      const drains = cancelAndRevertDrain || (!stoppedBeforeSend && !undelivered && !wasCancelAndRevert &&
+      // A new Send after Stop releases the queue, as it does when no send is in progress.
+      const sentAfterStop = drainConversationId ? sentAfterStopRef.current.get(drainConversationId) : undefined;
+      const sendsAgain = queuedRef.current.some((item) => sentAfterStop?.includes(item.id));
+      if (drainConversationId) {
+        sentAfterStopRef.current.delete(drainConversationId);
+        if (sendsAgain) setQueueHeld(drainConversationId, false);
+      }
+      const drains = sendsAgain || cancelAndRevertDrain || (!stoppedBeforeSend && !undelivered && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped));
       if (drains && !firstSubscriptionId) {
         dispatchNextQueuedMessage(drainConversationId);
