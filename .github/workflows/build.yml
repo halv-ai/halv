@@ -1117,6 +1117,9 @@ jobs:
       - name: Test the lint tools
         run: node .github/ci/run.mjs node test:lint-tools
 
+      - name: Check the translations
+        run: pnpm test:i18n
+
       - *collect
       - *upload
 
@@ -1291,6 +1294,7 @@ jobs:
             tools/lint/deps-baseline.json
             tools/lint/knip-baseline.json
             tools/lint/stale-async-baseline.json
+            tools/lint/untranslated-baseline.json
             tools/lint/baseline-guard.mjs
           sparse-checkout-cone-mode: false
 
@@ -1307,6 +1311,7 @@ jobs:
             node base/tools/lint/baseline-guard.mjs base/tools/lint/deps-baseline.json head/tools/lint/deps-baseline.json
             node base/tools/lint/baseline-guard.mjs base/tools/lint/knip-baseline.json head/tools/lint/knip-baseline.json
             node base/tools/lint/baseline-guard.mjs base/tools/lint/stale-async-baseline.json head/tools/lint/stale-async-baseline.json
+            node base/tools/lint/baseline-guard.mjs base/tools/lint/untranslated-baseline.json head/tools/lint/untranslated-baseline.json
           elif [ -e base/tools/lint ]; then
             echo "::error::The base commit has tools/lint but no baseline guard. Restore tools/lint/baseline-guard.mjs on the base branch first."
             exit 1
