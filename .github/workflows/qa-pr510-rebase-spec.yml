@@ -1,0 +1,71 @@
+name: QA of the locked draft spec of PR 510 after the rebase (Linux, chromium)
+
+# Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/pr510-rebase-spec]
+    paths: [.github/workflows/qa-pr510-rebase-spec.yml]
+
+permissions:
+  contents: read
+
+env:
+  HEAD_UNDER_TEST: 181f2d0d70ac49c9b823dc7196921a7c4a67cb53
+  MAIN: 812afe4207febafecb88f6cc23cc7853f930d140
+
+jobs:
+  spec:
+    name: ${{ matrix.specs }} (${{ matrix.build }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [with fix, without fix]
+        specs: [locked draft, neighbours 1/3, neighbours 2/3, neighbours 3/3]
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_UNDER_TEST }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Put back the source of main
+        if: matrix.build == 'without fix'
+        run: |
+          git rm -rq src
+          git checkout "$MAIN" -- src
+          git diff --cached --stat "$HEAD_UNDER_TEST"
+          git diff --cached --quiet "$MAIN" -- src
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the specs
+        env:
+          HALV_VISUAL_PORT: 1495
+          SPECS: ${{ matrix.specs }}
+        run: |
+          if [ "$SPECS" = "locked draft" ]; then
+            pnpm exec playwright test tests/visual/locked-storage-draft.visual.spec.ts --reporter=list --timeout=60000
+          else
+            # The screenshot baselines are made on macOS, so they are not compared here.
+            pnpm exec playwright test conversation-draft composer-draft-stash composer-edit-queue composer-queue-project user-stop-cancel agent-auto-continue terminal-attach \
+              --ignore-snapshots --fully-parallel --shard="${SPECS#neighbours }" --reporter=list --timeout=60000
+          fi
