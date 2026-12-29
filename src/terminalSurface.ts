@@ -256,6 +256,15 @@ export function terminalContinuationPrelude(prelude: {
   return `${prelude.scrollback}\x18\x1b7${TERMINAL_EXIT_MODE_RESET}\r\n\x1b[2m${marker}\x1b[0m\r\n`;
 }
 
+// ConPTY draws from fixed rows, not from the cursor of the pane. A shell that
+// goes on below a prelude starts on the second row, so the marker line must be
+// the first row and the transcript must be in the scrollback. The cursor is
+// below the marker, so `rows - 2` line feeds scroll exactly that far. More of
+// them hide the marker, and with less the shell erases the transcript.
+export function terminalShellStart(rows: number) {
+  return `${"\r\n".repeat(Math.max(0, rows - 2))}\x1b[2;1H`;
+}
+
 export function middleTruncate(value: string, maximumLength: number) {
   if (value.length <= maximumLength || maximumLength < 5) return value;
   const sideLength = Math.floor((maximumLength - 1) / 2);
