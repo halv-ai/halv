@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_REF: c13a0392dbe1e0892cad7815030da098122b16c1
+  APP_REF: 0c9e92097edf7b9e2be134d803e3271ffcecfc4c
 jobs:
   build:
     runs-on: windows-2025
@@ -69,6 +69,64 @@ jobs:
           name: app
           path: pkg
           retention-days: 7
+  unit:
+    name: unit ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.APP_REF }}
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: node scripts/fetch-rtk.mjs
+      - run: node scripts/fetch-crux.mjs
+      - run: node scripts/build-supervisor.mjs
+      - name: With the fix
+        working-directory: src-tauri
+        shell: bash
+        run: cargo test --locked --lib cursor_request -- --nocapture
+      - name: Without the fix the real program test must fail
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          p='src-tauri/src/terminal.rs'
+          s=open(p,encoding='utf-8').read()
+          a=s.index('        #[cfg(windows)]\n        let mut reader = {')
+          e='            std::io::Cursor::new(start).chain(reader)\n        };\n'
+          b=s.index(e,a)+len(e)
+          open(p,'w',encoding='utf-8',newline='').write(s[:a]+s[b:])
+          PY
+          git diff --stat
+          cd src-tauri
+          if cargo test --locked --lib cursor_request -- --nocapture > ../without.log 2>&1; then
+            tail -20 ../without.log; echo 'NOT RED'; exit 1; fi
+          tail -40 ../without.log
+          grep -q 'the shell did not start' ../without.log
+          git checkout -- .
+      - name: Clippy
+        if: always() && matrix.os == 'windows-2025'
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
   drive:
     needs: build
     name: ${{ matrix.os }} ${{ matrix.kind }} ${{ matrix.pane }}
