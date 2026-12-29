@@ -2475,20 +2475,32 @@ function App() {
     try {
       summary = await ipc.storage.createConversationDraft({ ...request, draft });
     } catch (error) {
-      if (databaseIsLocked(errorMessage(error))) {
-        if (!uncreatedDraftsRef.current.has(conversationId)) {
-          uncreatedDraftsRef.current.set(conversationId, { request });
-        }
-        retryNewDraft(conversationId);
-      }
+      if (databaseIsLocked(errorMessage(error))) retryNewDraft(conversationId);
       throw error;
     }
     // The user can choose another model while the row is created.
-    const { agentBackend, agentSessionModel } = uncreatedDraftsRef.current.get(conversationId)?.request ?? request;
-    if (agentBackend === request.agentBackend && agentSessionModel === request.agentSessionModel) return summary;
-    return ipc.storage
-      .setConversationAgentBackend({ conversationId, agentBackend, agentSessionModel })
-      .catch(() => summary);
+    let saved = request;
+    for (;;) {
+      const chosen = uncreatedDraftsRef.current.get(conversationId)?.request ?? saved;
+      const { agentBackend, agentSessionModel } = chosen;
+      if (agentBackend === saved.agentBackend && agentSessionModel === saved.agentSessionModel) return summary;
+      try {
+        summary = await ipc.storage.setConversationAgentBackend({ conversationId, agentBackend, agentSessionModel });
+      } catch (error) {
+        showSavedModel(summary);
+        captureChatError(conversationId)(errorMessage(error));
+        return summary;
+      }
+      saved = chosen;
+    }
+  }
+
+  function showSavedModel(summary: ConversationSummary) {
+    conversationRequestSettingsRef.current.delete(summary.id);
+    if (currentConversationIdRef.current !== summary.id) return;
+    const settings = requestSettingsForConversation(summary, false);
+    setSelectedModel(settings.model);
+    setSelectedEffort(settings.effort);
   }
 
   function retryNewDraft(conversationId: string) {
@@ -2566,7 +2578,7 @@ function App() {
     });
 
     const draftVisit = currentChatVisit();
-    const operation = saveNewDraft({
+    const request: NewDraftRequest = {
         conversationId,
         model,
         projectId,
@@ -2579,8 +2591,16 @@ function App() {
         agentSessionModel,
         approvalPolicy: draftApprovalPolicy,
         fastMode: draftFastMode,
-      }, value).catch((error) => {
-      if (uncreatedDraftsRef.current.has(conversationId)) throw error;
+    };
+    // A model choice or a closed tab during the first attempt needs this entry.
+    uncreatedDraftsRef.current.set(conversationId, { request });
+    let opensTab = false;
+    const operation = saveNewDraft(request, value).then((summary) => {
+      opensTab = !uncreatedDraftsRef.current.get(conversationId)?.tabClosed;
+      uncreatedDraftsRef.current.delete(conversationId);
+      return summary;
+    }, (error) => {
+      if (databaseIsLocked(errorMessage(error))) throw error;
       const draftIsVisible = currentConversationIdRef.current === conversationId &&
         draftVisit === currentChatVisit();
       // Keep the composer, its text and the error on screen (#855).
@@ -2592,7 +2612,11 @@ function App() {
       throw error;
     });
     trackDraftSave(conversationId, operation);
-    void operation.then((summary) => openSavedDraftTab(conversationId, summary)).catch(() => undefined);
+    void operation
+      .then((summary) => {
+        if (opensTab) openSavedDraftTab(conversationId, summary);
+      })
+      .catch(() => undefined);
   }
 
   async function flushConversationDraft(conversationId: string, retryRefused = true) {
