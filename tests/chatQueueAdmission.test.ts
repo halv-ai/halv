@@ -16,6 +16,7 @@ import {
   withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
 import { referenceScope } from "../src/draftStash.ts";
+import { conversationTerminalForSend } from "../src/planTerminal.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
@@ -229,6 +230,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
     terminalAnswered, terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
+    conversationTerminalForSend, unfinishedPlanRestartsRef: { current: new Set<string>() },
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
     signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
@@ -3045,7 +3047,7 @@ function sendTable(t: test.TestContext, point: SendPoint, moment: RefusalMoment 
     persistConversationDraft: (id: string, text: string) => { noteDraft(id, text); return Promise.resolve(null); },
   });
   if (terminal) {
-    const entry = { session: { id: "session", conversationId: "a", mode: "terminal_embedded", status: "running" } };
+    const entry = { session: { id: "session", conversationId: "a", agentKind: "claude", mode: "terminal_embedded", status: "running" } };
     Object.assign(scope, {
       isSessionBackend: () => true, modeForConversationSelection: () => "agent",
       agentSessionStore: {
