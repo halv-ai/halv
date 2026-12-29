@@ -1,0 +1,75 @@
+name: QA Linux stop time limit
+on:
+  push:
+    branches: ["qa/4100-*"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          nproc; uname -r; free -m
+      - name: Build each variant
+        working-directory: qa-4100
+        run: |
+          set -eu
+          file=src-tauri/src/exec/linux_tree.rs
+          gcc -O1 -pthread spawner.c -o spawner; gcc -O1 -pthread slowfork.c -o slowfork
+          build() {
+            cargo test --no-run --message-format=json 2>/dev/null | jq -r 'select(.executable != null and .profile.test) | .executable' | xargs -I{} cp {} "test-$1"
+            cargo build --release 2>/dev/null; cp target/release/qa4100 "run-$1"
+          }
+          git -C .. show f67dbd7c:$file > base.rs
+          cp ../$file head.rs
+          sed 's/from_millis(20)/from_millis(20_000)/' head.rs > no-limit.rs
+          sed 's/most == Activity::Blocked \&\& !process.has_stopped_child(table)/false/' head.rs > no-child-check.rs
+          python3 - <<'P'
+          s = open('head.rs').read()
+          old = "Activity::Running => blocked_since = None,"
+          assert old in s
+          new = "Activity::Running => { if blocked_since.get_or_insert_with(Instant::now).elapsed() >= MAX_VFORK_WAIT { break; } }"
+          open('limit-for-all.rs', 'w').write(s.replace(old, new))
+          P
+          for v in base head no-limit no-child-check limit-for-all; do
+            [ $v = base ] || [ $v = head ] || ! cmp -s $v.rs head.rs
+            awk -v tail="$(cat tail.rs)" '/^#\[cfg\(test\)\]/ && !d { while ((getline l < "tail.rs") > 0) print l; print ""; d=1 } { print }' $v.rs > src/linux_tree.rs
+            build $v
+          done
+          ls test-* run-*
+      - name: Tests of the head, 30 times, then 30 times under load
+        working-directory: qa-4100
+        run: |
+          for load in 0 8; do
+            pids=; for i in $(seq $load); do yes > /dev/null & pids="$pids $!"; done
+            failed=0
+            for i in $(seq 30); do ./test-head > one.log 2>&1 || { failed=$((failed+1)); cat one.log; }; done
+            [ -z "$pids" ] || kill $pids
+            echo "QA4100 tests head load=$load runs=30 failed=$failed $(grep 'test result' one.log)"
+          done
+      - name: Tests of the variants
+        working-directory: qa-4100
+        run: |
+          for v in no-limit no-child-check limit-for-all; do
+            for i in 1 2 3; do
+              ./test-$v > one.log 2>&1 && echo "QA4100 variant $v run $i PASSED"
+              grep -E '^test .*FAILED' one.log | sed "s/^/QA4100 variant $v run $i /"
+            done
+          done; true
+      - name: Measure
+        working-directory: qa-4100
+        run: |
+          for i in 1 2 3; do QA_TIME=1 timeout 3 ./slowfork 1500 x 2>&1 | grep fork_ms | sed 's/^/QA4100 /'; pkill slowfork; done
+          for v in base head; do
+            ./run-$v "$v spawn-4-threads" ./spawner 4 500 20000 0
+            ./run-$v "$v spawn-first-thread" ./spawner 0 250 20000 0
+            ./run-$v "$v slow-fork-1500MB" ./slowfork 1500 40 2000 60
+          done
+          ./run-limit-for-all "limit-for-all slow-fork-1500MB" ./slowfork 1500 40 2000 60
