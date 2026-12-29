@@ -21,6 +21,21 @@ class AppBoundary extends Component<BoundaryProps, BoundaryState> {
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error("App render failed", error, info);
+    // QA branch only: the accessibility tree reads these lines.
+    const detail = document.createElement("div");
+    detail.style.cssText =
+      "position:fixed;top:0;left:0;right:0;max-height:40%;overflow:auto;font:9px monospace;color:#fff;background:#000";
+    const lines = [
+      `message ${String(error)}`,
+      ...(error instanceof Error ? (error.stack ?? "").split("\n").map((line) => `stack ${line}`) : []),
+      ...(info.componentStack ?? "").split("\n").map((line) => `component ${line.trim()}`),
+    ];
+    for (const line of lines) {
+      const row = document.createElement("p");
+      row.textContent = `QAERR ${line.slice(0, 1500)}`;
+      detail.append(row);
+    }
+    document.body.append(detail);
   }
 
   private retry = () => {

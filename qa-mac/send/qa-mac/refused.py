@@ -170,4 +170,4 @@ def run(cli):
     check(cli + ": integrity_check", db("pragma integrity_check") == [("ok",)]); shutil.copy(H + "/cli.jsonl", "%s/%s-cli.jsonl" % (m.O, cli)); m.alive(cli); quit_()
 
 
-m.main(run)
+if __name__ == "__main__": m.main(run)

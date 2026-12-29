@@ -1,0 +1,144 @@
+name: QA of the error screen after Run in a new worktree (macOS Intel)
+
+# Temporary QA workflow. It repeats one case with simulated CLIs and with the production
+# services blocked, on the signed 1.13.0 DMG, on the published 1.12.1 DMG and on a build of
+# the v1.13.0 tag that shows the render error. Read access only, no secrets, no publishing.
+on:
+  push:
+    branches: [qa/worktree-error-screen-intel]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: Build that shows the render error
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build the release app
+        run: |
+          set -euo pipefail
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = 1.13.0
+          rustup toolchain install stable --profile minimal && rustup default stable
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          CARGO_TARGET_DIR="$PWD/src-tauri/supervisor/target" node scripts/build-supervisor.mjs
+          pnpm build
+          mkdir -p "$RUNNER_TEMP/pkg/maps"
+          find dist -name '*.map' -exec mv {} "$RUNNER_TEMP/pkg/maps/" \;
+          pnpm tauri build --bundles app --no-sign --config '{"build":{"beforeBuildCommand":"true"},"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          A=src-tauri/target/release/bundle/macos/Halv.app
+          codesign --force --deep --sign - "$A"
+          ditto -c -k --keepParent "$A" "$RUNNER_TEMP/pkg/halv.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-with-render-error
+          path: ${{ runner.temp }}/pkg
+          retention-days: 7
+
+  published:
+    name: ${{ matrix.build }} package, Codex
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: signed-1.13.0, sha: acb1052ba407bea9ed6d05a059f842af8e855cc8 }
+          - { build: published-1.12.1, sha: 0d8c16efb6f145df54dff17798c217e8fe7d24fc }
+    env:
+      HEAD_UNDER_TEST: ${{ matrix.sha }}
+    steps: &drive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Download the signed package of the release run
+        if: matrix.build == 'signed-1.13.0'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos-x86_64-apple-darwin
+          path: ${{ runner.temp }}/pkg
+          run-id: "52477192483"
+          github-token: ${{ github.token }}
+      - name: Download the published 1.12.1 package
+        if: matrix.build == 'published-1.12.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v1.12.1 -R "$GITHUB_REPOSITORY" --pattern Halv_1.12.1_x64.dmg --pattern SHA256SUMS --dir "$RUNNER_TEMP/pkg/dmg"
+          cd "$RUNNER_TEMP/pkg/dmg" && grep Halv_1.12.1_x64.dmg SHA256SUMS | shasum -a 256 -c -
+      - name: Download the build that shows the render error
+        if: startsWith(matrix.build, 'render-error')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-with-render-error
+          path: ${{ runner.temp }}/pkg
+      - name: Take the app out of the package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m" "$RUNNER_TEMP/fix"; A="$RUNNER_TEMP/fix/Halv.app"
+          if [ -f "$RUNNER_TEMP/pkg/halv.zip" ]; then ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
+          else
+            hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$RUNNER_TEMP/m" "$RUNNER_TEMP/pkg/dmg/"Halv_*_x64.dmg > /dev/null
+            ditto "$RUNNER_TEMP/m/Halv.app" "$A"; hdiutil detach "$RUNNER_TEMP/m" -force
+            xcrun stapler validate "$A"
+          fi
+          codesign --verify --deep --strict "$A"; lipo -archs "$A/Contents/MacOS/halv"
+      - name: Block the production services and compile the test tools
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
+          sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+          T="$RUNNER_TEMP/tools"; mkdir -p "$T"; cd qa-mac/send/qa-mac
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qax.m -o "$T/qax"
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices stopclick.m -o "$T/stopclick"
+          "$T/qax" perms
+      - name: Drive the app
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+          QA_CLI: codex
+          QA_MINUTES: "70"
+        run: |
+          set -o pipefail
+          O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          python3 -u qa-mac/send/qa-mac/error_screen.py "$O" "$RUNNER_TEMP/fix/Halv.app" 2>&1 | tee "$O/driver.log"
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: error-screen-${{ matrix.build }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  diagnosed:
+    name: ${{ matrix.build }}, Codex
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [render-error-1, render-error-2]
+    env:
+      HEAD_UNDER_TEST: ${{ github.sha }}
+    steps: *drive

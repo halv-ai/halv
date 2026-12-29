@@ -16,7 +16,7 @@ export function tauriBuildOptions(env: Record<string, string | undefined>) {
     // (xtermjs/xterm.js#5800, evanw/esbuild#4508).
     target: env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari14",
     minify: debug ? false : ("esbuild" as const),
-    sourcemap: debug,
+    sourcemap: debug || ("hidden" as const),
   };
 }
 
