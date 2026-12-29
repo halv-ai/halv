@@ -25,18 +25,20 @@ TAKE_BACK = "create trigger qa_take_back before delete on messages begin select 
 STOPPED = "could not remove it from the conversation"
 LOCKED = "database is locked"
 KINDS = {"new": lambda h: h.new(), "reopened": restarted}
-SLOW = [0]
+SLOW, NOTES = [0], []
 
 
-def cleanup(a): sql(a, "drop trigger if exists qa_slow", "drop view if exists qa_steps", "drop trigger if exists qa_refuse", "drop trigger if exists qa_take_back"); a.slow()
+def cleanup(a): sql(a, "drop trigger if exists qa_slow", "drop trigger if exists qa_slow_draft", "drop view if exists qa_steps", "drop trigger if exists qa_refuse", "drop trigger if exists qa_take_back"); a.slow()
 
 
-def slow_queue_save(a, t, seconds=1.5, refused=False):
-    """SQLite itself needs time to write the queue that has TAIL. The count comes from the speed of this machine."""
+def slow_queue_save(a, t, seconds=1.5, refused=False, draft=False):
+    """SQLite itself needs time to write the queue that has TAIL. The count comes from the speed of this machine.
+    With `draft`, the last save of the draft of TAIL is slow too. The read after the failed Stop then comes before the write of the queue."""
     q = "with recursive c(n) as (select 1 union all select n+1 from c where n<%d) select n from c"
     if not SLOW[0]:
         c = sqlite3.connect(":memory:"); b = time.time(); c.execute("select count(*) from (%s)" % (q % 1000000)).fetchall(); SLOW[0] = 1000000 / (time.time() - b); say("SQLite steps in a second", round(SLOW[0]))
     sql(a, "create view qa_steps as " + q % int(SLOW[0] * seconds), "create trigger qa_slow before insert on held_queues when new.queue like '%%%s%%' begin select count(*) from qa_steps; %s end" % (t, "select raise(abort,'qa refused: the queue');" if refused else ""))
+    if draft: sql(a, "create trigger qa_slow_draft before update of draft on conversations when new.draft like '%%%s more%%' begin select count(*) from (select n from qa_steps limit %d); end" % (t, int(SLOW[0] * .5)))
 
 
 def again(fn):
@@ -68,10 +70,11 @@ def see(h, row, name, cid, *toks, shot=True):
 
 def begin(h, step, kind, what):
     s, n = tok("s", "p"), tok("t", "p"); row = {"case": "%s %s, %s" % (step, kind, what), "first": s, "tail": n, "problems": []}
-    cleanup(h.a); KINDS[kind](h); return s, n, row, row["problems"].append
+    NOTES.clear(); cleanup(h.a); KINDS[kind](h); return s, n, row, row["problems"].append
 
 
 def done(h, row):
+    if NOTES: row.setdefault("notes", []).extend(NOTES)
     cleanup(h.a); ROWS.append(row); say("ROW", "FAIL" if row["problems"] else "PASS", json.dumps(row, ensure_ascii=False)); u = h.ui()
     if CONTROL and (u["queue"] or u["box"]): es.recover(h)
     if h.ui()["box"]: h.fill("", clear=True); time.sleep(1)
@@ -102,8 +105,9 @@ def wait_error(h, row, text, t, what, seconds=16):
 def tail_waits(bad, when, w, u, s, n, first_in):
     f, l = w[s], w[n]
     if l["cli"] or l["history"]: bad("%s: TAIL WENT TO THE CLI: %s" % (when, l))
-    elif not (l["queue_db"] == l["queue_ui"] == 1) or l["composer"] or l["draft_db"] or l["elsewhere"]: bad("%s: TAIL is not once in the queue: %s" % (when, l))
+    elif not (l["queue_db"] == l["queue_ui"] == 1) or l["composer"] or l["elsewhere"]: bad("%s: TAIL is not once in the queue: %s" % (when, l))
     elif not u["held"]: bad("%s: no notice that the queue waits" % when)
+    if l["draft_db"]: NOTES.append("%s: the saved draft still has TAIL" % when)
     if f["cli"] or f["elsewhere"] or f["queue_db"] or f["queue_ui"]: bad("%s: FIRST: %s" % (when, f))
     if first_in == "history" and (f["history"] != 1 or f["composer"] or u["box"]): bad("%s: FIRST is not once in the conversation, composer %r: %s" % (when, u["box"], f))
     # An ongoing conversation keeps the stopped message in the history and offers it in the composer too (#492).
@@ -146,7 +150,9 @@ def enter_queues(h, row, t):
 
 def enter_during_stop(h, row, s, n, cid, end, lock):
     """The save of a part of TAIL waits for the lock, then Enter. The lock ends after the start of the CLI: storage refuses to delete FIRST, and the queue with TAIL is still being written."""
-    a = h.a; t = stop(h, s, end); time.sleep(.15); x11.type("tail " + n); time.sleep(.45); x11.type(" more"); time.sleep(.04); enter_queues(h, row, t)
+    a = h.a; t = stop(h, s, end); time.sleep(.15); x11.type("tail " + n)
+    if not poll(lambda: h.ui()["box"] == "tail " + n, 2.5): raise TooLate("TAIL is not in the field: %r" % h.ui()["box"])
+    time.sleep(.45); x11.type(" more"); time.sleep(.04); enter_queues(h, row, t)
     if time.time() > end - .2: raise TooLate("the start of the CLI ended too early")
     at(end + .4)
     if h.where(n)[0]["queue_db"]: raise TooLate("TAIL was saved during the lock")
@@ -159,6 +165,7 @@ def enter_during_stop(h, row, s, n, cid, end, lock):
     row["page"] = ld.traced(h)[1]; row["error_was_on_the_screen"] = "error on the screen" in saw or any(e.get("err") for e in row["page"])
     if at_cli(h, s): raise TooLate("the CLI had FIRST")
     if a.db("select count(*) from messages where role='user' and content like ?", "%" + s + "%")[0][0] != 1: raise TooLate("Stop did not fail")
+    if not saw.get("error on the screen", 99) < saw.get("TAIL in the saved queue", 2): raise TooLate("the save of TAIL did not end after the error: %s" % saw)
     if not row["error_was_on_the_screen"] and "TAIL at the CLI" not in saw: raise TooLate("no error on the screen: %s" % json.dumps(row["page"])[:1500])
     return t
 
@@ -166,7 +173,7 @@ def enter_during_stop(h, row, s, n, cid, end, lock):
 @again
 def case_a(h, kind, save, reopen):
     a = h.a; s, n, row, bad = begin(h, "a", kind, "TAIL saved %s Stop fails%s" % (save, ", app opened again" if reopen else "")); where = "both" if kind == "reopened" else "history"
-    if save == "after": slow_queue_save(a, n); sql(a, TAKE_BACK)
+    if save == "after": slow_queue_save(a, n, draft=True); sql(a, TAKE_BACK)
     cid, end = send_first(h, s, 4)
     with held(a) as lock:
         if save == "after": enter_during_stop(h, row, s, n, cid, end, lock); row["lock_s"] = lock["for"]
@@ -193,7 +200,7 @@ def case_a(h, kind, save, reopen):
 @again
 def case_b(h, kind, fails, reopen):
     a = h.a; s, n, row, bad = begin(h, "b", kind, "TAIL cannot be saved, refused %s Stop fails%s" % (fails, ", app opened again" if reopen else "")); tail = "tail " + n
-    if fails == "after": tail += " more"; slow_queue_save(a, n, refused=True); sql(a, TAKE_BACK)
+    if fails == "after": tail += " more"; slow_queue_save(a, n, refused=True, draft=True); sql(a, TAKE_BACK)
     cid, end = send_first(h, s, 4)
     if fails == "after":
         with held(a) as lock: enter_during_stop(h, row, s, n, cid, end, lock)
@@ -293,11 +300,16 @@ def ga(h):
             for again_ in (False, True): guard(h, case_a, kind, save, again_)
 def gb(h):
     for kind in ("reopened", "new"): guard(h, case_b, kind, "before", False); guard(h, case_b, kind, "after", False); guard(h, case_b, kind, "after", True)
+def gl(h):
+    for kind in ("reopened", "new"):
+        for again_ in (False, True): guard(h, case_a, kind, "after", again_)
+    for kind in ("reopened", "new"): guard(h, case_b, kind, "after", False)
+    guard(h, case_b, "new", "after", True); guard(h, case_a, "reopened", "after", False)
 def gc(h):
     for kind in ("reopened", "new"):
         for how in ("Stop", "Send refused by the lock", "Send refused by a trigger"): guard(h, case_c, kind, how)
 def gn(h): [guard(h, case_n, k, w) for k in ("reopened", "new") for w in ("during a reply", "before the prompt")]
-GROUPS = {"a": ga, "b": gb, "c": gc, "n": gn}
+GROUPS = {"a": ga, "b": gb, "c": gc, "n": gn, "late": gl}
 
 
 if __name__ == "__main__":

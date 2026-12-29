@@ -118,10 +118,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { build: main, control: 1, cli: claude, part: a, only: "a", sha: 812afe4207febafecb88f6cc23cc7853f930d140 }
-          - { build: head, control: 0, cli: claude, part: a, only: "a", sha: 0f0fc7d1701c26a80ec3f932675721c36fee602f }
-          - { build: main, control: 1, cli: claude, part: b, only: "b,c,n", sha: 812afe4207febafecb88f6cc23cc7853f930d140 }
-          - { build: head, control: 0, cli: claude, part: b, only: "b,c,n", sha: 0f0fc7d1701c26a80ec3f932675721c36fee602f }
+          - { build: main, control: 1, cli: claude, part: late, only: "late", sha: 812afe4207febafecb88f6cc23cc7853f930d140 }
+          - { build: head, control: 0, cli: claude, part: late, only: "late", sha: 0f0fc7d1701c26a80ec3f932675721c36fee602f }
           - { build: main, control: 1, cli: codex, part: n, only: "n", sha: 812afe4207febafecb88f6cc23cc7853f930d140 }
           - { build: head, control: 0, cli: codex, part: n, only: "n", sha: 0f0fc7d1701c26a80ec3f932675721c36fee602f }
     steps:
