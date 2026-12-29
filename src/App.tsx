@@ -342,13 +342,16 @@ import { usePaneKeyboardNav } from "./usePaneKeyboardNav";
 import {
   IDLE_TERMINAL_OPENING,
   moveTerminalOpeningState,
+  readReturnedMessage,
   reduceTerminalOpening,
   settleTerminalOpening,
+  terminalLeftMessage,
   terminalOpeningNotice,
   terminalOpeningSessionIsCurrent,
   terminalTookMessage,
   TerminalAttachTimeout,
   TERMINAL_OPENING_DEADLINE_MS,
+  writeReturnedMessage,
   type TerminalOpeningEvent,
   type TerminalOpeningState,
 } from "./terminalOpening";
@@ -2555,9 +2558,12 @@ function App() {
   ) {
     const resolved =
       typeof next === "function" ? next(draftRef.current) : next;
+    const startsEmpty = !draftRef.current.trim();
     draftRef.current = resolved;
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
+      // Text that starts in a composer without a terminal is an ordinary draft.
+      if (startsEmpty && !showProTerminalSurface) forgetReturnedMessage(conversationId);
       const transfer = heldQueueWriter.savingDraft.get(conversationId);
       if (transfer) {
         transfer.edited = true;
@@ -5997,7 +6003,7 @@ function App() {
   // A message that its terminal did not take waits in the composer or in the
   // held queue. Both must stay in view under the ended terminal.
   const unsentUnderTerminal = !shellTabVisible && currentConversationId !== null &&
-    (terminalOpeningByConversation[currentConversationId]?.phase === "error" ||
+    (terminalLeftMessage(terminalOpeningByConversation[currentConversationId]) ||
       (heldQueueConversationIds.has(currentConversationId) &&
         queuedMessages.some((item) => item.conversationId === currentConversationId)));
   const turnDiffs = currentConversationId
@@ -6923,6 +6929,7 @@ function App() {
             savedHeldQueues,
             new Set(conversationRows.map((conversation) => conversation.id)),
           );
+          restoreReturnedMessages(conversationRows);
         }
         const lastActiveConversationId = resolveLastActiveConversationId(
           readLastActiveConversationId(window.localStorage),
@@ -8493,6 +8500,26 @@ function App() {
     });
   }
 
+  function keepReturnedMessage(conversationId: string) {
+    writeReturnedMessage(browserStorage(), conversationId, true);
+    updateTerminalOpening(conversationId, { type: "returned" });
+  }
+
+  function forgetReturnedMessage(conversationId: string) {
+    writeReturnedMessage(browserStorage(), conversationId, false);
+    if (terminalOpeningRef.current[conversationId]?.phase === "returned") {
+      updateTerminalOpening(conversationId, { type: "clear" });
+    }
+  }
+
+  function restoreReturnedMessages(rows: ConversationSummary[]) {
+    for (const { id, draft } of rows) {
+      if (!readReturnedMessage(browserStorage(), id)) continue;
+      if (draft?.trim()) updateTerminalOpening(id, { type: "returned" });
+      else writeReturnedMessage(browserStorage(), id, false);
+    }
+  }
+
   function moveTerminalOpening(fromId: string, toId: string) {
     setTerminalOpeningByConversation((current) =>
       moveTerminalOpeningState(current, fromId, toId),
@@ -8834,6 +8861,7 @@ function App() {
     if (item?.editableText === undefined || sendingHeldRef.current.has(id)) return;
     handleRemoveQueued(id);
     loadTurnIntoComposer({ ...item, content: item.editableText });
+    if (item.conversationId && showProTerminalSurface) keepReturnedMessage(item.conversationId);
   }
 
   function purgeQueuedForConversation(
@@ -9494,6 +9522,9 @@ function App() {
         }
       },
       discard() {
+        if (unsentTarget && (options.clearComposerDraft || composerIsEmpty(unsentTarget))) {
+          forgetReturnedMessage(unsentTarget);
+        }
         // Storage clears the draft of a chat message itself. A terminal message has no row.
         const id = terminalConversationId;
         if (!id || options.waitForDelivery || queuedAdmission?.durable) return;
@@ -9511,6 +9542,7 @@ function App() {
         unsentReturned = true;
         const fromComposer = options.clearComposerDraft || options.editableText !== undefined;
         if (fromComposer && unsentViewIsOpen() && returnToComposer(unsentTarget)) {
+          if (unsentTarget && opensTerminalForSend) keepReturnedMessage(unsentTarget);
           holdQueueBehindUnsent(unsentTarget);
           return;
         }
@@ -10877,6 +10909,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      forgetReturnedMessage(conversationId);
       // Its stashed drafts go with it (#833).
       try {
         writeDraftStash(browserDraftStashStorage(), `conversation:${conversationId}`, []);

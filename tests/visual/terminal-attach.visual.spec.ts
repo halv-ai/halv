@@ -1,5 +1,7 @@
 import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
+import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc";
+import type { ConversationSummary } from "../../src/types";
 
 async function openInterruptedCodexPane(page: Page, failEveryAttempt: boolean) {
   await page.goto("/ux-audit.html?state=marketing-app-dark&ghostty=off");
@@ -430,4 +432,162 @@ test("a message waits under its terminal when the agent exits while another conv
   await expect(page.getByText("Check the release notes").filter({ visible: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toBeVisible();
   await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(1);
+});
+
+const RETURNED = "Check the release notes";
+const RESTART_KEY = "terminal-attach-test:conversation";
+
+const savedConversation = (page: Page) => page.evaluate(async (path) => {
+  const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+  return (await ipc.storage.listConversations()).find((item) => item.title === "Audit agent refactor")!;
+}, "/src/ipc.ts");
+
+/** Loads the app again with this conversation, as its database would. The app opens the last conversation. */
+async function restartWith(page: Page, change: Partial<ConversationSummary> = {}) {
+  const conversation = { ...await savedConversation(page), ...change };
+  await page.evaluate(({ key, conversation }) => {
+    sessionStorage.setItem(key, JSON.stringify(conversation));
+  }, { key: RESTART_KEY, conversation });
+  await page.reload();
+}
+
+/** Counts the agents that start, and the text each one gets. They end at once while `exits` is set. */
+async function installRestarts(page: Page, exits: boolean) {
+  await page.addInitScript((key) => {
+    const saved = sessionStorage.getItem(key);
+    if (saved) {
+      (window as HarnessTerminalRestartWindow).__harnessTerminalRestart = { conversation: JSON.parse(saved) as ConversationSummary };
+    }
+  }, RESTART_KEY);
+  await page.addInitScript((exits) => {
+    if (sessionStorage.getItem("agents-exit") === null) sessionStorage.setItem("agents-exit", String(exits));
+    Reflect.set(window, "__prompts", []);
+    Reflect.set(window, "__watchAgents", async (ipcPath: string, mockPath: string) => {
+      const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+      const { exitHarnessTerminal } = (await import(mockPath)) as typeof import("../../src/harness/mock-ipc");
+      const attach = ipc.terminal.attach;
+      const create = ipc.agent.terminalCreate;
+      const silent = new Set<string>();
+      ipc.terminal.attach = async (args) => {
+        const result = await attach(args);
+        return silent.has(args.sessionId) ? { ...result, scrollback: "" } : result;
+      };
+      ipc.agent.terminalCreate = async (args) => {
+        const session = await create(args);
+        (Reflect.get(window, "__prompts") as unknown[]).push([args.agentKind, args.initialPrompt ?? null]);
+        if (sessionStorage.getItem("agents-exit") === "true") {
+          silent.add(session.id);
+          await exitHarnessTerminal(session.id, { exitCode: 1 });
+        }
+        return session;
+      };
+    });
+  }, exits);
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const install = "installUxAuditHarness(selection);";
+    expect(body).toContain(install);
+    await route.fulfill({
+      response,
+      body: body.replace(install, `${install}\n  await window.__watchAgents("/src/ipc.ts", "/src/harness/mock-ipc.ts");`),
+    });
+  });
+}
+
+const agentsExit = (page: Page, exits: boolean) =>
+  page.evaluate((exits) => sessionStorage.setItem("agents-exit", String(exits)), exits);
+const prompts = (page: Page) => page.evaluate(() => Reflect.get(window, "__prompts") as [string, string | null][]);
+
+const AGENTS = {
+  claude: { model: "claude-opus-5-5", agentBackend: "claude_session", agentSessionModel: "claude-opus-5-5" },
+  codex: {},
+} satisfies Record<string, Partial<ConversationSummary>>;
+
+async function sendToAgent(page: Page, agent: keyof typeof AGENTS, exits: boolean) {
+  await installRestarts(page, exits);
+  await page.goto("/ux-audit.html?scenario=normal&ghostty=off");
+  await expect(page.locator(".group button", { hasText: "Audit agent refactor" }).first()).toBeVisible({ timeout: 30_000 });
+  await restartWith(page, AGENTS[agent]);
+  await openConversation(page, "Audit agent refactor");
+  await continueInTerminal(page);
+  await composerField(page).fill(RETURNED);
+  await page.getByRole("button", { name: "Send" }).first().click();
+}
+
+/** An agent ends without output, so its message is back in the composer. Its pane stays open. */
+async function returnMessage(page: Page, agent: keyof typeof AGENTS) {
+  await sendToAgent(page, agent, true);
+  await expect(page.locator(".terminal-exit-card")).toBeVisible();
+  await expect(composerField(page)).toHaveValue(RETURNED);
+  expect(await prompts(page)).toEqual([[agent, RETURNED]]);
+  await expect.poll(async () => (await savedConversation(page)).draft).toBe(RETURNED);
+}
+
+async function expectTerminalWithoutComposer(page: Page) {
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+  await expect(page.locator(".terminal-pane")).toHaveAttribute("data-terminal-scene-complete", "true");
+  await expect(composerField(page)).toHaveCount(0);
+}
+
+for (const agent of ["claude", "codex"] as const) {
+  test(`a returned message is in the composer after a restart while ${agent} still fails`, async ({ page }) => {
+    await returnMessage(page, agent);
+    await restartWith(page);
+    await expect(page.locator(".terminal-pane")).toHaveCount(1);
+    await expect(composerField(page)).toHaveValue(RETURNED);
+    await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toHaveCount(0);
+    expect((await prompts(page)).filter(([, prompt]) => prompt)).toEqual([]);
+  });
+
+  test(`a returned message goes out once after a restart when ${agent} works again`, async ({ page }) => {
+    await returnMessage(page, agent);
+    await agentsExit(page, false);
+    await restartWith(page);
+    await expect(page.locator(".terminal-pane")).toHaveCount(1);
+    await expect(composerField(page)).toHaveValue(RETURNED);
+    await expect(page.getByText(SILENT_EXIT).filter({ visible: true })).toHaveCount(0);
+    await page.evaluate(async (path) => {
+      const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+      const write = ipc.terminal.write;
+      const written: string[] = [];
+      Reflect.set(window, "__written", written);
+      ipc.terminal.write = (args) => { written.push(args.data); return write(args); };
+    }, "/src/ipc.ts");
+    await page.getByRole("button", { name: "Send" }).first().click();
+    await expect(composerField(page)).toHaveCount(0);
+    await expect.poll(() => page.evaluate((text) =>
+      (Reflect.get(window, "__written") as string[]).filter((data) => data === text).length, RETURNED)).toBe(1);
+    await expect.poll(async () => (await savedConversation(page)).draft).toBe("");
+
+    await restartWith(page);
+    await expectTerminalWithoutComposer(page);
+  });
+}
+
+test("the composer of a returned message stays when its text is deleted, until the next restart", async ({ page }) => {
+  await returnMessage(page, "codex");
+  await agentsExit(page, false);
+  await restartWith(page);
+  await expect(composerField(page)).toHaveValue(RETURNED);
+  await composerField(page).fill("");
+  await expect.poll(async () => (await savedConversation(page)).draft).toBe("");
+  await expect(composerField(page)).toBeVisible();
+  await composerField(page).fill("Other text");
+  await expect(composerField(page)).toHaveValue("Other text");
+  await composerField(page).fill("");
+  await expect.poll(async () => (await savedConversation(page)).draft).toBe("");
+
+  await restartWith(page);
+  await expectTerminalWithoutComposer(page);
+  await restartWith(page, { draft: "Ordinary draft" });
+  await expectTerminalWithoutComposer(page);
+});
+
+test("an ordinary draft does not open the composer over a live terminal after a restart", async ({ page }) => {
+  await sendToAgent(page, "codex", false);
+  await expectTerminalWithoutComposer(page);
+  await expect.poll(async () => (await savedConversation(page)).draft).toBe("");
+  await restartWith(page, { draft: "Ordinary draft" });
+  await expectTerminalWithoutComposer(page);
 });

@@ -35,7 +35,9 @@ export type TerminalOpeningState =
   // belongs to an earlier opening and cannot settle this one.
   | { phase: "opening"; since?: number }
   | { phase: "attached" }
-  | { phase: "error"; message: string };
+  | { phase: "error"; message: string }
+  // The composer holds a message that a terminal gave back.
+  | { phase: "returned" };
 
 export type TerminalOpeningEvent =
   | { type: "start"; at?: number }
@@ -43,6 +45,7 @@ export type TerminalOpeningEvent =
   | { type: "fail"; message: string }
   // The agent never got the message. Its pane can already be attached.
   | { type: "undelivered"; message: string }
+  | { type: "returned" }
   | { type: "clear" };
 
 export const IDLE_TERMINAL_OPENING: TerminalOpeningState = { phase: "idle" };
@@ -69,6 +72,11 @@ export function reduceTerminalOpening(
       ? { phase: "error", message: event.message }
       : state;
   }
+  if (event.type === "returned") {
+    return state.phase === "opening" || state.phase === "error"
+      ? state
+      : { phase: "returned" };
+  }
   return IDLE_TERMINAL_OPENING;
 }
 
@@ -81,6 +89,36 @@ export function terminalOpeningNotice(state: TerminalOpeningState) {
     return `Terminal failed to open — ${state.message}`;
   }
   return null;
+}
+
+/** Tells whether the composer stays under the terminal of the conversation. */
+export function terminalLeftMessage(state: TerminalOpeningState | undefined) {
+  return state?.phase === "error" || state?.phase === "returned";
+}
+
+const RETURNED_PREFIX = "halv.terminalReturnedMessage.v1:";
+
+/** The draft of the conversation is a message that a terminal gave back. A
+ *  restart loses the opening state, and an ordinary draft looks the same. */
+export function readReturnedMessage(storage: Storage | null, conversationId: string) {
+  try {
+    return storage?.getItem(RETURNED_PREFIX + conversationId) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeReturnedMessage(
+  storage: Storage | null,
+  conversationId: string,
+  returned: boolean,
+) {
+  try {
+    if (returned) storage?.setItem(RETURNED_PREFIX + conversationId, "1");
+    else storage?.removeItem(RETURNED_PREFIX + conversationId);
+  } catch {
+    // The opening state still keeps the message in view until a restart.
+  }
 }
 
 export type TerminalOpeningMap = Record<string, TerminalOpeningState>;

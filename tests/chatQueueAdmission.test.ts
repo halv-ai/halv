@@ -18,7 +18,7 @@ import {
 import { holdForSend } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import {
-  IDLE_TERMINAL_OPENING, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout,
+  IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
   type TerminalOpeningEvent, type TerminalOpeningMap,
 } from "../src/terminalOpening.ts";
 import { NEW_THREAD, type QueuedMessage } from "../src/types.ts";
@@ -226,7 +226,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     agentKindForBackend: () => "claude", agentSupportsInitialPrompt: () => true, agentLaunchCwd: () => "/fixture",
     resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
-    terminalTookMessage, TerminalAttachTimeout,
+    terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
     signalTerminalPromptSubmitted: noOp, handleTerminalActivityChange: noOp, sanitizeTerminalPaste: (text: string) => text,
     submit: (...args: unknown[]) => {
@@ -242,6 +242,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
     "sendIntoConversationTerminal", "watchTerminalOpening", "followTerminalOpening", "terminalAttachWithin", "deliverTextToTerminal",
+    "keepReturnedMessage", "forgetReturnedMessage", "restoreReturnedMessages",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
     if (queuedAdmission?.durable && delivered !== false) queuedAdmission.accept();
@@ -252,7 +253,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope)) as (...args: unknown[]) => {
     submitComposer: () => void;
     handleQueueMessage: (text: string, mentions: string[], attachments: [], id: string, waitForDelivery: boolean) => Promise<unknown>;
@@ -264,6 +265,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     handleCancel: () => Promise<void>;
     handleRunInNewWorktree: () => Promise<void>;
     restoreHeldQueues: (rows: { conversationId: string; queue: string }[], ids: Set<string>) => void;
+    restoreReturnedMessages: (rows: { id: string; draft: string }[]) => void;
     setQueueHeld: (id: string, held: boolean) => void;
     sendMessage: (text: string, id: string | null, options?: object) => Promise<unknown>;
     dispatchNextQueuedMessage: (id: string | null) => boolean;
@@ -2614,7 +2616,9 @@ async function silentTerminal(t: test.TestContext, paneAttached = true) {
   const silent = { session: { status: "running" }, sequence: 0, scrollback: "" };
   let references = ["b"];
   const terminal = { read: () => Promise.resolve<object>(silent) };
+  const storage = memoryStorage();
   Object.assign(scope, {
+    browserStorage: () => storage,
     terminalOpeningRef: opening,
     updateTerminalOpening: (id: string, event: TerminalOpeningEvent) => {
       opening.current[id] = reduceTerminalOpening(opening.current[id] ?? IDLE_TERMINAL_OPENING, event);
@@ -2690,6 +2694,65 @@ test("a message comes back when the exit of its agent failed the opening before 
   assert.deepEqual(table.copies(), ["composer"]);
   assert.deepEqual(table.draftDrops, []);
   assert.equal(opening.current.a.phase, "error");
+});
+
+function memoryStorage() {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => { items.set(key, value); },
+    removeItem: (key: string) => { items.delete(key); },
+  } as unknown as Storage;
+}
+
+/** A silent agent that exits with an error, in an app that can restart. */
+async function returnedMessage(t: test.TestContext) {
+  const sent = await silentTerminal(t);
+  sent.terminal.read = failedStarts[0][1];
+  await sent.table.settle(() => sent.table.copies().length > 0);
+  /** The next launch knows only the saved draft and the browser storage. */
+  const restart = (draft: string) => {
+    delete sent.opening.current.a;
+    sent.table.app.rebuild().restoreReturnedMessages([{ id: "a", draft }, { id: "b", draft: "ORDINARY" }]);
+    return sent.opening.current;
+  };
+  return { ...sent, restart };
+}
+
+test("a restart knows which saved draft a terminal gave back", async (t) => {
+  const { restart } = await returnedMessage(t);
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } });
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } }, "until the message goes out");
+  assert.deepEqual(restart(""), {}, "the user deleted the text");
+  assert.deepEqual(restart("ORDINARY"), {});
+});
+
+for (const end of ["answers", "fails again"] as const) {
+  test(`a returned message sent after a restart to an agent that ${end}`, async (t) => {
+    const { table, terminal, silent, opening, restart } = await returnedMessage(t);
+    restart("MESSAGE");
+    terminal.read = () => Promise.resolve(silent);
+    void table.app.rebuild().sendMessage("MESSAGE", "a", { clearComposerDraft: true });
+    await table.flush();
+    assert.equal(opening.current.a.phase, "opening");
+    assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } }, "the app quits before the agent answers");
+    opening.current.a = { phase: "opening" };
+    terminal.read = end === "answers" ? deliveries[0][1] : failedStarts[0][1];
+    await table.settle(() => end === "answers" ? table.draftDrops.length > 0 : table.copies().length > 0);
+    assert.deepEqual(table.copies(), end === "answers" ? [] : ["composer"]);
+    assert.equal(table.spawns, 2);
+    assert.deepEqual(restart("MESSAGE"), end === "answers" ? {} : { a: { phase: "returned" } });
+  });
+}
+
+test("a returned message edited from the queue under its terminal survives a restart", async (t) => {
+  const { table, restart } = await returnedMessage(t);
+  restart("");
+  const { scope } = table.app;
+  table.app.queuedRef.current = ordinary("MESSAGE");
+  scope.showProTerminalSurface = true;
+  table.app.rebuild().handleEditQueued("MESSAGE");
+  assert.deepEqual(restart("MESSAGE"), { a: { phase: "returned" } });
 });
 
 const deliveries: [string, () => Promise<object>][] = [
