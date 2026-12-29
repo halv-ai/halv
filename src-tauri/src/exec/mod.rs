@@ -3,6 +3,8 @@ mod app_folders;
 mod appimage;
 pub mod apply_patch;
 mod bwrap;
+#[cfg(all(test, windows))]
+mod held_process;
 #[cfg(target_os = "linux")]
 mod linux_tree;
 #[cfg(target_os = "macos")]
@@ -10160,15 +10162,10 @@ mod windows_path_tests {
         crate::process::hide_console(&mut command);
         let mut child = command.spawn().unwrap();
         let family = ProcessFamily::for_agent(&child).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let processes = loop {
-            let processes = job_processes(&family.job);
-            if processes.len() > 1 {
-                break processes;
-            }
-            assert!(Instant::now() < deadline, "the job has one process");
-            thread::sleep(Duration::from_millis(5));
-        };
+        // The console host is in the job too, so a count of processes does
+        // not show that ping started.
+        family.wait_for_process("ping.exe");
+        let processes = job_processes(&family.job);
         limit_job(&family.job, Some(1)).expect("a job with more processes takes the limit");
         family.terminate();
         assert!(family.ending.lock().unwrap().len() >= processes.len());

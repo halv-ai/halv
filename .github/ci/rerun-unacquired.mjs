@@ -1,6 +1,9 @@
 // Sends the jobs that got no runner back to the queue, in a Build run or in a QA run of a qa/* branch.
 // A Build run gets a re-run only when GitHub found no runner for any job that did not pass.
 // In a QA run, a job without a runner also gets a re-run when another job failed. The other job does not.
+// When a person cancelled another job of the QA run, no job gets a re-run.
+//
+// Without an argument, the script handles the Build run of the event. With "sweep", it handles all recent QA runs.
 import { appendFileSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -9,6 +12,8 @@ import { pathToFileURL } from "node:url";
 // https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs
 export const MAX_ATTEMPTS = 51;
 export const WARN_BELOW = 6;
+// GITHUB_TOKEN gets 1,000 requests per hour for the whole repository. A sweep leaves this many for the other workflows.
+export const KEEP_REQUESTS = 300;
 
 const HOUR = 3_600_000;
 
@@ -84,9 +89,8 @@ export async function decide(run, get, wait = sleep) {
   const missing = [];
   const others = [];
   for (const job of failed) (await neverStarted(get, run, job) ? missing : others).push(job);
-  if (others.length && !(isQa(run) && missing.length)) {
-    return skip(`Not only a missing runner: ${names([others[0]])} ended as ${others[0].conclusion}.`);
-  }
+  const blocker = isQa(run) && missing.length ? others.find(job => job.conclusion === "cancelled") : others[0];
+  if (blocker) return skip(`Not only a missing runner: ${names([blocker])} ended as ${blocker.conclusion}.`);
 
   // A re-run of Build joins the concurrency group of its event and ref and cancels the run in progress there.
   // Other events have other groups. A release can wait on main for hours and must not stop a re-run.
@@ -134,16 +138,19 @@ async function failedQaRuns(get, now) {
     runs.push(...body.workflow_runs);
     if (!body.workflow_runs.length || runs.length >= body.total_count) break;
   }
-  return runs.filter(run => isQa(run) && now - Date.parse(run.updated_at) < 24 * HOUR);
+  // decide() refuses a run that has a newer run. Drop it here to save the requests for its jobs.
+  return runs.filter(run => isQa(run) && now - Date.parse(run.updated_at) < 24 * HOUR && !runs.some(other =>
+    other.workflow_id === run.workflow_id && other.head_branch === run.head_branch && other.run_number > run.run_number));
 }
 
-async function main(env) {
-  const { workflow_run: finished } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+async function main(env, mode) {
+  let requestsLeft = Infinity;
   const request = async (path, method = "GET") => {
     const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${path}`, {
       method, signal: AbortSignal.timeout(30_000),
       headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: "application/vnd.github+json" },
     });
+    requestsLeft = Number(response.headers.get("x-ratelimit-remaining") ?? Infinity);
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
     return method === "GET" ? response.json() : null;
   };
@@ -158,16 +165,24 @@ async function main(env) {
     console.log(`${red ? "::error::" : action === "limit" || warn ? "::warning::" : ""}${title}: run ${run.id}. ${reason}`);
     if (red) process.exitCode = 1;
   };
-  if (finished) return handle(finished);
+  if (mode !== "sweep") {
+    const { workflow_run: finished } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    // Two requests for one run make GitHub refuse the second, so only the sweep handles a Build run of a qa/* branch.
+    if (isQa(finished)) return console.log(`No re-run here: the sweep handles QA run ${finished.id}.`);
+    return handle(finished);
+  }
 
   for (const run of await failedQaRuns(request, Date.now())) {
+    if (requestsLeft < KEEP_REQUESTS) {
+      return console.log(`::warning::The sweep stopped before run ${run.id}: only ${requestsLeft} API requests are left in this hour.`);
+    }
     try {
       await handle(run);
     } catch (error) {
-      // One run must not stop the others. The next schedule tries again.
+      // One run must not stop the others. The next sweep tries again.
       console.log(`::warning::Run ${run.id}: ${error.message}`);
     }
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.env);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.env, process.argv[2]);
