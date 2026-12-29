@@ -1395,6 +1395,13 @@ export function TerminalPanel({
       const scopeKey = storageKeyRef.current;
       if (resumeGuardRef.current.active() || closingGuardRef.current) return [];
       const ticket = ++refreshTicketRef.current;
+      const refresh = {
+        isCurrent: () =>
+          ticket === refreshTicketRef.current &&
+          storageKeyRef.current === scopeKey &&
+          !resumeGuardRef.current.active() &&
+          !closingGuardRef.current,
+      };
       const agentState = agentSessionStore.getSnapshot();
       const sources = Object.entries(paneSessionIdsRef.current).flatMap<TerminalPaneState>(([paneId, sessionId]) => {
         const anchor = claudeRestoreAnchorsRef.current[paneId];
@@ -1416,14 +1423,7 @@ export function TerminalPanel({
         : null;
       let listedRows = snapshot?.rows ?? await ipc.terminal.list();
       await resolvePanelLoginIds(listedRows);
-      if (
-        ticket !== refreshTicketRef.current ||
-        storageKeyRef.current !== scopeKey ||
-        resumeGuardRef.current.active() ||
-        closingGuardRef.current
-      ) {
-        return [];
-      }
+      if (!refresh.isCurrent()) return [];
       let bindingHolds = new Set<string>();
       let pendingBindings = new Set<string>();
       const suppressed = supersededClaudeLaunchesRef.current;
