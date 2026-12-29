@@ -1672,6 +1672,12 @@ pub enum AgentEvent {
     ProtocolError {
         message: String,
     },
+    /// Internal metadata: a `ProtocolError` that ended the turn, so the agent
+    /// waits for the next message. The session emits it as `ProtocolError`.
+    #[serde(skip)]
+    TurnFailed {
+        message: String,
+    },
     /// A structured usage limit signal of the provider (#126). The bridge
     /// ties it to the active conversation turn.
     UsageLimit {
@@ -2773,6 +2779,14 @@ fn split_codex_turn_event(event: AgentEvent) -> (AgentEvent, Option<String>) {
     }
 }
 
+/// Gives the public event, and whether it ended the turn with an error.
+fn split_failed_turn_event(event: AgentEvent) -> (AgentEvent, bool) {
+    match event {
+        AgentEvent::TurnFailed { message } => (AgentEvent::ProtocolError { message }, true),
+        event => (event, false),
+    }
+}
+
 fn map_agent_event_to_conversation(
     agent_kind: AgentKind,
     event: &AgentEvent,
@@ -2787,7 +2801,9 @@ fn map_agent_event_to_conversation(
             })
         }
         AgentEvent::TurnCompleted { usage } => ConversationEventMapping::Completed(usage.clone()),
-        AgentEvent::ProtocolError { message } => ConversationEventMapping::Error(message.clone()),
+        AgentEvent::ProtocolError { message } | AgentEvent::TurnFailed { message } => {
+            ConversationEventMapping::Error(message.clone())
+        }
         AgentEvent::SessionExited { code } => ConversationEventMapping::Error(format!(
             "{} exited before the turn completed{}",
             agent_kind.display_name(),
@@ -4015,7 +4031,8 @@ impl ManagedAgentSession {
     /// `handle_event` without the app: the tests drive the same steps
     /// through a fixture host.
     fn handle_event_through(&self, host: &impl SessionEventHost, event: AgentEvent) {
-        let (mut event, provider_turn_id) = split_codex_turn_event(event);
+        let (event, provider_turn_id) = split_codex_turn_event(event);
+        let (mut event, turn_failed) = split_failed_turn_event(event);
         let session_init_id = match &event {
             AgentEvent::SessionInit { cli_session_id, .. } => {
                 if !self.begin_codex_init_flush() {
@@ -4096,6 +4113,12 @@ impl ManagedAgentSession {
                     persist_session = true;
                 }
                 _ => {}
+            }
+            // The process can exit before its last line is read. The error
+            // must not make that session live again.
+            if turn_failed && record.status == "running" {
+                record.status = "waiting_input".to_string();
+                persist_session = true;
             }
             // A last event of the ended process must not make it live again.
             if self.parked.load(Ordering::SeqCst) {

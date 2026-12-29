@@ -322,11 +322,14 @@ impl Connection {
     }
 
     fn reply(&self, reply: Value) {
+        self.reply_line(&reply.to_string());
+    }
+
+    fn reply_line(&self, line: &str) {
         let session = &self.session;
-        let parsed = session.adapter.parse_line(
-            &mut session.adapter_state.lock().unwrap(),
-            &reply.to_string(),
-        );
+        let parsed = session
+            .adapter
+            .parse_line(&mut session.adapter_state.lock().unwrap(), line);
         dispatch_parsed_turn(
             parsed,
             |_, event| panic!("unexpected approval: {event:?}"),

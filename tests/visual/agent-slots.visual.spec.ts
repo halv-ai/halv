@@ -19,6 +19,7 @@ test("a send with no free agent slot keeps the text and says what to do, transla
   await page.getByRole("button", { name: "Send message", exact: true }).first().click();
   const reply = page.locator("article[data-message-id]", { hasText: "All 32 agent sessions are in use." });
   await expect(reply).toBeVisible();
+  await expect(composer).toHaveValue(PROMPT);
   await page.evaluate(async () => {
     const path = "/src/i18n/runtime.tsx";
     const { setActiveLocale } = (await import(path)) as typeof import("../../src/i18n/runtime");

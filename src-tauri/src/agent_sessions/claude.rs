@@ -1992,7 +1992,7 @@ impl ClaudeEventParser {
             } else {
                 format!("Claude Code turn failed: {result}")
             };
-            return AgentEvent::ProtocolError { message };
+            return AgentEvent::TurnFailed { message };
         }
         let usage = value.get("usage").unwrap_or(&Value::Null);
         let total_cost_usd = value
@@ -4780,7 +4780,7 @@ mod tests {
             parser.parse_line(
                 r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#,
             ),
-            vec![AgentEvent::ProtocolError {
+            vec![AgentEvent::TurnFailed {
                 message: "Open Agent Sessions and sign in to Claude Code before sending."
                     .to_string(),
             }],
@@ -4928,7 +4928,7 @@ mod tests {
         );
         assert_eq!(
             result,
-            vec![AgentEvent::ProtocolError {
+            vec![AgentEvent::TurnFailed {
                 message: "Claude Code turn failed: You've hit your limit".to_string(),
             }]
         );

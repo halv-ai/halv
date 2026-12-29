@@ -1169,11 +1169,14 @@ impl AgentAdapter for AcpAdapter {
         if let (AdapterState::Acp(state), Ok(msg)) = (state, serde_json::from_str::<Value>(line)) {
             if msg["jsonrpc"] == "2.0" {
                 if let Err(message) = state.parse(msg, &mut out) {
-                    if state.session.is_none() {
+                    // With a session, only the answer to a prompt can fail.
+                    out.events.push(if state.session.is_some() {
+                        AgentEvent::TurnFailed { message }
+                    } else {
                         state.failure = Some(message.clone());
                         state.init.mark_failed();
-                    }
-                    out.events.push(AgentEvent::ProtocolError { message });
+                        AgentEvent::ProtocolError { message }
+                    });
                 }
             }
         }
@@ -2753,7 +2756,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"error":{"code":-1,"message":"no quota"}}"#,
         );
         assert!(
-            matches!(&out.events[..],[AgentEvent::ProtocolError{message}] if message.contains("no quota"))
+            matches!(&out.events[..],[AgentEvent::TurnFailed{message}] if message.contains("no quota"))
         );
         assert!(ADAPTER.encode_interrupt(&mut state, None, None).is_none());
     }

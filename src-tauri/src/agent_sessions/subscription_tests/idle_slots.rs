@@ -304,31 +304,113 @@ fn a_send_is_refused_when_every_session_has_work() {
     assert!(!desk.is_live(&chats[7]));
 }
 
+/// The answer of Claude to a turn that failed, and to a turn that was stopped.
+fn failed_result() -> Value {
+    json!({"type": "result", "subtype": "success", "is_error": true,
+        "result": "Weekly limit reached"})
+}
+
+fn stopped_result() -> Value {
+    json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": "Request interrupted by user"})
+}
+
+/// The next turn of each chat ends with an error. No chat has work then, so
+/// one more chat gets a slot.
+fn assert_chats_give_their_slot_after(stop: bool, result: Value) {
+    let desk = Desk::new(CLAUDE);
+    let chats = desk.fill();
+    let mut cx = Context::from_waker(Waker::noop());
+    for (index, chat) in chats.iter().enumerate() {
+        let mut send = std::pin::pin!(desk.send(chat, "Again"));
+        assert!(send.as_mut().poll(&mut cx).is_pending());
+        if stop {
+            desk.manager.stop_conversation_message(chat, None);
+            assert!(send.as_mut().poll(&mut cx).is_pending());
+        }
+        assert_eq!(desk.session(chat).snapshot().status, "running");
+        {
+            let connections = desk.transport.connections.lock().unwrap();
+            assert_eq!(connections.len(), MAX_AGENT_SESSIONS);
+            connections[index].reply(result.clone());
+        }
+        assert!(send.as_mut().poll(&mut cx).is_ready());
+        assert_eq!(desk.session(chat).snapshot().status, "waiting_input");
+    }
+
+    desk.turn(&desk.conversation(), "One more");
+    let ended: Vec<_> = chats.iter().filter(|chat| !desk.is_live(chat)).collect();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(desk.slots(), MAX_AGENT_SESSIONS);
+    assert_eq!(desk.turn(ended[0], "Go on"), Some(native_id(ended[0])));
+}
+
 #[test]
-fn an_acp_chat_ends_only_when_its_agent_can_load_the_session() {
-    for (capabilities, resumable) in [(json!({"loadSession": true}), true), (json!({}), false)] {
-        let desk = Desk::new((
+fn a_claude_chat_with_a_failed_turn_gives_its_slot() {
+    assert_chats_give_their_slot_after(false, failed_result());
+}
+
+#[test]
+fn a_claude_chat_with_a_stopped_turn_gives_its_slot() {
+    assert_chats_give_their_slot_after(true, stopped_result());
+}
+
+#[test]
+fn an_error_in_the_middle_of_a_turn_keeps_the_session() {
+    let desk = Desk::new(CLAUDE);
+    let chats = desk.fill();
+    let reply = |line: &str| {
+        let connections = desk.transport.connections.lock().unwrap();
+        connections[0].reply_line(line);
+        // The chat is still the one that is idle for the longest time.
+        connections[0].session.record.lock().unwrap().last_active_at =
+            "2026-01-01T12:00:00Z".to_string();
+    };
+    {
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut send = std::pin::pin!(desk.send(&chats[0], "Again"));
+        assert!(send.as_mut().poll(&mut cx).is_pending());
+        reply("{not JSON");
+        // The error ends the message in the chat, but Claude still works.
+        assert!(send.as_mut().poll(&mut cx).is_ready());
+    }
+    assert!(!desk
+        .session(&chats[0])
+        .has_active_conversation_turn(&chats[0]));
+    desk.turn(&desk.conversation(), "One more");
+    assert!(desk.is_live(&chats[0]), "the turn still runs");
+    assert!(!desk.is_live(&chats[1]));
+
+    reply(&failed_result().to_string());
+    desk.turn(&desk.conversation(), "Another one");
+    assert!(!desk.is_live(&chats[0]), "the turn ended");
+    assert!(desk.is_live(&chats[2]));
+}
+
+fn acp_desk(capabilities: Value) -> (Desk, Arc<ManagedAgentSession>) {
+    let desk = Desk::new((
+        AgentKind::Acp,
+        SessionLane::Custom {
+            env: Default::default(),
+        },
+        "acp",
+    ));
+    let session = desk
+        .transport
+        .open(
+            &desk.manager,
             AgentKind::Acp,
-            SessionLane::Custom {
-                env: Default::default(),
-            },
+            desk.agent.1.clone(),
             "acp",
-        ));
-        let session = desk
-            .transport
-            .open(
-                &desk.manager,
-                AgentKind::Acp,
-                desk.agent.1.clone(),
-                "acp",
-                "ask",
-                PonytailMode::default(),
-                &ConversationLaunch::default(),
-                None,
-                None,
-            )
-            .unwrap();
-        session.tag_conversation("acp-chat", "Fixture", "acp");
+            "ask",
+            PonytailMode::default(),
+            &ConversationLaunch::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    session.tag_conversation("acp-chat", "Fixture", "acp");
+    {
         let connections = desk.transport.connections.lock().unwrap();
         connections[0].reply(json!({"jsonrpc": "2.0", "id": 1, "result": {
             "protocolVersion": 1, "agentCapabilities": capabilities
@@ -337,12 +419,49 @@ fn an_acp_chat_ends_only_when_its_agent_can_load_the_session() {
         connections[0].reply(json!({"jsonrpc": "2.0", "id": 2, "result": {
             "sessionId": "native-acp"
         }}));
+    }
+    (desk, session)
+}
+
+#[test]
+fn an_acp_chat_ends_only_when_its_agent_can_load_the_session() {
+    for (capabilities, resumable) in [(json!({"loadSession": true}), true), (json!({}), false)] {
+        let (desk, session) = acp_desk(capabilities);
         session.set_status("waiting_input");
         assert_eq!(
             desk.manager.longest_idle_session(&HashSet::new()).is_some(),
             resumable
         );
     }
+}
+
+#[test]
+fn an_acp_chat_with_a_failed_turn_gives_its_slot() {
+    let (desk, session) = acp_desk(json!({"loadSession": true}));
+    let is_idle = || desk.manager.longest_idle_session(&HashSet::new()).is_some();
+    let mut send = std::pin::pin!(session.send_user_message(None, "Prompt"));
+    let sent = send.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(sent, Poll::Ready(Ok(()))), "{sent:?}");
+    assert!(!is_idle(), "the turn still runs");
+
+    let connections = desk.transport.connections.lock().unwrap();
+    let prompt = connections[0].receive();
+    assert_eq!(prompt["method"], "session/prompt");
+    connections[0].reply(json!({"jsonrpc": "2.0", "id": prompt["id"], "error": {
+        "code": -1, "message": "no quota"
+    }}));
+    assert!(is_idle(), "the turn ended");
+}
+
+#[test]
+fn a_late_error_does_not_revive_an_ended_session() {
+    let desk = Desk::new(CLAUDE);
+    let chat = desk.conversation();
+    desk.turn(&chat, "Prompt");
+    let session = desk.session(&chat);
+    session.set_status("failed");
+    desk.transport.connections.lock().unwrap()[0].reply(failed_result());
+    assert_eq!(session.snapshot().status, "failed");
 }
 
 #[test]
