@@ -10,24 +10,34 @@ permissions:
 
 jobs:
   spec:
-    name: ${{ matrix.spec }}
+    name: plan-terminal-replace (${{ matrix.side }}, ${{ matrix.start }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        spec: [plan-terminal-replace, terminal-attach]
+        side: [pr, main]
+        # cold: the config of the repository. warm: the page loads once before the first test.
+        start: [cold, warm]
+        include:
+          - side: pr
+            sha: e7e6347bc411a7c638a6eb19c83018e0bf95167b
+          - side: main
+            sha: 67958cad91cc5cf383b3ac1fb10f0a5a2fc2c853
     env:
-      SHA: e7e6347bc411a7c638a6eb19c83018e0bf95167b
-      SPEC: tests/visual/${{ matrix.spec }}.visual.spec.ts
+      SHA: ${{ matrix.sha }}
+      PR: e7e6347bc411a7c638a6eb19c83018e0bf95167b
+      SPEC: tests/visual/plan-terminal-replace.visual.spec.ts
+      CONFIG: ${{ matrix.start == 'warm' && 'playwright.warm.config.ts' || 'playwright.config.ts' }}
       OUT: ${{ github.workspace }}/out
       HALV_VISUAL_PORT: 1495
     steps:
-      - name: Checkout the head of the pull request
+      - name: Checkout the app
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: e7e6347bc411a7c638a6eb19c83018e0bf95167b
+          ref: ${{ matrix.sha }}
           path: app
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup pnpm
@@ -50,12 +60,40 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
 
+      # main does not have this spec. It gets the file of the pull request and nothing else.
+      - name: Add the spec to main
+        if: matrix.side == 'main'
+        working-directory: app
+        run: git show "$PR:$SPEC" > "$SPEC"
+
+      - name: Write the warm config
+        if: matrix.start == 'warm'
+        working-directory: app
+        run: |
+          cat > warm.setup.ts <<'SETUP'
+          import { chromium } from "@playwright/test";
+          export default async function () {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            const start = Date.now();
+            await page.goto(`http://127.0.0.1:${process.env.HALV_VISUAL_PORT}/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs&sidebar=projects&ghostty=off`);
+            await page.waitForFunction(() => document.documentElement.dataset.visualReady !== undefined, undefined, { timeout: 90_000 });
+            console.log(`Warm-up: the page was ready after ${Date.now() - start} ms`);
+            await browser.close();
+          }
+          SETUP
+          cat > playwright.warm.config.ts <<'CONFIG'
+          import base from "./playwright.config.ts";
+          export default { ...base, globalSetup: "./warm.setup.ts", use: { ...base.use, screenshot: process.env.CAPTURE ? "on" : "off" } };
+          CONFIG
+
       - name: Run the spec
         working-directory: app
         run: |
           mkdir -p "$OUT"
+          git status --short | tee "$OUT/changed-files.txt"
           set -o pipefail
-          pnpm exec playwright test "$SPEC" --reporter=list 2>&1 | tee "$OUT/spec.log"
+          pnpm exec playwright test "$SPEC" --config "$CONFIG" --reporter=list 2>&1 | tee "$OUT/spec.log"
 
       - name: Keep the Playwright results
         if: always()
@@ -66,20 +104,18 @@ jobs:
 
       # A second pass, only for the images of the pull request description.
       - name: Capture the end of each case
-        if: matrix.spec == 'plan-terminal-replace'
+        if: always() && matrix.side == 'pr' && matrix.start == 'warm'
         continue-on-error: true
         working-directory: app
+        env:
+          CAPTURE: 1
         run: |
-          cat > playwright.capture.config.ts <<'CONFIG'
-          import base from "./playwright.config.ts";
-          export default { ...base, outputDir: "test-results/capture", use: { ...base.use, screenshot: "on" } };
-          CONFIG
-          pnpm exec playwright test "$SPEC" --config playwright.capture.config.ts --reporter=list 2>&1 | tee "$OUT/capture.log"
+          pnpm exec playwright test "$SPEC" --config "$CONFIG" --output test-results/capture --reporter=list 2>&1 | tee "$OUT/capture.log"
           cp -R test-results/capture "$OUT/capture"
 
       - name: Upload the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qa-pr482-${{ matrix.spec }}
+          name: qa-pr482-${{ matrix.side }}-${{ matrix.start }}
           path: out/**
