@@ -166,6 +166,7 @@ CASES = {
     "plain": [(steer, B_DRAFT, False), (steer, B_ANSWERED, False), (steer, B_NEW, False), (steer, B_NONE, False)],
     "typed": [(steer, B_NONE, True, True), (steer, B_NONE, False, True), (steer, B_DRAFT, True, True)],
     "pace": [(pace, .003, 18), (pace, .06, 18), (pace, .12, 9)],
+    "repeat": [(steer, B_NONE, False, True)] * 10,
     "refused": [(refused, "plan", B_NONE), (refused, "disk", B_NONE), (refused, "disk", B_DRAFT)] + ([(refused, "codex", B_NONE), (refused, "codex", B_DRAFT)] if CLI == "codex" else []),
     "notabs": [(no_tabs,), (loading, B_ANSWERED), (loading, B_DRAFT), (steer, B_DRAFT, True, False, "tabs off: "), (steer, B_ANSWERED, True, False, "tabs off: "), (steer, B_NONE, True, True, "tabs off: ")],
 }

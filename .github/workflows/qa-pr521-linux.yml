@@ -15,7 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439
+  HEAD_UNDER_TEST: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4
 
 jobs:
   build:
@@ -30,7 +30,7 @@ jobs:
           - build: main
             sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04
           - build: head
-            sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439
+            sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4
     steps:
       - name: Restore the built app
         id: app
@@ -115,12 +115,17 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 5
       matrix:
         include:
-          - { build: head, control: 0, cli: codex, part: pace, only: 'pace', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
+          - { build: head, control: 0, cli: codex, part: steer, only: 'slow,plain,typed', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: claude, part: steer, only: 'slow,plain,typed', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: codex, part: pace, only: 'pace', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: claude, part: pace, only: 'pace', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: codex, part: repeat, only: 'repeat', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 0, cli: claude, part: repeat, only: 'repeat', sha: 0b0e90da76f114694f8cde72e97ba6a2ef0bf2c4 }
+          - { build: head, control: 1, cli: codex, part: pace-old, only: 'pace', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: main, control: 1, cli: codex, part: pace, only: 'pace', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
-          - { build: head, control: 0, cli: claude, part: pace, only: 'pace', sha: 53769e4e7cb7b3946ecd2c4cafefa0cef2e70439 }
           - { build: main, control: 1, cli: claude, part: pace, only: 'pace', sha: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04 }
     steps:
       - name: Restore the built app
