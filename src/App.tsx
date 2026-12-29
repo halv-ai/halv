@@ -3338,6 +3338,17 @@ function App() {
     ].filter(Boolean);
   }
 
+  // The last pane of a conversation takes its tab along. A message that the
+  // terminal did not take stays in the composer, so its tab stays too.
+  function closeTabAfterLastPane(conversationId: string) {
+    const key = conversationTabKey(conversationId);
+    if (!hasUndeliveredMessage(conversationId)) {
+      void closeWorkspaceTab(key, { prompt: false });
+    } else if (shownTabKey() === key) {
+      focusVisibleTab();
+    }
+  }
+
   async function closeWorkspaceTab(
     key: TabKey,
     options: { prompt?: boolean } = {},
@@ -3619,7 +3630,15 @@ function App() {
     if (step.type === "hide-window") {
       await ipc.app.hideMainWindow().catch((error) => console.error("Hide window failed", error));
     } else if (step.type === "close-tab") {
-      await closeWorkspaceTab(step.tabKey as TabKey);
+      const key = step.tabKey as TabKey;
+      const tab = parseTabKey(key);
+      const panel = terminalPanelRegistry.request(tabPanelScope(key));
+      // The pane closes first, so the undelivered message stays in view.
+      if (tab?.kind === "conversation" && panel?.panes().length && hasUndeliveredMessage(tab.id)) {
+        await panel.closePane(null);
+      } else {
+        await closeWorkspaceTab(key);
+      }
     } else if (step.type === "leave-draft") {
       if (view?.activeKey) activateWorkspaceTab(view.activeKey);
     } else if (step.scope === "tab") {
@@ -8604,6 +8623,16 @@ function App() {
     if (terminalOpeningRef.current[conversationId]?.phase === "returned") {
       updateTerminalOpening(conversationId, { type: "clear" });
     }
+  }
+
+  /** Tells whether the conversation still has a message that its terminal did
+   *  not take. The opening keeps its error after the user deletes the text. */
+  function hasUndeliveredMessage(conversationId: string) {
+    return terminalLeftMessage(terminalOpeningRef.current[conversationId]) && (
+      Boolean(draftsByConversationRef.current.get(conversationId)?.trim()) ||
+      Boolean(draftAttachmentsByConversationRef.current.get(conversationId)?.length) ||
+      queuedRef.current.some((item) => item.conversationId === conversationId)
+    );
   }
 
   function restoreReturnedMessages(rows: ConversationSummary[]) {
@@ -15229,10 +15258,7 @@ function App() {
                           shellExitRules={shellTabsOn && navigation.kind === "workspace"}
                           onLastPaneClosed={
                             shellTabsOn && navigation.kind === "workspace"
-                              ? () =>
-                                  void closeWorkspaceTab(conversationTabKey(conversation.id), {
-                                    prompt: false,
-                                  })
+                              ? () => closeTabAfterLastPane(conversation.id)
                               : undefined
                           }
                           startingLabel={startingAgent}
