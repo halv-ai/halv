@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """stopped.py <out> <Halv.app>: Stop before the CLI has the prompt (PR #492) on macOS, in the app built from the tested commit.
-It uses the driver of stop.py. A short write lock on the SQLite file of the test profile holds the app from Send to Stop, so Stop is
-before the prompt. A row with a prompt of the stopped message in the CLI log does not count and starts again."""
-import os, shutil, sqlite3, time, traceback
+It uses the driver of stop.py. Stop is before the prompt because a short write lock on the SQLite file of the test profile holds the app from
+Send to Stop, or, in the rows of the storage failure, because the fake CLI waits (the app cannot queue TAIL with a lock). A row with a prompt of the stopped message in the CLI log does not count and starts again."""
+import json, os, shutil, sqlite3, time, traceback
 import stop as m
 from stop import BIN, DB, ESC, H, RETURN, box, busy, button, check, cmd, db, events, fill, free, front, info, key, kill9, log, onboard, open_item, pid, places, pointer, press, profile, qax, quit_, seed_conversation, snap, start, text, tree, ui, wait
 CONTROL = os.environ.get("CONTROL") == "1"
@@ -18,6 +18,20 @@ def sql(q):
 def repair(): sql("drop trigger if exists fail_take_back")
 def error(t): return next((x for x in text(t).splitlines() if SAY.strip() in x), None)
 def reopened(): start("start again"); wait(lambda: box() or (press("AXButton", "I.ll start with my own question", 2) and None), 60, "composer"); time.sleep(4)
+
+
+def slow(**kw):
+    with open(H + "/.fake-slow", "w") as f: json.dump({k.replace("_", "/"): v for k, v in kw.items()}, f)
+
+
+def early_slow(cli, first, tail):
+    """Send, queue TAIL, Stop, all while the fake CLI waits."""
+    front(); pointer("click", box()); slow(**(dict(auth=9) if cli == "claude" else dict(main=9, turn_start=9))); t0 = time.time()
+    try:
+        qax("key", RETURN, ""); time.sleep(.6); qax("text", "queued " + tail); time.sleep(.3); qax("key", RETURN, "")
+        wait(lambda: places(tail)[0]["queue_db"] == 1, 5, "TAIL in the queue"); front(); qax("key", ESC, ""); log("Stop %.2f s after Send" % (time.time() - t0)); time.sleep(12)
+    finally: slow()
+    if places(first)[0]["cli"]: snap(first + "-not-counted"); raise TooLate("prompts at the CLI")
 
 
 def early(first, typed=None, tail=None):
@@ -54,7 +68,7 @@ def failure(cli, kind, _t, _h, x):
     """B1 (ongoing) or B2 (new), then B3."""
     b = "qa3848%sf%s%s" % (cli[1], kind[0], x); s, q, g = b + "sp", b + "qp", b + "gp"; text_ = "Write the report " + s; n = "%s: %s %s, storage failure" % (cli, "B1" if kind == "ongoing" else "B2", kind); repair()
     m.restarted(b + "wp") if kind == "ongoing" else (open_item("Text conversation"), wait(box, 20, "composer"))
-    fill(text_); time.sleep(1); sql(TRIGGER); early(s, tail=q)
+    fill(text_); time.sleep(1); sql(TRIGGER); early_slow(cli, s, q)
     for when in ("failed", "15 s later"):
         time.sleep(0 if when == "failed" else 15); t = snap(b + "-" + when); w, u = places(s); wq, _ = places(q); e = error(t); got = {"error": e, "stopped": w, "tail": wq, "ui": u}
         if CONTROL: info(n + ": main, " + when + (": ERROR SHOWN" if e else ": ERROR HIDDEN"), got); continue
