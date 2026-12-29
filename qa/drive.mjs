@@ -25,6 +25,8 @@ const start = () => { const a = spawn(path.join(root, "pkg", "halv.exe"), [], {
 }); a.on("exit", (c, s) => say("app exit", c, s)); return a; };
 const ps = (c) => { try { return execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8", timeout: 40000 }); } catch (e) { return String(e).slice(0, 400); } };
 const connect = async (n) => { for (let i = 0; i < n; i++) { await sleep(500); const b = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null); if (b) return b; } };
+const policy = () => ps("New-Item -Force -Path 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments' | Out-Null; New-ItemProperty -Force -Path 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments' -Name '*' -Value '--remote-debugging-port=9222' | Out-Null");
+policy();
 let app = start();
 let browser = await connect(50);
 if (!browser) {
@@ -38,7 +40,7 @@ if (!browser) {
 }
 if (!browser) { say("no debugging port with the policy"); app.kill(); process.exit(2); }
 let page;
-for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url())); if (!page) await sleep(500); }
+for (let i = 0; i < 60 && !page; i++) { page = browser.contexts()[0]?.pages().find((p) => /tauri|localhost/.test(p.url()) && !p.url().includes("tray")); if (!page) await sleep(500); }
 say("page", page.url());
 let n = 0;
 const shot = async (label) => { try { await page.screenshot({ path: path.join(out, `${String(++n).padStart(2, "0")}-${label}.png`), timeout: 10000 }); } catch (e) { say("shot failed", label, String(e).slice(0, 120)); } };
