@@ -7429,10 +7429,20 @@ function App() {
   }, [tabsOn, workspaceTabsSnapshot.facts]);
 
   // The visible tab can change without an open: a close, a cascade, the
-  // restore. The composer and the messages then follow it.
+  // restore, a refused activation. The composer and the messages then follow
+  // it.
   useEffect(() => {
     if (!tabsOn || !currentConversationId) return;
-    if (messagesConversationIdRef.current === currentConversationId) return;
+    const composerOwner = composerDraftOwnerRef.current;
+    if (composerOwner !== null && composerOwner !== currentConversationId) {
+      switchComposerDraft(currentConversationId);
+    }
+    if (messagesConversationIdRef.current === currentConversationId) {
+      // The messages of the tab that went away can still load. Drop them.
+      const loading = pendingConversationLoadRef.current;
+      if (loading !== null && loading !== currentConversationId) beginNavigation();
+      return;
+    }
     if (pendingConversationLoadRef.current === currentConversationId) return;
     switchComposerDraft(currentConversationId);
     void loadMessages(currentConversationId, {
