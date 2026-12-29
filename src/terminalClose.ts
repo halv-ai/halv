@@ -187,6 +187,12 @@ export async function closeRunningTerminalSession(
   }
 }
 
+/** The process got the signal, but it was still open at the limit of the stop. */
+export function isTerminalExitTimeout(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /timed out waiting for exit/i.test(message);
+}
+
 function isTerminalSessionNotFound(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   return /terminal session.*was not found/i.test(message);

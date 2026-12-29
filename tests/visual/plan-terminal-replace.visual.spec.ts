@@ -23,6 +23,8 @@ type ProbeWindow = HarnessTerminalRestartWindow & {
   __harnessRestartBlocker?: string;
   __harnessPinnedPermission?: string;
   __harnessTerminalWrites?: { sessionId: string; data: string }[];
+  __harnessCloseTimeout?: { closeMs: number; exit: Promise<void> };
+  __endCli?: () => void;
 };
 
 const AGENTS = [
@@ -43,7 +45,7 @@ async function openPlanTerminal(
   };
   const conversation: ConversationSummary = {
     id: CONVERSATION, title: TITLE, titleSource: "manual", mode: "agent", model: "claude-opus-4-8",
-    agentBackend: backend, workflowMode: "default", approvalPolicyOverride: "full_access",
+    agentBackend: backend, agentMode: true, workflowMode: "default", approvalPolicyOverride: "full_access",
     projectId: 1, projectName: "Halv Desktop", projectRootPath: CWD, projectTrustLevel: "trusted",
     workspaceId: "primary-1", messageCount: 0, draft: "", draftOnly: false, pinned: false,
     createdAt: NOW, updatedAt: NOW,
@@ -185,4 +187,104 @@ test("the annotation waits in the queue when the new terminal does not take it",
 
   await expect(notice(page)).toContainText("The terminal is closed", { timeout: 10_000 });
   await expectAnnotationInQueue(page);
+});
+
+const INIT = "Create or improve the AGENTS.md";
+
+/** Sends the prompt of the init command, so the old terminal stays on screen. */
+async function sendInit(page: Page) {
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox", { name: "Search commands" }).fill("init");
+  await expect(palette.getByRole("option").first()).toContainText("AGENTS.md");
+  await page.keyboard.press("Enter");
+}
+
+/** The palette stays open until the send ends. */
+async function sendInitAndClosePalette(page: Page) {
+  await sendInit(page);
+  await page.getByRole("button", { name: "Close command palette" }).click();
+}
+
+const written = async (page: Page) => (await writes(page)).map(({ data }) => data).join("");
+
+/** Records each pane, Resume button and alert that the conversation shows from now on. */
+async function watchPanes(page: Page) {
+  await tabBody(page, CONVERSATION).evaluate((body) => {
+    const seen = { panes: 0, resume: false, notFound: false };
+    const look = () => {
+      seen.panes = Math.max(seen.panes, body.querySelectorAll(".terminal-pane[data-terminal-session-id]").length);
+      seen.resume ||= [...body.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Resume");
+      seen.notFound ||= /was not found/.test(body.textContent ?? "");
+    };
+    look();
+    new MutationObserver(look).observe(body, { subtree: true, childList: true, characterData: true });
+    Object.assign(window, { __planPanes: seen });
+  });
+  return () => page.evaluate(() => (window as unknown as { __planPanes: unknown }).__planPanes);
+}
+
+/** The stop fails after one second, and the CLI ends only when the test says so. */
+async function holdCli(page: Page) {
+  await page.evaluate(() => {
+    const probe = window as unknown as ProbeWindow;
+    probe.__harnessCloseTimeout = { closeMs: 1_000, exit: new Promise((resolve) => { probe.__endCli = resolve; }) };
+  });
+  return () => page.evaluate(() => (window as unknown as ProbeWindow).__endCli?.());
+}
+
+for (const agent of AGENTS) {
+  test(`a ${agent.agentKind} Plan terminal on screen gives its pane to the new terminal`, async ({ page }) => {
+    await openPlanTerminal(page, agent);
+    await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+    const seen = await watchPanes(page);
+    await sendInit(page);
+
+    await expect.poll(() => written(page), { timeout: 15_000 }).toContain(INIT);
+    const [{ sessionId }] = await writes(page);
+    expect(sessionId).not.toBe(OLD);
+    await expect(pane(page)).toHaveCount(1);
+    await expect(pane(page)).toHaveAttribute("data-terminal-session-id", sessionId);
+    expect(await launches(page)).toHaveLength(1);
+    expect(await seen()).toEqual({ panes: 1, resume: false, notFound: false });
+  });
+}
+
+test("three sends reach the new terminal when the old CLI ends after the limit of the stop", async ({ page }) => {
+  test.setTimeout(60_000);
+  await openPlanTerminal(page, AGENTS[0]);
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  const endCli = await holdCli(page);
+  const seen = await watchPanes(page);
+  await sendInitAndClosePalette(page);
+  await sendAnnotation(page, "Make it blue");
+  await sendInitAndClosePalette(page);
+  // The stop failed before this.
+  await page.waitForTimeout(1_000);
+  expect(await launches(page)).toEqual([]);
+  await endCli();
+
+  await expect.poll(() => written(page), { timeout: 30_000 })
+    .toMatch(new RegExp(`${INIT}[^]*Make it blue[^]*${INIT}`));
+  expect(await launches(page)).toHaveLength(1);
+  await expect(pane(page)).toHaveCount(1);
+  await expect(pane(page)).not.toHaveAttribute("data-terminal-session-id", OLD);
+  expect(await seen()).toEqual({ panes: 1, resume: false, notFound: false });
+});
+
+test("a CLI that does not end shows a notice, keeps the text, and offers Resume when it ends", async ({ page }) => {
+  test.setTimeout(60_000);
+  await openPlanTerminal(page, AGENTS[0]);
+  await expect(pane(page)).toHaveAttribute("data-terminal-session-id", OLD);
+  const endCli = await holdCli(page);
+  await sendInitAndClosePalette(page);
+
+  await expect(notice(page)).toContainText("The old session did not stop in time.", { timeout: 30_000 });
+  const queued = page.getByText("Queued", { exact: true }).locator("+ span");
+  await expect(queued).toHaveCount(1);
+  await expect(queued).toContainText(INIT);
+  expect(await launches(page)).toEqual([]);
+  await expect(pane(page)).toHaveCount(1);
+  await endCli();
+  await expect(pane(page).getByRole("button", { name: "Resume", exact: true })).toBeEnabled({ timeout: 15_000 });
 });

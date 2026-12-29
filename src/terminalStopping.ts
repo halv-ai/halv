@@ -1,5 +1,5 @@
 // Sessions that Halv stops now to replace them in the same pane, as an
-// account restart does. The supervisor drops the PTY at the close, but the
+// account restart or a send to a Plan terminal does. The supervisor drops the PTY at the close, but the
 // pane shows the old session until the new one takes its place, and no exit
 // event comes in between. A resize or an input for such a session only fails
 // with "terminal session `<id>` was not found", so the pane sends none.
