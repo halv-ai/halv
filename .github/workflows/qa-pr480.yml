@@ -1,0 +1,89 @@
+name: QA PR 480 shortcuts
+
+on:
+  push:
+    branches:
+      - qa/pr480-shortcuts
+
+permissions:
+  contents: read
+
+jobs:
+  # The main job is the control: its refusal cases must fail.
+  panel:
+    name: Shortcuts panel (${{ matrix.side }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: pr
+            sha: 1561b33392d1a54151fdbc0d8c0dbe3b3bcf3125
+            port: 4731
+          - side: main
+            sha: bd6c870fd410d24318e0557cb87fb2d449185aee
+            port: 4732
+    env:
+      SHA: ${{ matrix.sha }}
+      APP: ${{ github.workspace }}/app
+      OUT: ${{ github.workspace }}/out
+      BASE: http://127.0.0.1:${{ matrix.port }}
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: script
+          persist-credentials: false
+
+      - name: Checkout the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          path: app
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install dependencies and Chromium
+        working-directory: app
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Run the cases
+        id: cases
+        run: |
+          mkdir -p "$OUT"
+          (cd app && exec node_modules/.bin/vite --host 127.0.0.1 --port ${{ matrix.port }} --strictPort) > "$OUT/vite.log" 2>&1 &
+          for i in $(seq 60); do curl -fs "$BASE/ux-audit.html" > /dev/null && break; sleep 1; done
+          set -o pipefail
+          node script/qa/pr480/drive.mjs ${{ matrix.side }} chromium 2>&1 | tee "$OUT/cases.log"
+
+      - name: Run the shortcuts spec of the repository
+        if: always() && steps.cases.outcome != 'skipped'
+        working-directory: app
+        env:
+          HALV_VISUAL_PORT: 1495
+        run: |
+          set -o pipefail
+          pnpm exec playwright test tests/visual/keyboard-shortcuts.visual.spec.ts --reporter=list 2>&1 | tee "$OUT/spec.log"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-pr480-${{ matrix.side }}
+          path: out/**
