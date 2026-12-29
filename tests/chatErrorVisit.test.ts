@@ -6,6 +6,7 @@ import test from "node:test";
 import { compileFunction } from "node:vm";
 import { withFailedFirst, withMessageAfterFailedFirst } from "../src/heldQueue.ts";
 import { holdForSend } from "../src/sendReceipt.ts";
+import { writeReturnedMessage } from "../src/terminalOpening.ts";
 import type { QueuedMessage } from "../src/types.ts";
 import { legacyNavigation, navigationConversationId } from "../src/appNavigation.ts";
 
@@ -19,6 +20,7 @@ const makeHandlers = (scope: Record<string, unknown>) => {
     "publishChatError", "captureChatError", "flushConversationDraft", "sendMessage",
     "chatSendIsHandoffBlocked", "chatSendIsPending",
     "sendIntoConversationTerminal", "handleCancel", "liveHandoffStopFor", "stopReattachedHandoff",
+    "forgetReturnedMessage",
   ].map((name) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
     assert.notEqual(start, -1, `App defines ${name}`);
@@ -208,6 +210,8 @@ for (const stopBeforeSend of [true, false]) {
       switchComposerDraft: noOp, openConversation: noOp, loadMessages: async () => [],
       loadConversations: noOp, refreshStatus: noOp, refreshSavingsTotals: noOp,
       clearConversationTurnState: () => { turn = null; },
+      writeReturnedMessage, browserStorage: () => null, terminalOpeningRef: { current: {} },
+      draftsByConversationRef: { current: new Map() }, draftAttachmentsByConversationRef: { current: new Map() },
       dispatchNextQueuedMessage: () => { drained = true; },
     });
     const send = handlers.sendMessage("Same handoff text", a.id, {
