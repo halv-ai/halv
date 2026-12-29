@@ -1,4 +1,4 @@
-name: QA of a new terminal on a locked database (Linux app)
+name: QA of a new conversation on a locked database (Linux app)
 
 # Temporary QA workflow. It has read access only, uses no secrets and publishes nothing.
 on:
@@ -29,9 +29,9 @@ jobs:
           - build: main
             sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0
           - build: fix
-            sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0
-          - build: both
-            sha: 41099d3ed6faa45875d479b183200f07feef5924
+            sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c
+          - build: all
+            sha: bd5263502222c0b1de308972b844a3af1c49c499
     steps:
       - name: Restore the built app
         id: app
@@ -119,9 +119,12 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { build: main, control: 1, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
-          - { build: fix, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 7a41a66e4355c7fad718cc90da69d28c0860f3e0 }
-          - { build: both, control: 0, cli: claude, part: terminal, only: "one,two,closed,restored", sha: 41099d3ed6faa45875d479b183200f07feef5924 }
+          - { build: fix, control: 0, cli: claude, part: text, only: "text", sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
+          - { build: fix, control: 0, cli: claude, part: model, only: "model,tab,later", sha: be850f512a0cf54b6ab6671f1672bd9b25b7f26c }
+          - { build: all, control: 0, cli: claude, part: text, only: "text", sha: bd5263502222c0b1de308972b844a3af1c49c499 }
+          - { build: all, control: 0, cli: claude, part: model, only: "model,tab,later", sha: bd5263502222c0b1de308972b844a3af1c49c499 }
+          - { build: main, control: 1, cli: claude, part: text, only: "text", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
+          - { build: main, control: 1, cli: claude, part: model, only: "model,tab,later", sha: 7f610f80e2ee0c66270906da5a1b4e583fb40ee0 }
     steps:
       - name: Restore the built app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,7 +160,7 @@ jobs:
           QA_CONTROL: ${{ matrix.control }}
           QA_CLI: ${{ matrix.cli }}
           QA_ONLY: ${{ matrix.only }}
-          QA_SCRIPT: terminal_open.py
+          QA_SCRIPT: new_draft.py
         run: |
           export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
           mkdir -p "$QA_OUT"
