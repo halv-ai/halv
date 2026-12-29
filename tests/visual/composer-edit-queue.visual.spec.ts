@@ -128,3 +128,53 @@ test("Edit brings back the images of a queued message", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Remove layout.png" })).toBeVisible();
   await expect(edit(page)).toHaveCount(0);
 });
+
+// The composer empties when storage has the queued message. An event that comes
+// before React paints that must not see the text of the queued message again.
+for (const late of ["text and Enter", "Enter"] as const) {
+  test(`Two messages queued quickly stay apart when the ${late} of the second one follows the save`, async ({
+    page,
+  }) => {
+    const turn = await openRunningTurn(page);
+    const save = await page.evaluateHandle(async () => {
+      const path = "/src/ipc.ts";
+      const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+      const write = ipc.storage.setHeldQueue;
+      const state = { started: false, release: () => {} };
+      const gate = new Promise<void>((resolve) => {
+        state.release = resolve;
+      });
+      ipc.storage.setHeldQueue = async (change) => {
+        await write(change);
+        state.started = true;
+        await gate;
+      };
+      return state;
+    });
+    await composer(page).fill("First queued");
+    await composer(page).press("Enter");
+    await expect.poll(() => save.evaluate((state) => state.started)).toBe(true);
+    if (late === "Enter") await composer(page).pressSequentially("Second queued");
+
+    await composer(page).evaluate(async (field: HTMLTextAreaElement, { state, types }) => {
+      state.release();
+      // Microtasks only: the save ends, and React has no task to render in.
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+      if (types) {
+        field.setRangeText("Second queued", field.selectionStart, field.selectionEnd, "end");
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Second queued", inputType: "insertText" }));
+      }
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }, { state: save, types: late === "text and Enter" });
+
+    await expect(edit(page)).toHaveCount(2);
+    await expect(composer(page)).toHaveValue("");
+    await turn.evaluate((state) => state.release());
+    await expect(edit(page)).toHaveCount(0, { timeout: 30_000 });
+    expect(await turn.evaluate((state) => state.texts)).toEqual([
+      "Start a long turn",
+      "First queued",
+      "Second queued",
+    ]);
+  });
+}

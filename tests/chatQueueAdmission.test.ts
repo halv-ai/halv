@@ -121,7 +121,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     applyDraftSaveResult: (_id: string, summary: object) => Object.assign(scope.conversationsRef.current[0], summary),
     activeRewind: () => false, conversationRewindsRef: { current: new Map() },
     references: [], referenceIds: [], referencedText, textWithoutReferences, recordAnalyticsEvent: noOp,
-    messages: [], setDraftState: noOp, setDraftAttachmentsState: noOp,
+    messages: [], setDraftState: (_text: string) => {}, setDraftAttachmentsState: noOp,
+    flushSync: (update: () => void) => update(), renderedDraft: () => scope.draftRef.current,
     draftAttachmentsByConversationRef: { current: new Map() }, draftAttachmentsRef: { current: [] },
     composerDraftOwnerRef: { current: null },
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
@@ -248,7 +249,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     if (queuedAdmission?.durable && delivered !== false) queuedAdmission.accept();
     return delivered;\n  }`).join("\n"))}
     ${database ? `function submitComposer() {
-      const draft = draftRef.current;
+      const draft = renderedDraft();
       ${stripTypeScriptTypes(source("handleSend"))}
       handleSend();
     }` : ""}
@@ -2281,6 +2282,39 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     const fresh = await restartQueue(database);
     assert.equal(fresh.scope.draftRef.current, "and more");
     assert.deepEqual(fresh.queuedRef.current.map((item) => item.text), ["FIRST", "RETRY", "NEXT"]);
+  });
+
+  test("a message sent before React renders again does not include the message that was just queued", async (t) => {
+    const { database, live } = await ordinaryQueue(t, []);
+    // React renders a state change in a later task, unless flushSync asks for it now.
+    let state = "";
+    let rendered = "";
+    const render = () => { rendered = state; };
+    live.scope.setDraftState = (text) => { state = text; };
+    live.scope.flushSync = (update) => { update(); render(); };
+    live.scope.renderedDraft = () => rendered;
+    const app = live.rebuild();
+    const gate = deferred<void>();
+    const write = live.storage.setHeldQueue;
+    live.storage.setHeldQueue = async (change) => {
+      await gate.promise;
+      return write(change);
+    };
+    app.setDraft("NEXT");
+    render();
+    app.submitComposer();
+    await setImmediate();
+    app.setDraft("NEXTLATER");
+    render();
+    app.submitComposer();
+    assert.equal(live.scope.draftRef.current, "NEXTLATER", "Enter during the save keeps the text in the composer");
+    gate.resolve();
+    await setImmediate();
+    app.submitComposer();
+    await setImmediate();
+    assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["NEXT", "LATER"]);
+    assert.deepEqual(savedTexts(database), ["NEXT", "LATER"]);
+    assert.equal(live.scope.draftRef.current, "");
   });
 
   for (const { name, next, left } of [

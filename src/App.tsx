@@ -36,6 +36,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ReactNode, SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
 import { exit } from "@tauri-apps/plugin-process";
@@ -9130,14 +9131,15 @@ function App() {
     }
     if (deletedConversationIdsRef.current.has(id)) return false;
     holdForSend({
-      discard() {
+      // Until React renders, the field still shows the queued text, and the next message would include it.
+      discard: () => flushSync(() => {
         if (transfer.edited) {
           removeSubmittedInput(id, item, transfer.submitted);
         } else if (draftsByConversationRef.current.get(id) === draft) {
           clearComposerDraftLocally(id);
           if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
         }
-      },
+      }),
     }).stored();
     // The last in-flight item can finish while SQLite saves the append.
     if (wasReleasing && !heldQueueStateRef.current.held.has(id) && !heldQueueStateRef.current.releasing.has(id)) {
