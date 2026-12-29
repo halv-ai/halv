@@ -395,10 +395,37 @@ def busy_second():
     time.sleep(10); check(name + ": nothing goes out by itself", len(calls(a, text=N)) == 2 and where(a, N) == [new], len(calls(a, text=N))); check(name + ": A and B do not change", history(a, c.CID) == [OLD] and draft(a, c.CID) == "" and draft(a, B) == "" and len(history(a, B)) == 2, {"A": history(a, c.CID), "B": history(a, B)}); a.kill()
 
 
+# --- Case 3, recovery
+def recover(how, restart):
+    """Text is typed while the first reply is pending, which hides the new conversation. Is there a way back to it?
+    Each way is first only looked at. Then the history of the workspace opens it (before a restart) or the search does (after it)."""
+    name = "6-%s-%s" % (how, "restarted" if restart else "running"); a = refused(name); late = Late(); a.click(RUN); new = sent(a, name)
+    a.until(lambda: where(a, N), 60, "NEXT stored"); time.sleep(.7); a.keys(BOX, KEPT if how == "text" else GONE); time.sleep(1)
+    if how == "deleted": a.keys(BOX, CLEAR); time.sleep(.7)
+    late.fail(); settled(a); go(a); a.shot("after"); say("after", json.dumps(view(a, new)), "drafts", json.dumps(drafts(a)))
+    if restart: a.kill(); start(a); a.shot("reopened")
+    v = view(a, new); w = home_of(a, new)["workspace"]; button = "//*[@role='tree']//*[@data-tree-key='workspace:%s']//button[contains(@class,'project-tree-history-button')]" % w
+    row = "//*[@role='tree']//*[@data-tree-key='%s']" % key(new); search = "//input[@aria-label='Search conversations']"; hit = "//button[@title and contains(@class,'block w-full')][contains(.,'%s')]" % N
+    say("INFO on screen:", json.dumps(v)); say("INFO stored:", json.dumps(roles(a, new)), json.dumps(home_of(a, new)))
+    say("INFO history buttons:", json.dumps(a.js("return [...document.querySelectorAll('.project-tree-history-button')].map(b=>[b.closest('[data-tree-key]').getAttribute('data-tree-key'),b.title])")), "workspace", w)
+    check(name + ": INFO it is in the sidebar list", bool(v["tree"]), v["tree"]); check(name + ": INFO it is in Needs you", any(N in x for x in v["attention"]), v["attention"])
+    has_history = bool(a.find(button)); a.keys(search, N); time.sleep(3); found = bool(a.find(hit)); a.shot("search")
+    check(name + ": INFO the search finds it", found, a.js("return [...document.querySelectorAll('aside button[title]')].map(b=>b.innerText).filter(x=>x.includes('QA439')).slice(0,5)"))
+    if restart and found: a.click(hit); way = "opened by the search"
+    else:
+        a.keys(search, CLEAR); time.sleep(1)
+        if has_history: a.js("document.querySelector('[data-tree-key=\"workspace:'+arguments[0]+'\"] .project-tree-history-button').click()", w); time.sleep(1.5); a.shot("history")
+        check(name + ": INFO the history of its workspace has it", has_history and bool(a.find(row)), {"button": has_history})
+        if a.find(row): a.click(row); way = "opened from the history"
+        else: a.keys(search, N); time.sleep(3); a.click(hit); way = "opened by the search"
+    time.sleep(5); a.shot("opened"); normal_tab(a, name, new, CLAUDE_ERROR, way, None); check(name + ": NEXT is stored once", where(a, N) == [new], where(a, N)); a.kill()
+
+
 PLAN = [("1", worktree), ("1", worktree, None, True), ("1", worktree, "fails"), ("1", own_draft),
         ("2", ordinary, True), ("2", ordinary, False), ("2", held_route), ("2", queued_later),
         ("3", field, "empty"), ("3", field, "image"), ("3", field, "reference"), ("3", field, "deleted"), ("3", field, "text"), ("3", field, "reference", "answers"),
-        ("4", left, False), ("4", left, True), ("5", busy_second)]
+        ("4", left, False), ("4", left, True), ("5", busy_second),
+        ("6", recover, "deleted", False), ("6", recover, "text", False), ("6", recover, "deleted", True), ("6", recover, "text", True)]
 
 if __name__ == "__main__":
     say("blocked hosts", subprocess.run("getent ahosts api.anthropic.com claude.ai api.openai.com chatgpt.com api.halv.ai | sort -u", shell=True, capture_output=True, text=True).stdout.split("\n"))
