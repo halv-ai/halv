@@ -347,6 +347,17 @@ test("the sweep re-runs the recent QA runs and one error does not stop the other
   assert.ok(!log.includes(main.id) && !/[Rr]un [34]\b/.test(log), log);
 });
 
+test("a newer run of another workflow or of another branch does not hide a QA run from the sweep", async t => {
+  // The other run ended too long ago for the sweep, so only the filter reads it.
+  const other = { ...recentQa.run, id: 5, run_number: 9, updated_at: "2026-12-01T00:00:00Z" };
+  for (const change of [{ workflow_id: 5 }, { head_branch: "qa/other" }]) {
+    const { code, posts } = await runScript(t, recentQa, { sweep: [{ ...other, ...change }, recentQa.run] });
+    assert.deepEqual([code, posts], [0, [RERUN_QA]], JSON.stringify(change));
+  }
+  const hidden = await runScript(t, recentQa, { sweep: [other, recentQa.run] });
+  assert.deepEqual([hidden.code, hidden.posts, hidden.log], [0, [], ""]);
+});
+
 test("the sweep does the same work after a Build with any result", async t => {
   for (const conclusion of ["success", "failure", "cancelled"]) {
     const event = { workflow_run: { ...noRunner.run, conclusion } };
