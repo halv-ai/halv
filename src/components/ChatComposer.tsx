@@ -155,6 +155,8 @@ type ChatComposerProps = {
   credentialProfilesLoaded: boolean;
   credentialProfileId: string | null;
   onDraftChange: (draft: string) => void;
+  /** The user deleted the whole draft (true), or wrote again or left the composer (false). */
+  onEmptiedChange: (emptied: boolean) => void;
   /** The texts the arrow keys bring back, read when a key needs them. */
   readPromptHistory: () => PromptHistoryEntry[];
   onAttachmentsChange: (next: SetStateAction<ImageAttachment[]>) => void;
@@ -169,6 +171,8 @@ type ChatComposerProps = {
   onWorkflowModeChange: (mode: WorkflowMode) => Promise<void>;
   onSteer: (text: string, mentions?: string[]) => Promise<void>;
   onEditQueued: (id: string) => void;
+  /** Sends a queue that waits for the user. Without it, only a new message does. */
+  onSendQueue?: () => void;
   onRemoveQueued: (id: string) => void;
   onSend: (mentions?: string[], attachments?: ImageAttachment[]) => void;
   onCancel: () => void;
@@ -345,6 +349,8 @@ function queueNoteLabel(wait: QueueWait | null, t: Translate) {
       return t("The first message did not send. The queue waits until you send again.");
     case "held":
       return t("The queue waits until you send again.");
+    case "terminal":
+      return t("Sends when the agent finishes its turn in the terminal.");
     case null:
       return t("Sends after the current response. Press Esc to stop and continue with the next item.");
   }
@@ -510,6 +516,7 @@ export function ChatComposer({
   credentialProfilesLoaded,
   credentialProfileId,
   onDraftChange,
+  onEmptiedChange,
   onAttachmentsChange,
   onModelChange,
   onEffortChange,
@@ -521,6 +528,7 @@ export function ChatComposer({
   onWorkflowModeChange,
   onSteer,
   onEditQueued,
+  onSendQueue,
   onRemoveQueued,
   onSend,
   onCancel,
@@ -1346,7 +1354,14 @@ export function ChatComposer({
     }
     setPromptRecall(null);
     onDraftChange(event.target.value);
+    onEmptiedChange(event.target.value === "");
     updateCursorFromTextarea(event.target);
+  }
+
+  function handleBlur(event: React.FocusEvent<HTMLFormElement>) {
+    // The field keeps its focus when only the window loses it.
+    const windowBlur = document.activeElement === event.target;
+    if (!windowBlur && !event.currentTarget.contains(event.relatedTarget)) onEmptiedChange(false);
   }
 
   function recallPrompt(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -1881,6 +1896,7 @@ export function ChatComposer({
       aria-label={paneRegion ? t("Message composer") : undefined}
       className="chat-composer"
       data-pane-region={paneRegion ? "composer" : undefined}
+      onBlur={handleBlur}
       onSubmit={handleSubmit}
     >
       {/* The update card moves above this box, and it hides under the
@@ -1962,8 +1978,17 @@ export function ChatComposer({
                 </div>
               ))}
             </div>
-            <div className="px-1 text-meta text-content-muted">
-              {queueNoteLabel(queueWait, t)}
+            <div className="flex items-center gap-2 px-1 text-meta text-content-muted">
+              <span>{queueNoteLabel(queueWait, t)}</span>
+              {onSendQueue && (queueWait === "held" || queueWait === "first-failed") ? (
+                <button
+                  className="shrink-0 rounded-full px-1.5 font-semibold text-accent transition-colors duration-150 hover:bg-surface-panel"
+                  onClick={onSendQueue}
+                  type="button"
+                >
+                  {t("Send queue")}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

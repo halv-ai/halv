@@ -2743,5 +2743,7 @@
   "Failed turns": "失败的轮次",
   "An agent's turn ended with an error.": "代理的轮次因错误而结束。",
   "Halv could not load the phone notifications.": "Halv 无法加载手机通知设置。",
-  "Halv could not save the phone notifications: {error}": "Halv 无法保存手机通知设置：{error}"
+  "Halv could not save the phone notifications: {error}": "Halv 无法保存手机通知设置：{error}",
+  "Sends when the agent finishes its turn in the terminal.": "代理在终端中完成本轮后发送。",
+  "Send queue": "发送队列"
 }

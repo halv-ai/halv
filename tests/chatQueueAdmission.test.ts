@@ -18,6 +18,9 @@ import {
 import { referenceScope } from "../src/draftStash.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
+import type { AgentStatusEntry } from "../src/agentPaneStatus.ts";
+import { createTerminalActivityStore } from "../src/terminalActivityStore.ts";
+import { createTerminalQueue, type TerminalQueuePorts } from "../src/terminalQueue.ts";
 import {
   IDLE_TERMINAL_OPENING, readReturnedMessage, reduceTerminalOpening, terminalAnswered, terminalTookMessage, TerminalAttachTimeout, writeReturnedMessage,
   type TerminalOpeningEvent, type TerminalOpeningMap,
@@ -226,7 +229,8 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     probeForGhostty: () => null, connectGateProbe: null, effectivePolicy: () => "read_only",
     composerProject: { id: 1 }, projects: [{ id: 1 }],
     agentKindForBackend: () => "claude", agentSupportsInitialPrompt: () => true, agentLaunchCwd: () => "/fixture",
-    resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp, agentSessionStore: {},
+    resolveTerminalSplitAgentLane: () => Promise.resolve({}), updateTerminalOpening: noOp,
+    agentSessionStore: { getSnapshot: (): { entries: object[]; laneOptions: object[] } => ({ entries: [], laneOptions: [] }) },
     terminalOpeningWatchesRef: { current: new Map() }, terminalOpeningRef: { current: { a: { phase: "opening" } } },
     terminalAnswered, terminalTookMessage, TerminalAttachTimeout, readReturnedMessage, writeReturnedMessage, showProTerminalSurface: false,
     setTerminalFocusSessionId: noOp, guidedTerminalTrackingArmedRef: { current: false },
@@ -236,14 +240,20 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       return delivery.result;
     },
   };
+  const terminalQueuePortsRef: { current: TerminalQueuePorts | null } = { current: null };
+  Object.assign(scope, {
+    terminalQueuePortsRef, terminalQueue: createTerminalQueue(() => terminalQueuePortsRef.current!, 100),
+    terminalActivityStore: createTerminalActivityStore(),
+  });
   const buildHandlers = compileFunction(`${stripTypeScriptTypes([
     "draftWithReturnedMessage", "releaseReturnedDraft",
     ...(database ? ["trackDraftSave", "persistConversationDraft", "scheduleConversationDraftSave",
       "flushConversationDraft", "clearComposerDraftLocally", "restoreComposerDraftLocally", "switchComposerDraft",
-      "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice", "handleQueueMessage", "makeQueuedMessage"] : []),
-    "saveDraftAfterMessage", "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
+      "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice"] : []),
+    "handleQueueMessage", "makeQueuedMessage", "saveDraftAfterMessage", "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "acceptStoredMessage", "keepRefusedRetry", "handleRunInNewWorktree",
+    "liveTerminalEntry", "terminalQueuePorts", "queueWaitsForTerminal", "handleSendHeldQueue",
     "sendIntoConversationTerminal", "watchTerminalOpening", "followTerminalOpening", "terminalAttachWithin", "deliverTextToTerminal",
     "keepReturnedMessage", "forgetReturnedMessage", "restoreReturnedMessages",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
@@ -256,8 +266,10 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { saveDraftAfterMessage, handleRunInNewWorktree, ${database ? "submitComposer, handleQueueMessage, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    terminalQueuePortsRef.current = terminalQueuePorts();
+    return { handleSendHeldQueue, handleQueueMessage, saveDraftAfterMessage, handleRunInNewWorktree, ${database ? "submitComposer, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, restoreReturnedMessages, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope)) as (...args: unknown[]) => {
+    handleSendHeldQueue: () => void;
     submitComposer: () => void;
     saveDraftAfterMessage: (id: string) => void;
     handleQueueMessage: (text: string, mentions: string[], attachments: [], id: string, waitForDelivery: boolean) => Promise<unknown>;
@@ -3620,4 +3632,283 @@ test("a refused retry in a new worktree gives back its own text, not the text ty
   await flush();
   assert.deepEqual(restored, [["a", "FIRST"], [null, "FIRST"]]);
   assert.equal(drafts.get("a"), "NEWER");
+});
+
+/** M1 and M2 wait in the queue of a conversation whose messages go to an agent terminal. */
+function terminalQueue(t: test.TestContext, terminal: "new" | "live", texts = ["M1", "M2"], graceMs = 100) {
+  const table = sendTable(t, { name: "", messageCount: 2, terminal, returnsTo: "queue", items: () => ordinary(...texts), start: () => {} }, "none");
+  const { scope } = table.app;
+  const panes = createTerminalActivityStore();
+  const { terminalQueuePortsRef } = scope as unknown as { terminalQueuePortsRef: { current: TerminalQueuePorts | null } };
+  const queue = createTerminalQueue(() => terminalQueuePortsRef.current!, graceMs);
+  Object.assign(scope, { terminalActivityStore: panes, terminalQueue: queue });
+  let live = terminal === "live";
+  const entry = { session: { id: "session", conversationId: "a", mode: "terminal_embedded", status: "running" } };
+  Object.assign(scope.agentSessionStore, {
+    getSnapshot: () => ({ entries: live ? [entry] : [], laneOptions: [] }),
+  });
+  const handlers = table.app.rebuild();
+  t.after(panes.subscribePanes(queue.paneChanged));
+  const prompts: string[] = [];
+  const { create } = scope.agentSessionStore as unknown as { create: (input: object) => Promise<{ id: string }> };
+  Object.assign(scope.agentSessionStore, {
+    create: async (input: { initialPrompt: string }) => {
+      prompts.push(input.initialPrompt);
+      const session = prompts.length > 1 ? { id: "session" } : await create(input);
+      live = true;
+      return session;
+    },
+  });
+  const report = (status: AgentStatusEntry["status"], turnSeq: number, source: AgentStatusEntry["source"] = "hook") =>
+    panes.noteAgentStatus({ sessionId: "session", status, turnSeq, source, updatedAt: turnSeq, unread: false, waitSeq: 0 });
+  const sent = () => [...prompts, ...table.written.filter((data) => data !== "\r")];
+  const held = () => table.app.heldQueues.has("a");
+  const quiet = async () => { await delay(1_200); await table.flush(); };
+  const release = async () => {
+    handlers.setQueueHeld("a", true);
+    await table.flush();
+    handlers.handleSendHeldQueue();
+    await table.flush();
+    table.spawn.resolve({ id: "session" });
+    table.attach.resolve(table.attached);
+  };
+  return { ...table, handlers, panes, report, sent, held, quiet, release };
+}
+
+for (const terminal of ["new", "live"] as const) {
+  test(`queued messages go to a ${terminal} terminal in order, each one after the turn before it`, async (t) => {
+    const { release, report, sent, held, quiet, settle, queued, saved } = terminalQueue(t, terminal, ["M1", "M2", "M3"]);
+    if (terminal === "live") report("done", 4);
+    const turn = terminal === "live" ? 5 : 1;
+    await release();
+    await settle(() => !queued().includes("M1"));
+    report("working", turn);
+    await quiet();
+    assert.deepEqual(sent(), ["M1"], "the agent still works on M1");
+    assert.deepEqual(await saved(), ["M2", "M3"], "a restart keeps the messages");
+    report("needsApproval", turn);
+    await quiet();
+    assert.deepEqual(sent(), ["M1"]);
+    report("done", turn);
+    await settle(() => !queued().includes("M2"));
+    assert.deepEqual(sent(), ["M1", "M2"]);
+    report("working", turn + 1);
+    report("done", turn + 1);
+    await settle(() => !queued().includes("M3"));
+    report("working", turn + 2);
+    report("done", turn + 2);
+    await quiet();
+    assert.deepEqual(sent(), ["M1", "M2", "M3"]);
+    assert.equal(held(), false);
+  });
+
+  test(`the queue of a ${terminal} terminal without a turn signal waits in view, and the user sends it`, async (t) => {
+    const { release, report, sent, held, quiet, settle, queued, handlers } = terminalQueue(t, terminal);
+    await release();
+    await settle(() => !queued().includes("M1"));
+    report("done", 1, "title");
+    await settle(held);
+    await quiet();
+    assert.deepEqual([held(), sent(), queued()], [true, ["M1"], ["M2"]]);
+    handlers.handleSendHeldQueue();
+    await settle(() => queued().length === 0);
+    await quiet();
+    assert.deepEqual(sent(), ["M1", "M2"]);
+  });
+}
+
+test("a turn that ends before its message leaves the queue sends the next one", async (t) => {
+  const { release, report, sent, settle, queued, attach, attached, app } = terminalQueue(t, "live", ["M1", "M2"], 60_000);
+  const terminal = app.scope.ipc as unknown as { terminal: { write: (input: { data: string }) => Promise<void> } };
+  const { write } = terminal.terminal;
+  terminal.terminal.write = async (input) => {
+    await write(input);
+    if (input.data === "\r" && sent().length === 1) { report("working", 1); report("done", 1); }
+  };
+  attach.resolve(attached);
+  await release();
+  await settle(() => queued().length === 0);
+  assert.deepEqual(sent(), ["M1", "M2"]);
+  // The end of the last turn stops the grace time of this test.
+  report("working", 2);
+  report("done", 2);
+});
+
+test("a new message goes behind a queue that waits for the terminal", async (t) => {
+  const { report, sent, quiet, settle, queued, handlers, spawn, attach, attached } = terminalQueue(t, "new");
+  // This queue was never held: a response in the chat just ended.
+  handlers.dispatchNextQueuedMessage("a");
+  spawn.resolve({ id: "session" });
+  attach.resolve(attached);
+  await settle(() => !queued().includes("M1"));
+  report("working", 1);
+  void handlers.handleQueueMessage("M3", [], [], "a", false);
+  await quiet();
+  assert.deepEqual([sent(), queued()], [["M1"], ["M2", "M3"]]);
+  report("done", 1);
+  await settle(() => !queued().includes("M2"));
+  report("working", 2);
+  report("done", 2);
+  await settle(() => queued().length === 0);
+  assert.deepEqual(sent(), ["M1", "M2", "M3"]);
+});
+
+test("a new message goes first when the queue stopped in the terminal, as in the chat", async (t) => {
+  const { release, report, sent, held, settle, queued, handlers } = terminalQueue(t, "new");
+  await release();
+  await settle(() => !queued().includes("M1"));
+  report("working", 1);
+  report("failed", 1);
+  await settle(held);
+  void handlers.handleQueueMessage("M3", [], [], "a", false);
+  await settle(() => sent().length === 2);
+  report("working", 2);
+  report("done", 2);
+  await settle(() => queued().length === 0);
+  assert.deepEqual([held(), sent()], [false, ["M1", "M3", "M2"]]);
+});
+
+for (const end of ["failed", "interrupted", "typing", "exited"] as const) {
+  test(`the queue waits in view when the turn ends with the agent ${end}`, async (t) => {
+    const { release, report, sent, held, quiet, settle, queued, panes } = terminalQueue(t, "new");
+    await release();
+    await settle(() => !queued().includes("M1"));
+    report("working", 1);
+    await quiet();
+    assert.equal(held(), false);
+    if (end === "typing") panes.promptSubmissionForSession("session").noteInput("my own text");
+    report(end === "typing" ? "done" : end, 1);
+    await quiet();
+    assert.deepEqual([held(), sent(), queued()], [true, ["M1"], ["M2"]]);
+  });
+}
+
+for (const reason of ["Stop", "an interrupted turn", "a refused send"] as const) {
+  test(`a queue held by ${reason} stays held after a later turn in the same terminal`, async (t) => {
+    const refused = reason === "a refused send";
+    const { release, report, sent, held, quiet, settle, queued, handlers, drafts, attach, attached, app } =
+      terminalQueue(t, "live", refused ? [] : ["M1", "M2"]);
+    if (refused) {
+      drafts.set("a", "M2");
+      void handlers.sendMessage("M2", "a", { clearComposerDraft: true });
+      await quiet();
+      drafts.set("a", "NEWER");
+      attach.resolve({ ...attached, session: { status: "exited" } });
+      await settle(held);
+      Object.assign(app.scope.ipc, { terminal: {
+        ...(app.scope.ipc as unknown as { terminal: object }).terminal, attach: () => Promise.resolve(attached),
+      } });
+    } else {
+      await release();
+      await settle(() => !queued().includes("M1"));
+      report("working", 1);
+      if (reason === "Stop") handlers.setQueueHeld("a", true);
+      report(reason === "Stop" ? "done" : "interrupted", 1);
+      await settle(held);
+    }
+    const before = sent();
+    report("working", 2);
+    await quiet();
+    report("done", 2);
+    // The end of a turn in another conversation looks for any message that can go out.
+    handlers.dispatchNextQueuedMessage("b");
+    await quiet();
+    assert.deepEqual([held(), sent(), queued()], [true, before, ["M2"]]);
+    handlers.handleSendHeldQueue();
+    await settle(() => queued().length === 0);
+    report("working", 3);
+    report("done", 3);
+    await quiet();
+    assert.deepEqual([held(), sent()], [false, [...before, "M2"]]);
+  });
+}
+
+for (const end of ["done", "failed"] as const) {
+  for (const alone of [false, true]) {
+    test(`a turn that is ${end} while the queue saves ${alone ? "its only message" : "one more message"} ${end === "done" ? "sends the queue" : "holds the queue"}`, async (t) => {
+      const { release, report, sent, held, quiet, settle, queued, handlers, app, spawn, attach, attached } = terminalQueue(t, "new");
+      if (alone) {
+        // This queue was never held: a response in the chat just ended.
+        handlers.dispatchNextQueuedMessage("a");
+        spawn.resolve({ id: "session" });
+        attach.resolve(attached);
+      } else {
+        await release();
+      }
+      await settle(() => !queued().includes("M1"));
+      report("working", 1);
+      await quiet();
+      const transfer = deferred<void>();
+      const { setHeldQueue } = app.storage;
+      app.storage.setHeldQueue = async (change) => {
+        app.storage.setHeldQueue = setHeldQueue;
+        await transfer.promise;
+        await setHeldQueue(change);
+      };
+      void handlers.handleQueueMessage("M3", [], [], "a", false);
+      await quiet();
+      if (alone) handlers.handleRemoveQueued("M2");
+      const rest = alone ? ["M3"] : ["M2", "M3"];
+      report(end, 1);
+      await quiet();
+      assert.deepEqual([sent(), queued()], [["M1"], rest.slice(0, -1)], "the save did not end");
+      transfer.resolve();
+      if (end === "failed") {
+        await quiet();
+        handlers.dispatchNextQueuedMessage("b");
+        await quiet();
+        assert.deepEqual([held(), sent(), queued()], [true, ["M1"], rest]);
+        handlers.handleSendHeldQueue();
+      }
+      for (const [index, text] of rest.entries()) {
+        await settle(() => !queued().includes(text));
+        report("working", index + 2);
+        report("done", index + 2);
+      }
+      await quiet();
+      assert.deepEqual([held(), sent(), queued()], [false, ["M1", ...rest], []]);
+    });
+  }
+}
+
+test("neither Escape nor another conversation sends a message while the agent works", async (t) => {
+  const { release, report, sent, held, quiet, settle, queued, handlers } = terminalQueue(t, "new");
+  await release();
+  await settle(() => !queued().includes("M1"));
+  handlers.dispatchNextQueuedMessage("a");
+  await quiet();
+  assert.deepEqual(sent(), ["M1"], "the turn did not start yet");
+  assert.equal(held(), true);
+  report("working", 1);
+  handlers.handleSendHeldQueue();
+  handlers.dispatchNextQueuedMessage("b");
+  await quiet();
+  assert.deepEqual(sent(), ["M1"]);
+  report("done", 1);
+  await settle(() => queued().length === 0);
+  assert.deepEqual(sent(), ["M1", "M2"], "the explicit send goes out when the turn ends");
+});
+
+test("the queue of a refused send goes out in order after the user sends new text", async (t) => {
+  const { report, sent, held, quiet, settle, queued, handlers, drafts, spawn, attach, attached, copies } =
+    terminalQueue(t, "new", []);
+  drafts.set("a", "MESSAGE");
+  void handlers.sendMessage("MESSAGE", "a", { clearComposerDraft: true });
+  await quiet();
+  drafts.set("a", "NEWER");
+  spawn.reject(new Error("no terminal"));
+  await settle(() => copies().length > 0);
+  assert.deepEqual([held(), queued()], [true, ["MESSAGE"]]);
+  attach.resolve(attached);
+  void handlers.sendMessage("NEWER", "a", { clearComposerDraft: true });
+  await settle(() => !queued().includes("MESSAGE"));
+  report("working", 1);
+  await quiet();
+  assert.deepEqual([sent(), queued()], [["MESSAGE", "MESSAGE"], ["NEWER"]], "the first start got nothing");
+  report("done", 1);
+  await settle(() => queued().length === 0);
+  report("working", 2);
+  report("done", 2);
+  await quiet();
+  assert.deepEqual(sent(), ["MESSAGE", "MESSAGE", "NEWER"]);
 });

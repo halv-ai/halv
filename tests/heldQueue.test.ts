@@ -85,3 +85,11 @@ test("the queue note gives the unconfirmed route as the reason, but not during a
     assert.equal(queueWaitReason({ ...wait, running: true }), held ? "held" : null);
   }
 });
+
+test("the queue note gives the turn in the terminal as the reason while the queue is not held", () => {
+  const wait = { firstMessageSent: true, held: false, routeHeld: false, running: false, terminal: true };
+  assert.equal(queueWaitReason(wait), "terminal");
+  assert.equal(queueWaitReason({ ...wait, held: true }), "held");
+  assert.equal(queueWaitReason({ ...wait, routeHeld: true }), "route");
+  assert.equal(queueWaitReason({ ...wait, running: true }), null);
+});

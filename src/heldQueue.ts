@@ -121,16 +121,18 @@ export function setConversationHeld(
 }
 
 /** Why the queue below the composer does not move. */
-export type QueueWait = "first-failed" | "held" | "route";
+export type QueueWait = "first-failed" | "held" | "route" | "terminal";
 
-export function queueWaitReason({ firstMessageSent, held, routeHeld, running }: {
+export function queueWaitReason({ firstMessageSent, held, routeHeld, running, terminal = false }: {
   firstMessageSent: boolean;
   held: boolean;
   routeHeld: boolean;
   running: boolean;
+  /** The conversation is open in an agent terminal. */
+  terminal?: boolean;
 }): QueueWait | null {
   if (routeHeld && !running) return "route";
-  if (!held) return null;
+  if (!held) return terminal && !running ? "terminal" : null;
   // A held queue can also wait after the first message is in the history.
   return firstMessageSent || running ? "held" : "first-failed";
 }

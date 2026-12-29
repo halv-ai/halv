@@ -2743,5 +2743,7 @@
   "Failed turns": "Turni non riusciti",
   "An agent's turn ended with an error.": "Il turno di un agente è terminato con un errore.",
   "Halv could not load the phone notifications.": "Halv non è riuscito a caricare le notifiche del telefono.",
-  "Halv could not save the phone notifications: {error}": "Halv non è riuscito a salvare le notifiche del telefono: {error}"
+  "Halv could not save the phone notifications: {error}": "Halv non è riuscito a salvare le notifiche del telefono: {error}",
+  "Sends when the agent finishes its turn in the terminal.": "Viene inviato quando l'agente termina il suo turno nel terminale.",
+  "Send queue": "Invia coda"
 }

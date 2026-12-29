@@ -531,6 +531,7 @@ import {
   withMessageAfterFailedFirst,
 } from "./heldQueue";
 import { holdForSend, takeBackFailure } from "./sendReceipt";
+import { createTerminalQueue, type TerminalQueuePorts } from "./terminalQueue";
 import {
   browserDraftStashStorage, draftStashScope, movedReferences, referenceScope, writeDraftStash,
 } from "./draftStash";
@@ -1736,6 +1737,10 @@ function App() {
   const [draftAttachments, setDraftAttachmentsState] = useState<
     ImageAttachment[]
   >([]);
+  // The conversations whose draft the user wrote since the app started.
+  const [editedDraftIds, setEditedDraftIds] = useState<ReadonlySet<string>>(() => new Set());
+  // The user deleted this draft and is still in its field.
+  const [emptiedDraftId, setEmptiedDraftId] = useState<string | null>(null);
   const [composerMentionSeed, setComposerMentionSeed] = useState<{
     signal: number;
     mentions: string[];
@@ -1846,6 +1851,9 @@ function App() {
       queuedAdmission?: QueuedAdmission,
     ) => Promise<boolean | undefined>
   >(() => Promise.resolve(undefined));
+  const terminalQueuePortsRef = useRef<TerminalQueuePorts | null>(null);
+  const [terminalQueue] = useState(() => createTerminalQueue(() => terminalQueuePortsRef.current!));
+  useEffect(() => terminalActivityStore.subscribePanes(terminalQueue.paneChanged), [terminalQueue]);
   const startNewConversationForProjectRef = useRef<
     (projectId: number | null) => void
   >(() => undefined);
@@ -6122,12 +6130,16 @@ function App() {
       ),
     [currentConversationId, queuedMessages],
   );
+  if (emptiedDraftId !== null && emptiedDraftId !== currentConversationId) setEmptiedDraftId(null);
   // A message that its terminal did not take waits in the composer or in the
-  // held queue. Both must stay in view under the ended terminal.
+  // queue. Both must stay in view under the terminal, as does a draft that the
+  // user writes there.
   const unsentUnderTerminal = !shellTabVisible && currentConversationId !== null &&
     (terminalLeftMessage(terminalOpeningByConversation[currentConversationId]) ||
-      (heldQueueConversationIds.has(currentConversationId) &&
-        queuedMessages.some((item) => item.conversationId === currentConversationId)));
+      queuedMessages.some((item) => item.conversationId === currentConversationId) ||
+      (editedDraftIds.has(currentConversationId) &&
+        (draft !== "" || draftAttachments.length > 0 || references.length > 0 ||
+          emptiedDraftId === currentConversationId)));
   const turnDiffs = currentConversationId
     ? (turnDiffsByConversation[currentConversationId] ?? [])
     : [];
@@ -8344,6 +8356,27 @@ function App() {
     }, 2400);
   }
 
+  function liveTerminalEntry(conversationId: string | null) {
+    if (!conversationId) return null;
+    return agentSessionStore.getSnapshot().entries.find(({ session }) =>
+      session.conversationId === conversationId && session.mode === "terminal_embedded" &&
+      ["starting", "running", "waiting_input"].includes(session.status)) ?? null;
+  }
+
+  function terminalQueuePorts(): TerminalQueuePorts {
+    return {
+      status: (sessionId) => terminalActivityStore.getSnapshot().agentStatuses[sessionId],
+      typing: (sessionId) => terminalActivityStore.promptSubmissionForSession(sessionId).hasDraft(),
+      session: (conversationId) => liveTerminalEntry(conversationId)?.session.id ?? null,
+      // A message in transfer from the composer is not in the queue yet.
+      hasQueued: (conversationId) => heldQueueWriter.savingDraft.has(conversationId) ||
+        queuedRef.current.some((item) => item.conversationId === conversationId),
+      sending: (conversationId) => [...queuedAdmissionsRef.current.values()].includes(conversationId),
+      dispatch: dispatchNextQueuedMessage,
+      hold: (conversationId) => setQueueHeld(conversationId, true),
+    };
+  }
+
   // An agent conversation runs its first turn inside the embedded terminal, so the
   // terminal opens at send instead of after the first GUI response. Returns
   // false when the regular pipeline should handle the send.
@@ -8369,16 +8402,7 @@ function App() {
     const agentKind = agentKindForBackend(input.agentBackend);
     if (!agentKind) return "unavailable";
     const snapshot = agentSessionStore.getSnapshot();
-    const liveEntry = input.conversationId
-      ? snapshot.entries.find(
-          (entry) =>
-            entry.session.conversationId === input.conversationId &&
-            entry.session.mode === "terminal_embedded" &&
-            ["starting", "running", "waiting_input"].includes(
-              entry.session.status,
-            ),
-        ) ?? null
-      : null;
+    const liveEntry = liveTerminalEntry(input.conversationId);
     const project =
       projects.find((item) => item.id === input.projectId) ?? null;
     if (!liveEntry && !project) return "unavailable";
@@ -8468,11 +8492,13 @@ function App() {
       signalTerminalPromptSubmitted(sessionId);
       handleTerminalActivityChange(sessionId, "running");
       const target = conversationId;
+      const turnWait = terminalQueue.start(target, sessionId, !liveEntry);
       const delivery = (promptAtSpawn
         ? watchTerminalOpening(sessionId, target, reportChatError)
         : deliverTextToTerminal(sessionId, target, input.text, reportChatError)
       ).then((delivered) => {
         input.onSettled(target, delivered);
+        terminalQueue.settle(target, turnWait, delivered);
         return delivered;
       });
       if (input.waitForDelivery && !await delivery) return "failed";
@@ -8881,7 +8907,8 @@ function App() {
         NEW_THREAD,
       ) === "queue";
     const targetTurnState = conversationTurnState(conversationTarget);
-    const joinsReleasedQueue = !waitForDelivery && queueIsReleasing(conversationTarget);
+    const joinsReleasedQueue = !waitForDelivery &&
+      (queueIsReleasing(conversationTarget) || queueWaitsForTerminal(conversationTarget));
     if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending && !joinsReleasedQueue) {
       return sendMessage(trimmed, conversationTarget, { mentions, attachments, waitForDelivery, referenceIds });
     }
@@ -9063,7 +9090,8 @@ function App() {
       return !waitsForUser && !queuedAdmissionsRef.current.has(item.id) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
         !(target !== null && (heldQueueStateRef.current.held.has(target) || heldQueueWriter.savingDraft.has(target))) &&
-        !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
+        !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target) &&
+        !(target !== null && terminalQueue.blocks(target));
     };
     if (newThreadOnly) {
       return queuedRef.current.find((item) => item.conversationId === NEW_THREAD && eligible(item));
@@ -9154,6 +9182,8 @@ function App() {
       }
       queuedAdmissionsRef.current.delete(queuedMessage.id);
     }
+    // The turn can end before its message leaves the queue.
+    if (targetConversationId) terminalQueue.advance(targetConversationId);
     if (elsewhere) {
       // The user can send to the first conversation while the other one works.
       if (consumed && queueIsReleasing(targetConversationId)) dispatchNextQueuedMessage(targetConversationId);
@@ -9181,11 +9211,25 @@ function App() {
         (heldQueueWriter.savingDraft.has(turnConversationId) || chatRouteIsHeld(turnConversationId))) {
       missedDrainsRef.current.add(turnConversationId);
     }
+    if (turnConversationId !== null) terminalQueue.follow(turnConversationId);
     const refusedTargets = new Set<string | null>();
     const next = findQueuedMessage(turnConversationId, false, refusedTargets);
     if (!next) return false;
     void dispatchQueuedMessage(next, turnConversationId, refusedTargets);
     return true;
+  }
+
+  /** Messages wait behind the turn in the terminal of this conversation. */
+  function queueWaitsForTerminal(conversationId: string | null) {
+    return conversationId !== null && terminalQueue.blocks(conversationId) &&
+      queuedRef.current.some((item) => item.conversationId === conversationId);
+  }
+
+  function handleSendHeldQueue() {
+    const conversationId = currentConversationIdRef.current;
+    if (!conversationId) return;
+    setQueueHeld(conversationId, false);
+    dispatchNextQueuedMessage(conversationId);
   }
 
   /** Takes a queued message out of a composer that changed while the queue was saved. */
@@ -10423,6 +10467,7 @@ function App() {
   }
 
   sendMessageRef.current = sendMessage;
+  terminalQueuePortsRef.current = terminalQueuePorts();
   startNewConversationForProjectRef.current = startNewConversationForProject;
 
   function handleSendTurnReview(conversationId: string, text: string) {
@@ -10517,7 +10562,8 @@ function App() {
     // The funnel counts the first task on any path (native dedupes it).
     void recordAnalyticsEvent("first_task_started");
     // The released messages go first, also before the turn of the first one starts.
-    if (chatSendIsPending(targetConversationId) || queueIsReleasing(targetConversationId)) {
+    if (chatSendIsPending(targetConversationId) || queueIsReleasing(targetConversationId) ||
+        queueWaitsForTerminal(targetConversationId)) {
       void handleQueueMessage(text, mentions, attachments, targetConversationId, false, referenceIds);
     } else {
       void sendMessage(text, targetConversationId, {
@@ -13410,6 +13456,7 @@ function App() {
         held: heldQueueConversationIds.has(currentConversationId),
         routeHeld: readChatRouteHold(browserStorage(), currentConversationId),
         running: composerSendPending,
+        terminal: showProTerminalSurface,
       });
   const composerQueueAvailable = !reattachedHere && !liveHandoffs.has(currentConversationId ?? "");
   const composerSteerAvailable =
@@ -13463,6 +13510,10 @@ function App() {
   const composerRunsInTerminal = currentConversation
     ? conversationUsesAgentSurface(currentConversation)
     : modeForComposerDraft(guidedTaskPhase === "prepared", draftAgentMode) === "agent";
+  function keepDraftInView() {
+    if (currentConversationId === null || !composerRunsInTerminal) return;
+    setEditedDraftIds((ids) => ids.has(currentConversationId) ? ids : new Set(ids).add(currentConversationId));
+  }
   const composerVisibleModels = useMemo(
     () =>
       visibleComposerModels(models, {
@@ -15719,7 +15770,10 @@ function App() {
           stashScope={stashScope}
           conversations={conversations}
           references={references}
-          onReferencesChange={setReferenceIds}
+          onReferencesChange={(ids) => {
+            keepDraftInView();
+            setReferenceIds(ids);
+          }}
           stashSignal={draftStashRequest.signal}
           stashRequestText={draftStashRequest.text}
           stashShortcut={formatShortcut(
@@ -15746,9 +15800,16 @@ function App() {
           onCredentialProfileChange={handleCredentialProfileChange}
           acpModes={acpComposer?.modes ?? null}
           onAcpModeChange={acpComposer ? changeAcpMode : undefined}
-          onDraftChange={setDraft}
+          onDraftChange={(text) => {
+            keepDraftInView();
+            setDraft(text);
+          }}
+          onEmptiedChange={(emptied) => setEmptiedDraftId(emptied ? currentConversationId : null)}
           readPromptHistory={() => promptHistory(messages)}
-          onAttachmentsChange={setDraftAttachments}
+          onAttachmentsChange={(change) => {
+            keepDraftInView();
+            setDraftAttachments(change);
+          }}
           onEffortChange={handleEffortChange}
           onFastModeChange={(enabled) => {
             void handleFastModeChange(enabled, false).catch((error) => {
@@ -15769,6 +15830,7 @@ function App() {
             receipt.stored();
           }}
           onEditQueued={handleEditQueued}
+          onSendQueue={showProTerminalSurface ? handleSendHeldQueue : undefined}
           onRemoveQueued={handleDiscardQueued}
           onRunCommand={handleRunCommand}
           onModeChange={handleChatModeChange}

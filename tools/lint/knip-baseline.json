@@ -69,10 +69,6 @@
     "src/agentPaneStatus.ts": {
       "knip/exports": {
         "heuristicPaneUnread": 1
-      },
-      "knip/types": {
-        "AgentPaneStatus": 1,
-        "AgentStatusSource": 1
       }
     },
     "src/agentSessions.ts": {
