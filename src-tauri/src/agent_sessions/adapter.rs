@@ -495,6 +495,16 @@ impl AdapterState {
         }
     }
 
+    /// Nothing runs in the agent, and it can open its session again.
+    pub(super) fn is_idle_and_resumable(&self) -> bool {
+        self.pending_permissions_empty()
+            && self.active_turn_id().is_none()
+            && match self {
+                Self::Acp(state) => state.is_idle_and_resumable(),
+                Self::Claude(_) | Self::Codex(_) | Self::Google(_) | Self::Kimi(_) => true,
+            }
+    }
+
     pub(super) fn drain_pending_permission_events(&mut self) -> Vec<AgentEvent> {
         let Self::Codex(state) = self else {
             return Vec::new();

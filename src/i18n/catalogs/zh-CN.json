@@ -116,6 +116,7 @@
   "Agents run in real terminals — savings still measured.": "Agents run in real terminals — savings still measured.",
   "Aggregate local records: {conversations} conversations · {messages} messages · {projects} projects · {workspaces} workspaces · {memories} memories": "本地记录汇总：{conversations} 个会话 · {messages} 条消息 · {projects} 个项目 · {workspaces} 个工作区 · {memories} 条记忆",
   "All": "All",
+  "All 32 agent sessions are in use. Wait for a chat to finish its reply, or close an agent terminal, then try again.": "32 个代理会话均在使用中。请等待某个对话完成回复，或关闭一个智能体终端，然后重试。",
   "All commands": "All commands",
   "All features. No savings cap.": "全部功能，无节省上限。",
   "All memories cleared.": "已清除所有记忆。",

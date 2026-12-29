@@ -244,6 +244,7 @@ impl FakeTransport {
         record.ponytail_mode = Some(ponytail_mode);
         record.model = Some(model.to_string());
         record.cli_session_id = None;
+        managed.active_sessions = manager.active_sessions.clone();
         managed.account_pinned = launch.account_id.is_some();
         managed.restricted_billing = launch.restricts_billing();
         managed.claude_token_fingerprint = token;
@@ -774,6 +775,7 @@ mod claude_restart_retry;
 mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
+mod idle_slots;
 mod plan_toggle;
 mod pre_submit_rejection;
 mod retry_keeps_reply;

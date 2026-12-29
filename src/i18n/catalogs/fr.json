@@ -116,6 +116,7 @@
   "Agents run in real terminals — savings still measured.": "Agents run in real terminals — savings still measured.",
   "Aggregate local records: {conversations} conversations · {messages} messages · {projects} projects · {workspaces} workspaces · {memories} memories": "Enregistrements locaux totaux : {conversations} conversations · {messages} messages · {projects} projets · {workspaces} espaces de travail · {memories} mémoires",
   "All": "All",
+  "All 32 agent sessions are in use. Wait for a chat to finish its reply, or close an agent terminal, then try again.": "Les 32 sessions d’agents sont toutes utilisées. Attendez qu’une conversation termine sa réponse ou fermez un terminal d’agent, puis réessayez.",
   "All commands": "All commands",
   "All features. No savings cap.": "Toutes les fonctionnalités. Économies sans plafond.",
   "All memories cleared.": "Mémoires effacées.",

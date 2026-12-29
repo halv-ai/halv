@@ -95,6 +95,7 @@ import {
   requestModelForChatModel,
   visibleComposerModels,
 } from "./claudeComposerModels";
+import { agentErrorText } from "./agentSlots";
 import { agentTerminalAppStore, agentTerminalMode } from "./agentTerminalApp";
 import { newConversationTools, settleNewConversationTools } from "./retiredProMode";
 import {
@@ -1757,10 +1758,11 @@ function App() {
     visit: number;
     message: string | null;
   }>({ visit: 0, message: null });
+  const bannerMessage = chatBannerMessage(chatBanner.message, messages[messages.length - 1]);
   const chatError =
     chatBanner.visit === chatVisitRef.current.visit &&
     chatVisitRef.current.key === visibleChatView
-      ? chatBannerMessage(chatBanner.message, messages[messages.length - 1])
+      ? bannerMessage && agentErrorText(bannerMessage, t)
       : null;
 
   function resetChatVisit(key: string) {
@@ -14814,7 +14816,7 @@ function App() {
               className="mt-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
               role="alert"
             >
-              <span className="min-w-0 flex-1">{tabCloseError}</span>
+              <span className="min-w-0 flex-1">{agentErrorText(tabCloseError, t)}</span>
               <button
                 aria-label={t("Dismiss")}
                 className="shrink-0 rounded px-1 text-danger/80 hover:text-danger"
@@ -15021,7 +15023,7 @@ function App() {
                       (!tabs || terminalHandoffNotice.text.startsWith("Terminal failed to open")) ? (
                         <div className="conversation-terminal-handoff-notice">
                           <span aria-hidden>⚑</span>
-                          {terminalHandoffNotice.text}
+                          {agentErrorText(terminalHandoffNotice.text, t)}
                         </div>
                       ) : null}
                       <div className="terminal-diff-surface terminal-diff-surface-agent">

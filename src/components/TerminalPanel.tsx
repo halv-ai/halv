@@ -25,6 +25,7 @@ import {
   terminalFocusBridge,
 } from "../terminalFocusBridge";
 import { AgentStateGlyph } from "./AgentStateGlyph";
+import { agentErrorText } from "../agentSlots";
 import { ipc, type TerminalOpenArgs } from "../ipc.ts";
 import { isPanelLoginTerminal, resolvePanelLoginIds } from "../signInTerminalOwnership";
 import {
@@ -3812,7 +3813,7 @@ export function TerminalPanel({
         ) : null}
 
         {error ? (
-          <div className="terminal-error" role="alert">{error}</div>
+          <div className="terminal-error" role="alert">{agentErrorText(error, t)}</div>
         ) : null}
 
         {supervisorFallbackMessage !== null ? (

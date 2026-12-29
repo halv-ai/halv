@@ -447,6 +447,14 @@ impl Terminals {
         }
     }
 
+    pub(super) fn any_running(&self) -> bool {
+        let registry = self.registry.lock().unwrap();
+        registry
+            .open
+            .values()
+            .any(|terminal| terminal.stream.output.lock().unwrap().exit.is_none())
+    }
+
     /// Refuses a new terminal when the session is closing or full.
     fn check_room(registry: &Registry) -> Result<(), FsError> {
         if registry.closed {

@@ -116,6 +116,7 @@
   "Agents run in real terminals — savings still measured.": "Agents run in real terminals — savings still measured.",
   "Aggregate local records: {conversations} conversations · {messages} messages · {projects} projects · {workspaces} workspaces · {memories} memories": "ローカルレコードの集計：会話{conversations}件 · メッセージ{messages}件 · プロジェクト{projects}件 · ワークスペース{workspaces}件 · メモリ{memories}件",
   "All": "All",
+  "All 32 agent sessions are in use. Wait for a chat to finish its reply, or close an agent terminal, then try again.": "32 件のエージェントセッションがすべて使用中です。チャットの返信が終わるまで待つか、エージェント端末を閉じてから、もう一度お試しください。",
   "All commands": "All commands",
   "All features. No savings cap.": "すべての機能。節約量の上限なし。",
   "All memories cleared.": "すべてのメモリを消去しました。",
