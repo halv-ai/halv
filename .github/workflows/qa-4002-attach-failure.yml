@@ -1,0 +1,75 @@
+name: QA attach failure
+on:
+  push:
+    branches: ["qa/4002-*"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.os }} ${{ matrix.part }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, part: fixed, rounds: 30 }
+          - { os: windows-2025, part: wait-after-failed-attach, rounds: 3, fails: a_failed_attach_does_not_wait_for_the_end_of_the_command }
+          - { os: windows-2025, part: wait-after-refusal, rounds: 3, fails: a_refused_create_does_not_wait_for_the_end_of_its_command }
+          - { os: ubuntu-22.04, part: fixed, rounds: 30 }
+          - { os: ubuntu-22.04, part: no-group-kill, rounds: 3, fails: a_failed_attach_leaves_no_process }
+          - { os: ubuntu-22.04, part: no-reap, rounds: 3, fails: a_failed_attach_leaves_no_process }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev bubblewrap
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust
+          key: ${{ matrix.os }}
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: |
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+      - name: Remove the part
+        shell: bash
+        run: |
+          python qa/mutate.py "${{ matrix.part }}" || python3 qa/mutate.py "${{ matrix.part }}"
+          git diff
+      - name: Build
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          set -o pipefail
+          cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -1 | tr -d '\r' > ../test-binary
+          test -s ../test-binary
+      - name: Run
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          bin=$(cat ../test-binary)
+          passed=0; named=0; ran=0
+          for i in $(seq ${{ matrix.rounds }}); do
+            timeout 120 "$bin" a_failed_attach a_refused_create > ../one.log 2>&1 && passed=$((passed + 1)) || true
+            grep -q "^running [1-9]" ../one.log && ran=$((ran + 1))
+            if [ -n "${{ matrix.fails }}" ] && grep -q "${{ matrix.fails }} ... FAILED" ../one.log; then named=$((named + 1)); fi
+          done
+          tail -40 ../one.log
+          echo "QA4002 ${{ matrix.os }} ${{ matrix.part }}: ran $ran, passed $passed, named test failed $named, of ${{ matrix.rounds }}"
+          test "$ran" -eq ${{ matrix.rounds }}
+          if [ -n "${{ matrix.fails }}" ]; then test "$named" -eq ${{ matrix.rounds }}; else test "$passed" -eq ${{ matrix.rounds }}; fi
