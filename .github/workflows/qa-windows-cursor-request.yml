@@ -1,0 +1,111 @@
+name: QA Windows cursor request
+on:
+  push:
+    branches: ["qa/windows-cursor-request"]
+permissions:
+  contents: read
+env:
+  APP_REF: c13a0392dbe1e0892cad7815030da098122b16c1
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: app
+        with:
+          path: pkg
+          key: qa-cursor-app-${{ env.APP_REF }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.APP_REF }}
+          clean: false
+          persist-credentials: false
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          prefix-key: v1-rust
+          key: windows-2025
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          node-version: 22
+      - if: steps.app.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APP_REF"
+          node scripts/fetch-rtk.mjs & a=$!
+          node scripts/fetch-crux.mjs & b=$!
+          (pnpm install --frozen-lockfile && pnpm build) & c=$!
+          node scripts/build-supervisor.mjs
+          wait $a; wait $b; wait $c
+          pnpm tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+          ls -la src-tauri/target/debug/*.exe src-tauri/target/debug/*.dll || true
+          mkdir -p pkg; cp src-tauri/target/debug/*.exe pkg/; cp src-tauri/target/debug/*.dll pkg/ 2>/dev/null || true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: pkg
+          key: qa-cursor-app-${{ env.APP_REF }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: app
+          path: pkg
+          retention-days: 7
+  drive:
+    needs: build
+    name: ${{ matrix.os }} ${{ matrix.kind }} ${{ matrix.pane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+        kind: [shell, agent]
+        pane: [now, later]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: qa
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: app
+          path: pkg
+      - name: Prepare
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          set -euo pipefail
+          cmd //c ver
+          printf '\n0.0.0.0 halv.ai\n0.0.0.0 www.halv.ai\n0.0.0.0 api.halv.ai\n0.0.0.0 relay.halv.ai\n' >> /c/Windows/System32/drivers/etc/hosts
+          mkdir -p bin; rustc -O -o bin/claude.exe qa/claude.rs
+          (cd qa && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.66.1)
+          if ! ls -d "/c/Program Files (x86)/Microsoft/EdgeWebView/Application/"*/msedgewebview2.exe; then
+            curl -sSLo wv2.exe 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; ./wv2.exe //silent //install; fi
+      - name: Drive the app
+        shell: bash
+        timeout-minutes: 18
+        run: node qa/drive.mjs ${{ matrix.kind }} ${{ matrix.pane }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: out-${{ matrix.os }}-${{ matrix.kind }}-${{ matrix.pane }}
+          path: out
