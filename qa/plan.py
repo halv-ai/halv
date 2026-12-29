@@ -126,8 +126,9 @@ def google(only):  # one app start for each agent: a hidden split pane keeps its
     a.kill()
 
 
-install(lib.DEFAULT); t = cases.template(); say("TEMPLATE", dict(zip([r[1] for r in t.db("pragma table_info(conversations)")], t.db("select * from conversations")[0]))); serve()
-JOBS = [(chat, "claude"), (chat, "codex"), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google, "Gemini"), (google, "Antigravity")]
-for j in JOBS:
-    if not ONLY or j[0].__name__ in ONLY: run(*j)
-finish(CONTROL)
+if __name__ == "__main__":
+    install(lib.DEFAULT); t = cases.template(); say("TEMPLATE", dict(zip([r[1] for r in t.db("pragma table_info(conversations)")], t.db("select * from conversations")[0]))); serve()
+    JOBS = [(chat, "claude"), (chat, "codex"), (kimi,), (terminal, "claude"), (terminal, "codex"), (queued, "claude"), (queued, "codex"), (queued, "kimi"), (google, "Gemini"), (google, "Antigravity")]
+    for j in JOBS:
+        if not ONLY or j[0].__name__ in ONLY: run(*j)
+    finish(CONTROL)

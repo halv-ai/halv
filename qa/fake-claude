@@ -16,7 +16,14 @@ note("argv=" + json.dumps(a)[:20000])
 if a[:1] == ["--version"]: print("2.1.358 (Claude Code)"); sys.exit(0)
 if a[:2] == ["auth", "status"]: print("Logged in (Halv QA fixture)"); sys.exit(0)
 if a[:2] == ["auth", "login"]: sys.exit(1)
-if "--print" not in a and "-p" not in a: exec(open(os.path.join(HOME, ".qa/tui.py")).read()); tui("claude", a, note)
+def save(sid, m):
+    # The real CLI saves each session here. Halv looks for this file before it resumes one.
+    folder = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), "projects", "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()))
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, sid + ".jsonl"), "a") as f: f.write(json.dumps(dict(m, cwd=os.getcwd(), sessionId=sid)) + "\n")
+if "--print" not in a and "-p" not in a:
+    own = next((a[a.index(k) + 1] for k in ("--resume", "--session-id") if k in a), None)
+    exec(open(os.path.join(HOME, ".qa/tui.py")).read()); tui("claude", a, note, own and (lambda line: save(own, {"type": "user", "message": {"role": "user", "content": line}})))
 if "stream-json" not in a: print("Halv QA fixture"); sys.exit(0)
 sid = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4())
 model = a[a.index("--model") + 1] if "--model" in a else "claude-sonnet-4-5"
@@ -58,11 +65,7 @@ for line in lines(None):
     c = m.get("message", {}).get("content")
     text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
     note("prompt #%d [%s] %s" % (n, sid, json.dumps(text[-1500:])))
-    if "--no-session-persistence" not in a:
-        # The real CLI saves each session here. Halv looks for this file before it resumes one.
-        folder = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), "projects", "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()))
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, sid + ".jsonl"), "a") as f: f.write(json.dumps(dict(m, cwd=os.getcwd(), sessionId=sid)) + "\n")
+    if "--no-session-persistence" not in a: save(sid, m)
     if "--replay-user-messages" in a: out(dict(m, session_id=sid))
     d = float(rd(".fake-claude-delay", "0") or 0)
     interrupted = False
