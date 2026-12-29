@@ -227,8 +227,9 @@ def cleared(h, wait, again=1):
 
 CASES = {
     "1": [(two, "A open"), (two, "B open"), (two, "B open, @Beta added while A goes out")],
-    "2": [(retry,), (retry,), (retry, None, False)],
-    "3": [(retry, "at once to B"), (retry, "new worktree made, then B"), (retry, "message at the CLI, then B")],
+    # A CLI conversation does not take the workspace lease, so a running shell command does not refuse it. SQLite gives the busy answer.
+    "2": [(retry, None, False), (retry, None, False)],
+    "3": [(retry, "at once to B", False), (retry, "new worktree made, then B", False), (retry, "message at the CLI, then B", False)],
     "4": [(queue, "A open"), (queue, "A open with new text and @Gamma"), (queue, "B open"), (queue, "B open during both sends")],
     "5": [(refused, "edit at once"), (refused, "another draft before the edit")],
     "6": [(steer, "A stays open", False), (steer, "draft with @Beta", False), (steer, "draft with @Beta", True), (steer, "answered conversation with @Beta", False), (steer, "answered conversation with @Beta", True), (steer, "new conversation", False), (steer, "new conversation", True)],
