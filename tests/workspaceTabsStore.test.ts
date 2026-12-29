@@ -128,6 +128,16 @@ test("optimistic overlay: an intent shows at once, before Rust answers", async (
   unsubscribe();
 });
 
+test("isSaved is false until Rust stored the tab that already shows", async () => {
+  const { store, fake } = await loadedStore();
+  fake.setManual(true);
+  store.open({ key: ck("a") });
+  assert.deepEqual(keysOf(store), [ck("a")], "the tab shows");
+  assert.equal(store.isSaved(ck("a")), false);
+  await fake.release();
+  assert.equal(store.isSaved(ck("a")), true);
+});
+
 test("one serial queue: requests go one at a time, in intent order", async () => {
   const { store, fake } = await loadedStore();
   fake.setManual(true);
@@ -238,6 +248,7 @@ test("the store exports intents only, and only allowlisted UI handlers call open
     "close",
     "cycle",
     "getSnapshot",
+    "isSaved",
     "move",
     "open",
     "refresh",
