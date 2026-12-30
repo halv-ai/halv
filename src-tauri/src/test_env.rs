@@ -82,18 +82,28 @@ pub(crate) fn home_directory() -> PathBuf {
 /// the app.
 pub(crate) fn app_data_directory() -> PathBuf {
     let directory = home_directory().join(".local/share/ai.halv.app");
-    if let Err(error) = std::fs::create_dir_all(&directory) {
-        // A test can close a folder above it. The error is `AlreadyExists` when
-        // the folder closes before the check of the entry that exists.
+    // A test can close a folder above it, also while another thread opens that
+    // folder again. The next turn then finds the folder open.
+    let mut turns = 0;
+    while let Err(error) = std::fs::create_dir_all(&directory) {
+        if is_in_a_closed_folder(&directory) {
+            break;
+        }
+        turns += 1;
         assert!(
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
-            ),
+            turns < 10,
             "the app data folder of the test should create: {error}"
         );
     }
     directory
+}
+
+fn is_in_a_closed_folder(path: &std::path::Path) -> bool {
+    path.ancestors().any(|entry| {
+        entry
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+    })
 }
 
 struct ThreadDirectory(PathBuf);
@@ -275,6 +285,32 @@ mod tests {
             assert!(here.is_dir());
             assert!(!there.exists(), "the folder goes away with its thread");
         }
+    }
+
+    #[test]
+    fn a_file_in_place_of_the_app_data_folder_fails_the_test() {
+        let directory = app_data_directory();
+        std::fs::remove_dir_all(&directory).unwrap();
+        std::fs::write(&directory, "not a folder").unwrap();
+        let result = std::panic::catch_unwind(app_data_directory);
+        std::fs::remove_file(&directory).unwrap();
+        assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_folder_above_the_app_data_folder_does_not_fail_the_test() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = app_data_directory();
+        let closed = home_directory().join(".local");
+        let set_mode = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o000);
+        let result = std::panic::catch_unwind(app_data_directory);
+        set_mode(0o700);
+        assert_eq!(result.ok(), Some(directory));
     }
 
     /// Fails on Linux when `write_executable` writes in this process.

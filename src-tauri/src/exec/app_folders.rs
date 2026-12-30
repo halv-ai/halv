@@ -115,7 +115,9 @@ fn route_to(path: &Path) -> io::Result<Route> {
 }
 
 /// Windows has no sandbox, and some of its file systems do not give the real
-/// name of an entry, so no error there is a reason to refuse a patch.
+/// name of an entry, so there each error of a lookup counts as a missing entry.
+/// A link that Halv cannot read and a route with too many links do not use this
+/// check, so they can refuse a patch also on Windows.
 fn is_missing(error: &io::Error) -> bool {
     cfg!(windows)
         || matches!(
@@ -126,10 +128,17 @@ fn is_missing(error: &io::Error) -> bool {
 
 fn cannot_examine(entry: &Path, error: &io::Error) -> io::Error {
     let advice = match entry.parent() {
-        Some(folder) if error.kind() == io::ErrorKind::PermissionDenied => format!(
-            "; give your user access to `{}` again (chmod u+x)",
-            folder.display()
-        ),
+        Some(folder) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let name = folder.display();
+            if is_of_another_user(folder) {
+                format!(
+                    "; `{name}` belongs to another user, so ask that user or an \
+                     administrator to give your user access to it"
+                )
+            } else {
+                format!("; give your user access to `{name}` again (chmod u+x)")
+            }
+        }
         _ => String::new(),
     };
     io::Error::new(
@@ -139,6 +148,28 @@ fn cannot_examine(entry: &Path, error: &io::Error) -> io::Error {
             entry.display()
         ),
     )
+}
+
+/// Only the owner of a folder and an administrator can change its permissions.
+#[cfg(unix)]
+fn is_of_another_user(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    folder
+        .metadata()
+        .is_ok_and(|metadata| metadata.uid() != super::current_user_id())
+}
+
+#[cfg(not(unix))]
+fn is_of_another_user(_folder: &Path) -> bool {
+    false
+}
+
+/// Replaces `error`, which came from the use of `path`, when a folder on the
+/// route to `path` is closed. The new error gives the name of that folder.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) fn with_closed_folder(path: &Path, error: io::Error) -> io::Error {
+    route_to(path).err().unwrap_or(error)
 }
 
 fn names_from_last(path: &Path) -> Vec<OsString> {
@@ -270,4 +301,30 @@ fn contains_by_any_name(folder: &Path, path: &Path) -> bool {
             path.ancestors()
                 .any(|ancestor| file_identity(ancestor) == Some(folder))
         })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn the_advice_for_a_closed_folder_is_for_its_owner() {
+        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+        let own = crate::test_env::thread_directory();
+        let error = cannot_examine(&own.join("entry"), &refused).to_string();
+        assert!(
+            error.contains(&format!("`{}` again (chmod u+x)", own.display())),
+            "{error}"
+        );
+
+        let root = Path::new("/");
+        if root.metadata().unwrap().uid() == own.metadata().unwrap().uid() {
+            eprintln!("the user of the test owns `/`; skipped");
+            return;
+        }
+        let error = cannot_examine(&root.join("entry"), &refused).to_string();
+        assert!(error.contains("`/` belongs to another user"), "{error}");
+        assert!(!error.contains("chmod"), "{error}");
+    }
 }
