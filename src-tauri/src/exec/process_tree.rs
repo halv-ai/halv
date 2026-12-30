@@ -683,7 +683,7 @@ mod tests {
         let roots = super::super::WorkspaceRoots::for_cwd(&directory);
         let policy = format!(
             "{}\n{}",
-            super::super::workspace_write_seatbelt_policy(&roots),
+            super::super::workspace_write_seatbelt_policy(&roots).unwrap(),
             tag.seatbelt_rule()
         );
         // The first child detaches, forks the daemon, and exits at once.

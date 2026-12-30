@@ -82,7 +82,17 @@ pub(crate) fn home_directory() -> PathBuf {
 /// the app.
 pub(crate) fn app_data_directory() -> PathBuf {
     let directory = home_directory().join(".local/share/ai.halv.app");
-    std::fs::create_dir_all(&directory).expect("the app data folder of the test should create");
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        // A test can close a folder above it. The error is `AlreadyExists` when
+        // the folder closes before the check of the entry that exists.
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+            ),
+            "the app data folder of the test should create: {error}"
+        );
+    }
     directory
 }
 

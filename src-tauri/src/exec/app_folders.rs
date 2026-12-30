@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use std::{
     collections::BTreeSet,
     ffi::OsString,
+    io,
     path::{Component, Path, PathBuf},
 };
 
@@ -52,13 +53,13 @@ fn stored_folders() -> Vec<PathBuf> {
 
 /// The real app folders. The runtime folder can be missing. A command must not
 /// create it either.
-fn app_folders() -> Vec<PathBuf> {
+fn app_folders() -> io::Result<Vec<PathBuf>> {
     stored_folders()
         .into_iter()
         .map(|folder| {
             folder
                 .canonicalize()
-                .unwrap_or_else(|_| route_to(&folder).end)
+                .or_else(|_| route_to(&folder).map(|route| route.end))
         })
         .collect()
 }
@@ -77,7 +78,10 @@ struct Route {
     end: PathBuf,
 }
 
-fn route_to(path: &Path) -> Route {
+/// An entry in a closed folder is an error, because it can be a link to the
+/// real app folder. The owner of the closed folder is not important: the app
+/// opens its own files through the same route.
+fn route_to(path: &Path) -> io::Result<Route> {
     let mut route = Route::default();
     let mut pending = names_from_last(path);
     while let Some(name) = pending.pop() {
@@ -86,22 +90,55 @@ fn route_to(path: &Path) -> Route {
             continue;
         }
         let entry = route.end.join(name);
-        match std::fs::read_link(&entry) {
-            Ok(target) if route.links.len() < MAX_LINKS => {
-                pending.extend(names_from_last(&target));
-                route.links.push(entry);
+        let failed = |error| cannot_examine(&entry, &error);
+        let metadata = match entry.symlink_metadata() {
+            Err(error) if is_missing(&error) => None,
+            metadata => Some(metadata.map_err(failed)?),
+        };
+        if metadata.as_ref().is_some_and(|entry| entry.is_symlink()) {
+            if route.links.len() >= MAX_LINKS {
+                return Err(failed(io::Error::other("too many symbolic links")));
             }
-            _ => {
-                route.end = real_name(entry);
-                if route.end.is_dir() {
-                    route.directories.push(route.end.clone());
-                } else {
-                    route.links.push(route.end.clone());
-                }
-            }
+            let target = std::fs::read_link(&entry).map_err(failed)?;
+            pending.extend(names_from_last(&target));
+            route.links.push(entry);
+            continue;
+        }
+        route.end = real_name(&entry).map_err(failed)?;
+        if metadata.is_some_and(|entry| entry.is_dir()) {
+            route.directories.push(route.end.clone());
+        } else {
+            route.links.push(route.end.clone());
         }
     }
-    route
+    Ok(route)
+}
+
+/// Windows has no sandbox, and some of its file systems do not give the real
+/// name of an entry, so no error there is a reason to refuse a patch.
+fn is_missing(error: &io::Error) -> bool {
+    cfg!(windows)
+        || matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+}
+
+fn cannot_examine(entry: &Path, error: &io::Error) -> io::Error {
+    let advice = match entry.parent() {
+        Some(folder) if error.kind() == io::ErrorKind::PermissionDenied => format!(
+            "; give your user access to `{}` again (chmod u+x)",
+            folder.display()
+        ),
+        _ => String::new(),
+    };
+    io::Error::new(
+        error.kind(),
+        format!(
+            "cannot examine `{}` on the path to the app data: {error}{advice}",
+            entry.display()
+        ),
+    )
 }
 
 fn names_from_last(path: &Path) -> Vec<OsString> {
@@ -113,19 +150,22 @@ fn names_from_last(path: &Path) -> Vec<OsString> {
 }
 
 /// The name of an entry on the disk, which can have other letter case.
-fn real_name(entry: PathBuf) -> PathBuf {
-    let real = entry.canonicalize().unwrap_or(entry);
+fn real_name(entry: &Path) -> io::Result<PathBuf> {
+    let real = match entry.canonicalize() {
+        Err(error) if is_missing(&error) => entry.to_path_buf(),
+        real => real?,
+    };
     // macOS also shows `/Users` as `/System/Volumes/Data/Users`. Seatbelt
     // compares the short name.
     if cfg!(target_os = "macos") {
         if let Ok(rest) = real.strip_prefix("/System/Volumes/Data") {
             let short = Path::new("/").join(rest);
             if file_identity(&short).is_some_and(|short| file_identity(&real) == Some(short)) {
-                return short;
+                return Ok(short);
             }
         }
     }
-    real
+    Ok(real)
 }
 
 /// The parts of the routes to the app folders that a write root contains.
@@ -139,24 +179,44 @@ pub(super) struct Exposed {
     /// The symbolic links on the routes, and the entries that do not exist. A
     /// command must not replace or create them.
     pub(super) links: BTreeSet<PathBuf>,
+    /// The mounts that show only a part of an app folder, on Linux. A command
+    /// must not change anything in them.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) parts: BTreeSet<PathBuf>,
 }
 
-pub(super) fn exposed(roots: &[&PathBuf]) -> Exposed {
-    let is_writable = |path: &PathBuf| roots.iter().any(|root| path_is_within(path, root));
-    let mut exposed = Exposed::default();
-    for folder in stored_folders() {
-        let route = route_to(&folder);
-        exposed
-            .directories
-            .extend(route.directories.into_iter().filter(is_writable));
-        exposed
-            .links
-            .extend(route.links.into_iter().filter(is_writable));
-        exposed
-            .folders
-            .extend(Some(route.end).into_iter().filter(is_writable));
+impl Exposed {
+    pub(super) fn inside(self, roots: &[&PathBuf]) -> Self {
+        let inside = |paths: BTreeSet<PathBuf>| {
+            paths
+                .into_iter()
+                .filter(|path| roots.iter().any(|root| path_is_within(path, root)))
+                .collect()
+        };
+        Self {
+            folders: inside(self.folders),
+            directories: inside(self.directories),
+            links: inside(self.links),
+            #[cfg(any(target_os = "linux", test))]
+            parts: inside(self.parts),
+        }
     }
-    exposed
+}
+
+pub(super) fn exposed(roots: &[&PathBuf]) -> io::Result<Exposed> {
+    Ok(on_routes()?.inside(roots))
+}
+
+/// The complete routes to the app folders, also outside the write roots.
+pub(super) fn on_routes() -> io::Result<Exposed> {
+    let mut on_routes = Exposed::default();
+    for folder in stored_folders() {
+        let route = route_to(&folder)?;
+        on_routes.directories.extend(route.directories);
+        on_routes.links.extend(route.links);
+        on_routes.folders.insert(route.end);
+    }
+    Ok(on_routes)
 }
 
 pub(super) fn is_inside(path: &Path, folder: &Path) -> bool {
@@ -165,13 +225,43 @@ pub(super) fn is_inside(path: &Path, folder: &Path) -> bool {
 
 /// True when `path` is in a folder of the app and no write root inside that
 /// folder contains it.
-pub(super) fn refuses_write(path: &Path, roots: &[PathBuf]) -> bool {
-    app_folders().iter().any(|folder| {
-        contains_by_any_name(folder, path)
+pub(super) fn refuses_write(path: &Path, roots: &[PathBuf]) -> io::Result<bool> {
+    Ok(app_folders()?.iter().any(|folder| {
+        (contains_by_any_name(folder, path)
             && !roots
                 .iter()
-                .any(|root| is_inside(root, folder) && path_is_within(path, root))
+                .any(|root| root_is_inside(root, folder) && path_is_within(path, root)))
+            || is_in_a_mounted_part(folder, path, roots)
+    }))
+}
+
+/// On Linux a second mount can show a write root by another name.
+fn root_is_inside(root: &Path, folder: &Path) -> bool {
+    is_inside(root, folder)
+        || (cfg!(target_os = "linux")
+            && file_identity(root) != file_identity(folder)
+            && contains_by_any_name(folder, root))
+}
+
+/// True when a mount shows `path` from a part of `folder`, without the folder
+/// itself. A write root at the mount or below it stays writable.
+#[cfg(target_os = "linux")]
+fn is_in_a_mounted_part(folder: &Path, path: &Path, roots: &[PathBuf]) -> bool {
+    // Without the mounts, the path can be in the folder.
+    let Ok(parts) = super::mount_paths::parts(folder) else {
+        return true;
+    };
+    parts.iter().any(|part| {
+        path_is_within(path, part)
+            && !roots
+                .iter()
+                .any(|root| path_is_within(root, part) && path_is_within(path, root))
     })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_in_a_mounted_part(_folder: &Path, _path: &Path, _roots: &[PathBuf]) -> bool {
+    false
 }
 
 fn contains_by_any_name(folder: &Path, path: &Path) -> bool {
