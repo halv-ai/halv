@@ -48,38 +48,6 @@ jobs:
         if: success() || failure()
         run: pnpm deps && pnpm knip
 
-  rust:
-    name: Rust tests and clippy
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899 # v2.1.0
-        with:
-          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
-          version: v1
-          execute_install_scripts: true
-      - run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - run: node scripts/fetch-rtk.mjs
-      - run: node scripts/fetch-crux.mjs
-      - run: node scripts/build-supervisor.mjs
-      - name: Rust tests
-        working-directory: src-tauri
-        env:
-          HALV_REQUIRE_BWRAP: "1"
-        run: cargo test --locked
-      - name: Clippy
-        if: success() || failure()
-        working-directory: src-tauri
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
-
   browser:
     name: Browser tests (${{ matrix.name }})
     runs-on: ubuntu-22.04
@@ -88,16 +56,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: merged, replace and locked database
+          - name: merged, replace, locked database and steer
             ref: ""
-            specs: tests/visual/plan-terminal-replace tests/visual/locked- --repeat-each 2
+            specs: tests/visual/plan-terminal-replace tests/visual/locked- tests/visual/steer-draft --repeat-each 2
           - name: merged, terminals
             ref: ""
             specs: tests/visual/terminal- tests/visual/shell-tabs tests/visual/login-terminals tests/visual/agent-terminal-app
-          # The same specs without PR 482, to tell a Linux-only failure from a new one.
+          # The same specs without PR 482, to tell an old failure from a new one.
           - name: main, terminals
-            ref: 210effaee91dbfe9e3a25ab04363e2cfd21ecd04
+            ref: e23684c595287d31bb024005b559f0de074008e8
             specs: tests/visual/terminal- tests/visual/shell-tabs tests/visual/login-terminals tests/visual/agent-terminal-app
+          - name: main, steer
+            ref: e23684c595287d31bb024005b559f0de074008e8
+            specs: tests/visual/steer-draft --repeat-each 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
