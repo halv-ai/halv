@@ -35,8 +35,11 @@ pub(super) fn launcher(
 ) -> Result<Command, String> {
     let app_data_dir = app_folders::app_data_directory()
         .ok_or("the app data folder is not known; command not run")?;
-    let covers = socket_covers(&app_data_dir)
-        .map_err(|error| format!("failed to hide the app sockets; command not run: {error}"))?;
+    let covers = socket_covers(&app_data_dir).map_err(|error| {
+        let socket = app_sockets::supervisor(&app_data_dir, false);
+        let error = app_folders::with_closed_folder(&socket, error);
+        format!("failed to hide the app sockets; command not run: {error}")
+    })?;
     let mut launcher = Command::new(BWRAP_PATH);
     launcher.args(bubblewrap_args(
         policy,

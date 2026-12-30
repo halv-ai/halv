@@ -165,6 +165,13 @@ fn is_of_another_user(_folder: &Path) -> bool {
     false
 }
 
+/// Replaces `error`, which came from the use of `path`, when a folder on the
+/// route to `path` is closed. The new error gives the name of that folder.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) fn with_closed_folder(path: &Path, error: io::Error) -> io::Error {
+    route_to(path).err().unwrap_or(error)
+}
+
 fn names_from_last(path: &Path) -> Vec<OsString> {
     path.components()
         .rev()
