@@ -284,6 +284,7 @@ mod tests {
         let roots = WorkspaceRoots::for_cwd(&project);
         // The Seatbelt policy gives write access only to these subpaths.
         let writable_subpaths = crate::exec::workspace_write_seatbelt_policy(&roots)
+            .unwrap()
             .lines()
             .filter_map(|line| {
                 line.strip_prefix("(allow file-write* (subpath \"")?

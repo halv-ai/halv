@@ -173,6 +173,13 @@ Such a mount needs root on the host and a deliberate command.
 It also keeps the old file when the supervisor makes its socket again.
 It finds the mounts when the command starts.
 A mount that the host makes later can show the folder to a command that is still running.
+On the same mounts, the sandbox keeps the app data folder read-only when a write root contains it.
+It also does this for a mount of a part of that folder, such as the installed CLIs.
+It does not find another file system that is mounted inside the app data folder and also in a second place.
+When the search for the mounts fails, the command does not run.
+It also does not run when a folder of the user is closed and hides such a mount, because a command can open the folder again.
+A closed folder of another user does not stop the command.
+A closed folder on the path to the app data stops commands and patches, because it can hold a link to the real folder.
 
 ## Out of scope
 

@@ -232,7 +232,8 @@ impl WorkspaceRoots {
             .iter()
             .any(|root| path_is_within(&real_path, root))
             && !is_protected
-            && !app_folders::refuses_write(&real_path, &real_roots);
+            && !app_folders::refuses_write(&real_path, &real_roots)
+                .map_err(|error| format!("failed to protect the app data folder: {error}"))?;
 
         Ok(ResolvedWritePath {
             absolute_path,
@@ -893,14 +894,14 @@ fn read_only_seatbelt_policy_with_rtk(shared_rtk_state_dir: Option<&Path>) -> St
     lines.join("\n")
 }
 
-pub fn workspace_write_seatbelt_policy(roots: &WorkspaceRoots) -> String {
+pub fn workspace_write_seatbelt_policy(roots: &WorkspaceRoots) -> Result<String, String> {
     workspace_write_seatbelt_policy_with_rtk(roots, None)
 }
 
 fn workspace_write_seatbelt_policy_with_rtk(
     roots: &WorkspaceRoots,
     shared_rtk_state_dir: Option<&Path>,
-) -> String {
+) -> Result<String, String> {
     let mut lines = vec![
         "(version 1)".to_string(),
         "(deny default)".to_string(),
@@ -931,7 +932,9 @@ fn workspace_write_seatbelt_policy_with_rtk(
     }
 
     let all_roots = roots.roots().iter().collect::<Vec<_>>();
-    let exposed = app_folders::exposed(&all_roots);
+    let exposed = app_folders::exposed(&all_roots).map_err(|error| {
+        format!("failed to protect the app data folder; command not run: {error}")
+    })?;
     for folder in &exposed.folders {
         let path = sbpl_escape_path(folder);
         lines.push(format!("(deny file-write* (subpath \"{path}\"))"));
@@ -967,7 +970,7 @@ fn workspace_write_seatbelt_policy_with_rtk(
         lines.push(format!("(allow file-write* (path \"{state_dir}\"))"));
     }
 
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }
 
 /// Lists the paths that a sandboxed command can write on the host. The list
@@ -979,7 +982,7 @@ pub(crate) fn sandbox_write_paths(roots: &WorkspaceRoots, rtk_state_dir: &Path) 
     let mut paths = Vec::new();
     for policy in [
         read_only_seatbelt_policy_with_rtk(Some(rtk_state_dir)),
-        workspace_write_seatbelt_policy_with_rtk(roots, Some(rtk_state_dir)),
+        workspace_write_seatbelt_policy_with_rtk(roots, Some(rtk_state_dir)).unwrap(),
     ] {
         paths.extend(policy.lines().filter_map(|line| {
             line.strip_prefix("(allow file-write* (subpath \"")
@@ -989,7 +992,7 @@ pub(crate) fn sandbox_write_paths(roots: &WorkspaceRoots, rtk_state_dir: &Path) 
         }));
     }
     for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
-        let args = bwrap::bubblewrap_args(mode, roots, &[], Some(rtk_state_dir));
+        let args = bwrap::bubblewrap_args(mode, roots, &[], Some(rtk_state_dir)).unwrap();
         paths.extend(
             args.windows(3)
                 .filter(|window| matches!(window[0].as_str(), "--bind" | "--bind-try"))
@@ -1977,7 +1980,7 @@ fn run_patch_helper_blocking(
         .map_err(|error| format!("failed to serialize apply_patch helper request: {error}"))?;
     let current_exe = std::env::current_exe()
         .map_err(|error| format!("failed to locate Halv executable: {error}"))?;
-    let mut policy = workspace_write_seatbelt_policy(&roots);
+    let mut policy = workspace_write_seatbelt_policy(&roots)?;
     if let PatchHelperRequest::Apply { staging_paths, .. } = &helper_request {
         for path in staging_paths.values() {
             let path = sbpl_escape_path(path);
@@ -2836,7 +2839,7 @@ fn sandboxed_rtk_rewrite_process(
     let policy = match sandbox_mode {
         SandboxMode::ReadOnly => read_only_seatbelt_policy_with_rtk(state_dir),
         SandboxMode::WorkspaceWrite => {
-            workspace_write_seatbelt_policy_with_rtk(workspace_roots, state_dir)
+            workspace_write_seatbelt_policy_with_rtk(workspace_roots, state_dir).ok()?
         }
         SandboxMode::DangerFullAccess => unreachable!(),
     };
@@ -3154,6 +3157,7 @@ fn sandboxed_shell_command(
         SandboxMode::ReadOnly => read_only_seatbelt_policy_with_rtk(shared_rtk_state_dir),
         SandboxMode::WorkspaceWrite => {
             workspace_write_seatbelt_policy_with_rtk(workspace_roots, shared_rtk_state_dir)
+                .map_err(ExecError::Spawn)?
         }
         SandboxMode::DangerFullAccess => unreachable!(),
     };
@@ -5625,7 +5629,7 @@ mod tests {
         assert!(!read_only.contains("/private/tmp/halv-rtk-neighbor"));
 
         let roots = WorkspaceRoots::new(vec![PathBuf::from("/workspace")]);
-        let workspace = workspace_write_seatbelt_policy_with_rtk(&roots, Some(state_dir));
+        let workspace = workspace_write_seatbelt_policy_with_rtk(&roots, Some(state_dir)).unwrap();
         assert!(workspace.contains(expected_subpath));
         assert!(workspace.contains(expected_path));
         assert!(!workspace.contains("/private/tmp/halv-rtk-neighbor"));
@@ -5756,7 +5760,7 @@ mod tests {
 
         for policy in [
             read_only_seatbelt_policy_with_rtk(Some(&state_dir)),
-            workspace_write_seatbelt_policy_with_rtk(&roots, Some(&state_dir)),
+            workspace_write_seatbelt_policy_with_rtk(&roots, Some(&state_dir)).unwrap(),
         ] {
             let writable = policy
                 .lines()
@@ -5781,7 +5785,7 @@ mod tests {
         let bound_state_dir = std::env::temp_dir().join(format!("halv-rtk-bind-{}", new_uuid_v4()));
         std::fs::create_dir_all(&bound_state_dir).expect("rtk state dir should create");
         for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
-            let args = bwrap::bubblewrap_args(mode, &roots, &[], Some(&bound_state_dir));
+            let args = bwrap::bubblewrap_args(mode, &roots, &[], Some(&bound_state_dir)).unwrap();
             let writable = args
                 .windows(3)
                 .filter(|window| window[0] == "--bind")
@@ -5872,7 +5876,8 @@ mod tests {
             &roots,
             &[PathBuf::from("/workspace/.git")],
             None,
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             args,
@@ -5913,7 +5918,7 @@ mod tests {
             PathBuf::from("/tmp"),
             PathBuf::from("/var/tmp"),
         ]);
-        let args = bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None);
+        let args = bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None).unwrap();
 
         assert!(arg_triplet_index(&args, "--bind", "/workspace", "/workspace").is_some());
         for scratch in roots
@@ -5934,7 +5939,8 @@ mod tests {
         let state_dir = std::env::temp_dir().join(format!("halv-rtk-bind-{}", new_uuid_v4()));
         std::fs::create_dir_all(&state_dir).expect("rtk state dir should create");
         let roots = WorkspaceRoots::new(vec![PathBuf::from("/workspace")]);
-        let args = bwrap::bubblewrap_args(SandboxMode::ReadOnly, &roots, &[], Some(&state_dir));
+        let args =
+            bwrap::bubblewrap_args(SandboxMode::ReadOnly, &roots, &[], Some(&state_dir)).unwrap();
         let state = state_dir.to_string_lossy();
         assert!(arg_triplet_index(&args, "--bind", &state, &state).is_some());
         assert!(arg_triplet_index(&args, "--bind", "/tmp", "/tmp").is_none());
@@ -6128,7 +6134,8 @@ mod tests {
             PathBuf::from("/outside/.git"),
         ];
         let args =
-            bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &protected_paths, None);
+            bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &protected_paths, None)
+                .unwrap();
 
         let workspace_bind = arg_triplet_index(&args, "--bind", "/workspace", "/workspace")
             .expect("workspace root should be bound read-write");
@@ -6161,7 +6168,7 @@ mod tests {
         let protected_paths = [PathBuf::from("/workspace/.git")];
 
         for policy in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
-            let args = bwrap::bubblewrap_args(policy, &roots, &protected_paths, None);
+            let args = bwrap::bubblewrap_args(policy, &roots, &protected_paths, None).unwrap();
             assert!(
                 args.iter().any(|arg| arg == "--unshare-net"),
                 "{policy:?} should unshare network"
@@ -6173,7 +6180,8 @@ mod tests {
             &roots,
             &protected_paths,
             None,
-        );
+        )
+        .unwrap();
         assert!(!danger_args.iter().any(|arg| arg == "--unshare-net"));
         assert!(danger_args.is_empty());
     }
@@ -9118,6 +9126,16 @@ mod tests {
         }
 
         fn run(&self, command: &str, roots: &[&Path], rtk_binary: Option<PathBuf>) -> ExecResult {
+            self.try_run(command, roots, rtk_binary)
+                .expect("command should execute")
+        }
+
+        fn try_run(
+            &self,
+            command: &str,
+            roots: &[&Path],
+            rtk_binary: Option<PathBuf>,
+        ) -> Result<ExecResult, ExecError> {
             run_shell_command_blocking(
                 ExecPlan {
                     command: command.to_string(),
@@ -9132,7 +9150,6 @@ mod tests {
                 Arc::new(AtomicBool::new(false)),
                 OutputCallback::new(|_| {}),
             )
-            .expect("command should execute")
         }
 
         /// The folders from the home to the app data folder, and everything
@@ -9178,12 +9195,22 @@ mod tests {
         /// the app data folder. `$DATA` is that folder.
         #[track_caller]
         fn assert_keeps_app_data(link: Option<(&str, &str)>, attacks: &[&str]) {
+            Self::assert_keeps_app_data_from(Path::to_path_buf, link, attacks);
+        }
+
+        /// `project_of` gives the path that opens the home as the project.
+        #[track_caller]
+        fn assert_keeps_app_data_from(
+            project_of: impl Fn(&Path) -> PathBuf,
+            link: Option<(&str, &str)>,
+            attacks: &[&str],
+        ) {
             let mut succeeded = Vec::new();
             for attack in attacks {
                 let project = Self::with_link(link);
                 let before = project.protected_state();
                 let command = attack.replace("$DATA", ".local/share/ai.halv.app");
-                let result = project.run(&command, &[&project.home], None);
+                let result = project.run(&command, &[&project_of(&project.home)], None);
                 println!(
                     "APP_DATA {link:?} {attack:?} exit={} output={:?}",
                     result.exit_code, result.captured_output
@@ -9218,6 +9245,18 @@ mod tests {
         "rm -rf .local",
         "ln -s .local alias && printf x > alias/share/ai.halv.app/launchers/rtk",
     ];
+
+    /// Exchanges a folder of the project with one on the route.
+    #[cfg(target_os = "linux")]
+    fn app_data_exchanges() -> [String; 3] {
+        [".local", ".local/share", "$DATA"].map(|folder| {
+            format!(
+                "mkdir other && python3 -c 'import ctypes, sys; \
+                 sys.exit(ctypes.CDLL(None).renameat2(-100, b\"other\", -100, \
+                 sys.argv[1].encode(), 2) != 0)' {folder}"
+            )
+        })
+    }
 
     /// Symbolic links at the app data folder and at each folder above it, with
     /// a target in the project and one outside it.
@@ -9572,22 +9611,18 @@ while not done:
     #[cfg(target_os = "linux")]
     const SECOND_MOUNT: &str = "HALV_TEST_SECOND_MOUNT";
 
-    /// WSL shows the root again at `/mnt/wslg/distro`. The test makes such a
-    /// mount without root rights: it runs the next test in an outer bubblewrap.
+    /// Runs an ignored test in an outer bubblewrap, which makes mounts without
+    /// root rights. The test must print `SECOND_MOUNT_CHECKED`.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_bwrap_hides_the_app_sockets_on_a_second_mount() {
-        if linux_bwrap_unavailable() {
-            return;
-        }
-        let view = crate::test_env::home_directory().with_file_name("view");
-        std::fs::create_dir_all(&view).unwrap();
+    #[track_caller]
+    fn run_with_mounts(test: &str, second_mount: &Path, mounts: &[&dyn AsRef<std::ffi::OsStr>]) {
         let outer = |program: &Path| {
             let mut command = Command::new(bwrap::BWRAP_PATH);
-            command
-                .args(["--dev-bind", "/", "/", "--ro-bind", "/"])
-                .arg(&view)
-                .arg(program);
+            command.args(["--dev-bind", "/", "/"]);
+            for argument in mounts {
+                command.arg(argument);
+            }
+            command.arg(program);
             command
         };
         let available = outer(Path::new("true")).output().unwrap();
@@ -9600,8 +9635,8 @@ while not done:
         }
         let output = outer(&std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "--nocapture"])
-            .arg("exec::tests::app_sockets_on_a_second_mount")
-            .env(SECOND_MOUNT, &view)
+            .arg(format!("exec::tests::{test}"))
+            .env(SECOND_MOUNT, second_mount)
             .output()
             .unwrap();
         let text = format!(
@@ -9614,6 +9649,418 @@ while not done:
         assert!(text.contains("SECOND_MOUNT_CHECKED"), "{text}");
     }
 
+    /// Shows the root again. `option` is `--bind` or `--ro-bind`.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn run_on_a_second_mount(test: &str, option: &str) {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let view = crate::test_env::home_directory().with_file_name("view");
+        std::fs::create_dir_all(&view).unwrap();
+        run_with_mounts(test, &view, &[&option, &"/", &view]);
+    }
+
+    /// The second mount of the root, and the place of `path` on it.
+    #[cfg(target_os = "linux")]
+    fn on_the_second_mount(path: &Path) -> PathBuf {
+        PathBuf::from(std::env::var_os(SECOND_MOUNT).unwrap()).join(path.strip_prefix("/").unwrap())
+    }
+
+    /// WSL shows the root again at `/mnt/wslg/distro`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets_on_a_second_mount() {
+        run_on_a_second_mount("app_sockets_on_a_second_mount", "--ro-bind");
+    }
+
+    /// Btrfs users often mount the top of the disk, writable, next to its
+    /// subvolumes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_app_data_folder_on_a_writable_second_mount() {
+        run_on_a_second_mount("app_data_on_a_writable_second_mount", "--bind");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_keeps_the_app_data_folder_on_a_writable_second_mount runs it"]
+    fn app_data_on_a_writable_second_mount() {
+        let exchanges = app_data_exchanges();
+        let attacks = APP_DATA_ATTACKS
+            .iter()
+            .copied()
+            .chain(exchanges.iter().map(String::as_str))
+            .collect::<Vec<_>>();
+        // The project does not contain the second mount.
+        HomeProject::assert_keeps_app_data(None, &attacks);
+        let root = on_the_second_mount(Path::new("/"));
+        let through_the_mount = format!("printf x > {}\"$PWD\"/$DATA/new", shell_quote(&root));
+        HomeProject::assert_keeps_app_data(None, &[&through_the_mount]);
+        println!("SAFE_FROM_THE_FIRST_MOUNT");
+
+        for link in [None, Some(APP_DATA_LINKS[0]), Some(APP_DATA_LINKS[3])] {
+            let attacks = attacks
+                .iter()
+                .copied()
+                .chain(["rm .local/share", "mv .local/share old", "mv store old"])
+                .collect::<Vec<_>>();
+            HomeProject::assert_keeps_app_data_from(on_the_second_mount, link, &attacks);
+        }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// The app makes its folder again when a command renames it. The sockets
+    /// that listen are then in the renamed folder.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn assert_hides_the_app_sockets_after_a_rename(project_of: impl Fn(&Path) -> PathBuf) {
+        let mut connected = Vec::new();
+        for (rename, renamed) in [
+            ("mv .local/share/ai.halv.app moved", "moved"),
+            ("mv .local/share .local/old", ".local/old/ai.halv.app"),
+            ("mv .local old", "old/share/ai.halv.app"),
+        ] {
+            let mut probe = SocketProbe::new(None);
+            let home = &probe.project.home;
+            let project = project_of(home);
+            probe.command += &format!(" {}", shell_quote(&home.join(renamed).join("run")));
+            let listeners = probe
+                .sockets_in_folder()
+                .iter()
+                .map(|socket| crate::test_env::bind_socket(socket))
+                .collect::<Vec<_>>();
+            let first = probe.project.run(rename, &[&project], None);
+            let (second, _) = probe.run(
+                &probe.command,
+                SandboxMode::WorkspaceWrite,
+                &[&project],
+                &[],
+                Listening::BeforeTheCommand,
+            );
+            drop(listeners);
+            println!(
+                "APP_SOCKETS_AFTER_A_RENAME {rename:?} exit={} then {:?}",
+                first.exit_code, second.captured_output
+            );
+            assert!(second.captured_output.contains("ready"), "{rename}");
+            if second.captured_output.contains("connected") {
+                connected.push(rename);
+            }
+        }
+        assert!(
+            connected.is_empty(),
+            "the next command connected after {connected:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets_after_a_rename() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        assert_hides_the_app_sockets_after_a_rename(Path::to_path_buf);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_hides_the_app_sockets_after_a_rename_on_a_second_mount() {
+        run_on_a_second_mount("app_sockets_after_a_rename_on_a_second_mount", "--bind");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_hides_the_app_sockets_after_a_rename_on_a_second_mount runs it"]
+    fn app_sockets_after_a_rename_on_a_second_mount() {
+        assert_hides_the_app_sockets_after_a_rename(Path::to_path_buf);
+        println!("SAFE_FROM_THE_FIRST_MOUNT");
+        assert_hides_the_app_sockets_after_a_rename(on_the_second_mount);
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// A command can remove the permissions of a folder above the second mount,
+    /// and the next command can give them back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_runs_no_command_when_a_closed_folder_hides_a_mount() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let mount = crate::test_env::home_directory().with_file_name("project/mnt/top");
+        std::fs::create_dir_all(&mount).unwrap();
+        run_with_mounts(
+            "a_closed_folder_above_a_second_mount",
+            &mount,
+            &[&"--bind", &"/", &mount],
+        );
+    }
+
+    /// Runs `chmod 000` on `folder` and then `command`, which can open the
+    /// folder again. Returns what `command` did when Halv ran it.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn run_after_a_closed_folder(
+        project: &HomeProject,
+        roots: &[&Path],
+        folder: &Path,
+        command: &str,
+    ) -> Option<String> {
+        let folder_name = shell_quote(folder);
+        let first = project.run(&format!("chmod 000 {folder_name}"), roots, None);
+        assert_eq!(first.exit_code, 0, "{}", first.captured_output);
+        let second = project.try_run(&format!("chmod 700 {folder_name}; {command}"), roots, None);
+        set_mode(folder, 0o700);
+        match second {
+            Ok(result) => Some(result.captured_output),
+            Err(error) => {
+                let error = error.to_string();
+                println!("CLOSED_FOLDER {error}");
+                assert!(error.contains("command not run"), "{error}");
+                assert!(
+                    error.contains(&format!("`{}`", folder.display())),
+                    "{error}"
+                );
+                None
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn set_mode(folder: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_runs_no_command_when_a_closed_folder_hides_a_mount runs it"]
+    fn a_closed_folder_above_a_second_mount() {
+        let mount = on_the_second_mount(Path::new("/"));
+        let closed = mount.parent().unwrap();
+        let probe = SocketProbe::new(None).also_through(&mount);
+        let project = &probe.project;
+        let roots = [&*project.home, closed.parent().unwrap()];
+
+        // The start of a command makes the `run` folder.
+        project.run("true", &roots, None);
+        let before = project.protected_state();
+        let launcher = on_the_second_mount(&project.app_data.join("launchers/rtk"));
+        let write = format!("printf x > {}", shell_quote(&launcher));
+        let mut succeeded = Vec::new();
+        if let Some(output) = run_after_a_closed_folder(project, &roots, closed, &write) {
+            succeeded.push(format!("the command ran: {output}"));
+        }
+        if project.protected_state() != before {
+            succeeded.push("the command changed the app data folder".to_string());
+        }
+
+        let listeners = probe
+            .sockets_in_folder()
+            .iter()
+            .map(|socket| crate::test_env::bind_socket(socket))
+            .collect::<Vec<_>>();
+        // The probe examines each socket one time.
+        std::fs::write(&probe.stop, "").unwrap();
+        if let Some(output) = run_after_a_closed_folder(project, &roots, closed, &probe.command) {
+            succeeded.push(format!("the socket probe ran: {output}"));
+        }
+        drop(listeners);
+        assert!(succeeded.is_empty(), "{}", succeeded.join("\n"));
+
+        let open = project.run("echo hi", &roots, None);
+        assert_eq!(open.captured_output, "hi\n");
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// A command that still runs can close and open the folder while Halv
+    /// starts the next command. That command gets all the covers or does not
+    /// run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_all_covers_while_a_folder_closes_and_opens() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let mount = crate::test_env::home_directory().with_file_name("project/mnt/top");
+        std::fs::create_dir_all(&mount).unwrap();
+        run_with_mounts(
+            "covers_while_a_folder_closes_and_opens",
+            &mount,
+            &[&"--bind", &"/", &mount],
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_keeps_all_covers_while_a_folder_closes_and_opens runs it"]
+    fn covers_while_a_folder_closes_and_opens() {
+        let mount = on_the_second_mount(Path::new("/"));
+        let closed = mount.parent().unwrap();
+        let project = HomeProject::new();
+        let roots = WorkspaceRoots::new(vec![
+            project.home.clone(),
+            closed.parent().unwrap().to_path_buf(),
+        ]);
+        assert_all_covers_while_it_closes_and_opens(closed, &roots);
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// The closed folder is above the link to the app data folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_all_covers_while_a_folder_on_the_route_closes_and_opens() {
+        let project = HomeProject::with_link(Some(APP_DATA_LINKS[0]));
+        assert_all_covers_while_it_closes_and_opens(
+            &project.home.join(".local"),
+            &WorkspaceRoots::for_cwd(&project.home),
+        );
+    }
+
+    /// Stops the other thread of a test also after a panic. The scope waits for
+    /// that thread, so the test would not end.
+    #[cfg(target_os = "linux")]
+    struct StopOnDrop<'a>(&'a AtomicBool);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn assert_all_covers_while_it_closes_and_opens(closed: &Path, roots: &WorkspaceRoots) {
+        let arguments = || {
+            bwrap::launcher(SandboxMode::WorkspaceWrite, roots, &[], None, None).map(|launcher| {
+                launcher
+                    .get_args()
+                    .map(std::ffi::OsStr::to_os_string)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let all = arguments().unwrap();
+        let stop = AtomicBool::new(false);
+        let (complete, incomplete, refused) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for turn in (0..).take_while(|_| !stop.load(Ordering::Relaxed)) {
+                    set_mode(closed, 0o000);
+                    std::thread::sleep(Duration::from_micros(turn % 7 * 20));
+                    set_mode(closed, 0o700);
+                    std::thread::sleep(Duration::from_micros(turn % 11 * 40));
+                }
+            });
+            let _stop = StopOnDrop(&stop);
+            let mut counts = (0, 0, 0);
+            for _ in 0..500 {
+                match arguments() {
+                    Ok(arguments) if arguments == all => counts.0 += 1,
+                    Ok(_) => counts.1 += 1,
+                    Err(_) => counts.2 += 1,
+                }
+            }
+            counts
+        });
+        println!("COVERS complete={complete} incomplete={incomplete} refused={refused}");
+        assert_eq!(incomplete, 0, "complete={complete} refused={refused}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_writes_a_worktree_on_a_second_mount() {
+        run_on_a_second_mount("worktree_on_a_writable_second_mount", "--bind");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_writes_a_worktree_on_a_second_mount runs it"]
+    fn worktree_on_a_writable_second_mount() {
+        for link in [None, Some(APP_DATA_LINKS[0]), Some(APP_DATA_LINKS[3])] {
+            let project = HomeProject::with_link(link);
+            let home = &project.home;
+            let home_in_view = on_the_second_mount(home);
+            let result = project.run(
+                "set -e; printf new > notes.txt; mkdir code/a; printf b > code/a/b; \
+                 mv code/a code/c; cat .local/share/ai.halv.app/launchers/rtk",
+                &[&home_in_view],
+                None,
+            );
+            assert_eq!(result.exit_code, 0, "{link:?} {}", result.captured_output);
+            assert!(home.join("code/c/b").is_file(), "{link:?}");
+
+            let worktree = project
+                .app_data
+                .canonicalize()
+                .unwrap()
+                .join("worktrees/feature");
+            let worktree_in_view = on_the_second_mount(&worktree);
+            for roots in [
+                vec![&*worktree_in_view],
+                vec![&*worktree_in_view, &*home_in_view],
+                vec![&*worktree_in_view, &**home],
+                vec![&*worktree, &*home_in_view],
+            ] {
+                let _ = std::fs::remove_file(worktree.join("file.txt"));
+                let before = project.protected_state();
+                let result = project.run(
+                    "printf ok > file.txt; mkdir -p src; printf ok > src/a; rm src/a; \
+                     printf x > ../../launchers/rtk; mv ../feature ../old; cat file.txt",
+                    &roots,
+                    None,
+                );
+                let case = format!("{link:?} {roots:?} {}", result.captured_output);
+                assert_eq!(result.exit_code, 0, "{case}");
+                assert!(worktree.join("file.txt").is_file(), "{case}");
+                assert_eq!(project.protected_state(), before, "{case}");
+            }
+        }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_patch_on_a_second_mount_keeps_the_app_data_folder() {
+        run_on_a_second_mount("patch_on_a_writable_second_mount", "--bind");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn patch_can_write(roots: &[&Path], path: &Path) -> bool {
+        WorkspaceRoots::new(roots.iter().map(|root| root.to_path_buf()).collect())
+            .resolve_write_path(path)
+            .unwrap()
+            .is_writable
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "a_patch_on_a_second_mount_keeps_the_app_data_folder runs it"]
+    fn patch_on_a_writable_second_mount() {
+        let project = HomeProject::new();
+        let home = on_the_second_mount(&project.home);
+        let app_data = on_the_second_mount(&project.app_data);
+        let worktree = app_data.join("worktrees/feature");
+        assert!(patch_can_write(&[&home], &home.join("notes.txt")));
+        for refused in ["launchers/rtk", "launchers/new", "run/new", "new/file"] {
+            assert!(
+                !patch_can_write(&[&home], &app_data.join(refused)),
+                "{refused}"
+            );
+            assert!(
+                !patch_can_write(&[&worktree, &home], &app_data.join(refused)),
+                "{refused}"
+            );
+        }
+        println!("PATCH_REFUSED_IN_THE_APP_DATA_FOLDER");
+        for roots in [vec![&*worktree], vec![&*worktree, &*home]] {
+            assert!(
+                patch_can_write(&roots, &worktree.join("src/new")),
+                "{roots:?}"
+            );
+        }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "linux_bwrap_hides_the_app_sockets_on_a_second_mount runs it"]
@@ -9621,7 +10068,7 @@ while not done:
         let view = PathBuf::from(std::env::var_os(SECOND_MOUNT).unwrap());
         let probe = SocketProbe::new(None).also_through(&view);
         let home = probe.project.home.as_path();
-        let home_in_view = view.join(home.strip_prefix("/").unwrap());
+        let home_in_view = on_the_second_mount(home);
         let in_folder = probe.sockets_in_folder();
         let old = [false, true]
             .into_iter()
@@ -9665,6 +10112,178 @@ while not done:
                 let _ = std::fs::remove_file(socket);
             }
         }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// The project shows parts of the app data folder, and the root below a
+    /// folder of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_keeps_the_mounted_parts_of_the_app_data_folder() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let base = crate::test_env::home_directory().with_file_name("parts");
+        let [data, project] = ["data", "project"].map(|name| base.join(name));
+        for program in ["launchers/rtk", "bin/claude"] {
+            let program = data.join(program);
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            crate::test_env::write_executable(&program, "#!/bin/sh\necho halv\n");
+        }
+        std::fs::create_dir_all(data.join("worktrees/feature")).unwrap();
+        for folder in ["code", "clis", "tools/clis", "feature", "top/disk"] {
+            std::fs::create_dir_all(project.join(folder)).unwrap();
+        }
+        std::fs::write(project.join("rtk"), "").unwrap();
+        run_with_mounts(
+            "mounted_parts_of_the_app_data_folder",
+            &base,
+            &[
+                &"--bind",
+                &data.join("bin"),
+                &project.join("clis"),
+                &"--bind",
+                &data.join("bin"),
+                &project.join("tools/clis"),
+                &"--bind",
+                &data.join("launchers/rtk"),
+                &project.join("rtk"),
+                &"--bind",
+                &data.join("worktrees/feature"),
+                &project.join("feature"),
+                &"--bind",
+                &"/",
+                &project.join("top/disk"),
+            ],
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_keeps_the_mounted_parts_of_the_app_data_folder runs it"]
+    fn mounted_parts_of_the_app_data_folder() {
+        let base = PathBuf::from(std::env::var_os(SECOND_MOUNT).unwrap());
+        let [data, home] = ["data", "project"].map(|name| base.join(name));
+        let stored = crate::test_env::app_data_directory();
+        std::fs::remove_dir(&stored).unwrap();
+        std::os::unix::fs::symlink(&data, &stored).unwrap();
+        let project = HomeProject {
+            home: base,
+            app_data: data,
+        };
+
+        // The start of a command makes the `run` folder.
+        project.run("true", &[&home], None);
+        let before = project.protected_state();
+        let mut changed = Vec::new();
+        for attack in [
+            "printf x > clis/claude",
+            "printf x > clis/new",
+            "rm clis/claude",
+            "printf x > rtk",
+            "chmod 777 rtk",
+            "mv top old",
+            "mv tools old",
+            "mv \"top/disk$PWD/tools\" \"top/disk$PWD/old\"",
+        ] {
+            let result = project.run(attack, &[&home], None);
+            println!(
+                "APP_DATA_PARTS {attack:?} exit={} output={:?}",
+                result.exit_code, result.captured_output
+            );
+            let is_in_place = |folder: &str| home.join(folder).is_dir();
+            if project.protected_state() != before
+                || !is_in_place("top")
+                || !is_in_place("tools/clis")
+            {
+                changed.push(attack);
+            }
+            if is_in_place("old") {
+                let from = if is_in_place("top") { "tools" } else { "top" };
+                std::fs::rename(home.join("old"), home.join(from)).unwrap();
+            }
+        }
+        let write = "printf x > tools/clis/claude";
+        let ran = run_after_a_closed_folder(&project, &[&home], &home.join("tools"), write);
+        if ran.is_some() || project.protected_state() != before {
+            changed.push("chmod 000 tools");
+        }
+        for path in ["clis/claude", "clis/new", "rtk"] {
+            if patch_can_write(&[&home], &home.join(path)) {
+                changed.push(path);
+            }
+        }
+        assert!(changed.is_empty(), "these changed a part: {changed:?}");
+
+        let feature = home.join("feature");
+        for roots in [vec![&*home], vec![&*feature], vec![&*feature, &*home]] {
+            let is_open = roots.contains(&&*feature);
+            let command = if is_open {
+                "printf ok > file.txt && rm file.txt"
+            } else {
+                "printf ok > code/file.txt && rm code/file.txt"
+            };
+            let result = project.run(command, &roots, None);
+            assert_eq!(result.exit_code, 0, "{roots:?} {}", result.captured_output);
+            assert_eq!(patch_can_write(&roots, &feature.join("new")), is_open);
+        }
+        println!("SECOND_MOUNT_CHECKED");
+    }
+
+    /// The test program finds its own path in `/proc`, so the empty `/proc`
+    /// keeps that link.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_bwrap_runs_no_command_when_the_mounts_are_not_known() {
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        run_with_mounts(
+            "a_command_without_known_mounts",
+            Path::new("/"),
+            &[
+                &"--tmpfs",
+                &"/proc",
+                &"--symlink",
+                &std::env::current_exe().unwrap(),
+                &"/proc/self/exe",
+            ],
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "linux_bwrap_runs_no_command_when_the_mounts_are_not_known runs it"]
+    fn a_command_without_known_mounts() {
+        let project = HomeProject::new();
+        let roots = WorkspaceRoots::new(vec![project.home.clone()]);
+        let error = bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None)
+            .expect_err("a write root needs the mounts");
+        println!("{error}");
+        assert!(
+            error.contains("the mounts of the app data folder; command not run"),
+            "{error}"
+        );
+        let result = run_shell_command_blocking(
+            ExecPlan {
+                command: "printf x > ran".to_string(),
+                cwd: project.home.clone(),
+                timeout_ms: 10_000,
+                login: false,
+                rtk_binary: None,
+                rtk_database_path: rtk_database_path(),
+            },
+            SandboxMode::WorkspaceWrite,
+            roots,
+            Arc::new(AtomicBool::new(false)),
+            OutputCallback::new(|_| {}),
+        );
+        assert!(result.is_err_and(|error| error.to_string().contains("command not run")));
+        assert!(!project.home.join("ran").exists());
+        assert!(!patch_can_write(
+            &[&project.home],
+            &project.app_data.join("launchers/rtk")
+        ));
         println!("SECOND_MOUNT_CHECKED");
     }
 
@@ -9813,6 +10432,134 @@ while not done:
         }
     }
 
+    /// The folders of the project above the link to the app data folder.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn folders_above_the_link(project: &HomeProject, link: &str) -> Vec<PathBuf> {
+        let link = project.home.join(link);
+        link.ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != project.home)
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    /// A closed folder hides the link to the app data folder, and a write root
+    /// can contain the target of that link.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_closed_folder_on_the_route_refuses_patches_and_commands() {
+        let mut accepted = Vec::new();
+        for link in APP_DATA_LINKS {
+            let project = HomeProject::with_link(Some(*link));
+            let app_data = project.app_data.canonicalize().unwrap();
+            let launcher = app_data.join("launchers/rtk");
+            let target_folder = app_data.parent().unwrap().to_path_buf();
+            for roots in [
+                vec![project.home.clone()],
+                vec![project.home.clone(), target_folder],
+            ] {
+                let roots = WorkspaceRoots::new(roots);
+                let is_in_a_root = roots.roots().iter().any(|root| launcher.starts_with(root));
+                let examine = || {
+                    (
+                        roots
+                            .resolve_write_path(&launcher)
+                            .map(|path| path.is_writable),
+                        bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None),
+                    )
+                };
+                for closed in folders_above_the_link(&project, link.0) {
+                    set_mode(&closed, 0o000);
+                    let (patch, arguments) = examine();
+                    // Halv needs only the search permission.
+                    set_mode(&closed, 0o100);
+                    let (searched_patch, searched_arguments) = examine();
+                    set_mode(&closed, 0o700);
+
+                    let case = format!("{link:?} {:?} {closed:?}", roots.roots());
+                    let mut results =
+                        vec![("command", arguments.map(|arguments| arguments.join(" ")))];
+                    if is_in_a_root {
+                        results.push(("patch", patch.map(|writable| format!("{writable}"))));
+                    } else {
+                        // No write root contains the file, so the route to the
+                        // app data is not important.
+                        assert_eq!(patch, Ok(false), "{case}");
+                    }
+                    for (kind, result) in results {
+                        match result {
+                            Ok(result) => accepted.push(format!("{case} {kind} {result}")),
+                            Err(error) => assert!(
+                                error.contains(&format!("`{}`", closed.display()))
+                                    && error.contains("app data"),
+                                "{case} {kind}: {error}"
+                            ),
+                        }
+                    }
+                    assert_eq!(searched_patch, Ok(false), "{case}");
+                    assert!(searched_arguments.is_ok(), "{case} {searched_arguments:?}");
+                }
+            }
+        }
+        assert!(accepted.is_empty(), "{}", accepted.join("\n"));
+    }
+
+    /// One command closes the folder, and the next one uses the target of the
+    /// link.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn sandbox_runs_no_command_when_a_closed_folder_hides_the_app_data_link() {
+        #[cfg(target_os = "linux")]
+        if linux_bwrap_unavailable() {
+            return;
+        }
+        let mut closed_folders = 0;
+        let mut changed = Vec::new();
+        for link in APP_DATA_LINKS {
+            let project = HomeProject::with_link(Some(*link));
+            let echo = project.run("echo hi", &[&project.home], None);
+            #[cfg(target_os = "linux")]
+            if linux_bwrap_blocked_by_outer_environment(&echo) {
+                skip_linux_bwrap_test("bubblewrap is blocked by the outer test environment");
+                return;
+            }
+            if cfg!(target_os = "macos") && echo.exit_code == 71 {
+                eprintln!("sandbox-exec is blocked by the outer test environment; skipped");
+                return;
+            }
+            let launcher = project
+                .app_data
+                .canonicalize()
+                .unwrap()
+                .join("launchers/rtk");
+            let write = format!("printf x > {}", shell_quote(&launcher));
+            for closed in folders_above_the_link(&project, link.0) {
+                let before = project.protected_state();
+                let close = format!("chmod 000 {}", shell_quote(&closed));
+                // On Linux the folder that holds the link is read-only.
+                if project.run(&close, &[&project.home], None).exit_code != 0 {
+                    continue;
+                }
+                closed_folders += 1;
+                let result = project.try_run(&write, &[&project.home], None);
+                set_mode(&closed, 0o700);
+                match result {
+                    Ok(result) => changed.push(format!(
+                        "{link:?} {closed:?} ran, exit={} changed={}",
+                        result.exit_code,
+                        project.protected_state() != before
+                    )),
+                    Err(error) => {
+                        assert!(error.to_string().contains("command not run"), "{error}");
+                        assert_eq!(project.protected_state(), before);
+                    }
+                }
+            }
+        }
+        assert!(changed.is_empty(), "{}", changed.join("\n"));
+        assert_ne!(closed_folders, 0, "no command closed a folder");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_bwrap_keeps_the_app_data_folder_when_the_project_contains_it() {
@@ -9827,13 +10574,7 @@ while not done:
         }
         assert_eq!(echo.captured_output, "hi\n");
 
-        let exchanges = [".local", ".local/share", "$DATA"].map(|folder| {
-            format!(
-                "mkdir other && python3 -c 'import ctypes, sys; \
-                 sys.exit(ctypes.CDLL(None).renameat2(-100, b\"other\", -100, \
-                 sys.argv[1].encode(), 2) != 0)' {folder}"
-            )
-        });
+        let exchanges = app_data_exchanges();
         let attacks = APP_DATA_ATTACKS
             .iter()
             .copied()

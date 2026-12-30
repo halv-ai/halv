@@ -11,7 +11,7 @@ use crate::app_sockets;
 use std::ffi::OsString;
 
 #[cfg(target_os = "linux")]
-use super::mount_paths::all as paths_of;
+use super::mount_paths::{all as paths_of, parts as parts_of};
 
 #[cfg(any(target_os = "linux", test))]
 use super::{app_folders, normalize_path_lexically, path_is_within, SandboxMode, WorkspaceRoots};
@@ -43,7 +43,7 @@ pub(super) fn launcher(
         workspace_roots,
         protected_paths,
         shared_rtk_state_dir,
-    ));
+    )?);
     if let Some(directory) = directory.filter(|directory| directory.is_absolute()) {
         launcher.arg("--ro-bind").arg(directory).arg(directory);
     }
@@ -78,9 +78,14 @@ fn socket_covers(app_data_dir: &std::path::Path) -> std::io::Result<Vec<OsString
     Ok(covers)
 }
 
-#[cfg(all(test, unix, not(target_os = "linux")))]
+#[cfg(all(test, not(target_os = "linux")))]
 fn paths_of(path: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(vec![path.to_path_buf()])
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+fn parts_of(_folder: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(Vec::new())
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -89,9 +94,9 @@ pub(super) fn bubblewrap_args(
     workspace_roots: &WorkspaceRoots,
     protected_paths: &[PathBuf],
     shared_rtk_state_dir: Option<&std::path::Path>,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     if matches!(policy, SandboxMode::DangerFullAccess) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut args = vec![
@@ -121,7 +126,10 @@ pub(super) fn bubblewrap_args(
             .iter()
             .filter(|root| !is_private_scratch_root(root))
             .collect::<Vec<_>>();
-        for (path, option) in mounts(&roots) {
+        let mounts = mounts(&roots).map_err(|error| {
+            format!("failed to find the mounts of the app data folder; command not run: {error}")
+        })?;
+        for (path, option) in mounts {
             push_mount(&mut args, option, &path);
         }
 
@@ -145,7 +153,60 @@ pub(super) fn bubblewrap_args(
         push_mount(&mut args, "--bind", state_dir);
     }
 
-    args
+    Ok(args)
+}
+
+/// The parts of the routes to the app folders that a write root contains, on
+/// each mount of the host. The sandbox gets all these mounts, so a write root
+/// on a second mount can contain the app data folder by another path.
+#[cfg(any(target_os = "linux", test))]
+fn exposed_on_each_mount(roots: &[&PathBuf]) -> std::io::Result<app_folders::Exposed> {
+    let on_routes = app_folders::on_routes()?;
+    let mut on_mounts = app_folders::Exposed::default();
+    for folder in &on_routes.folders {
+        on_mounts.parts.extend(parts_of(folder)?);
+    }
+    for (paths, found, can_be_folder) in [
+        (on_routes.folders, &mut on_mounts.folders, true),
+        (on_routes.directories, &mut on_mounts.directories, true),
+        (on_routes.links, &mut on_mounts.links, false),
+    ] {
+        for path in paths {
+            match path.symlink_metadata() {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                // The entry did not exist when Halv read the route.
+                Ok(metadata) if metadata.is_dir() && !can_be_folder => {
+                    return Err(std::io::Error::other(format!(
+                        "`{}` changed during the search",
+                        path.display()
+                    )));
+                }
+                _ => found.extend(paths_of(&path)?),
+            }
+        }
+    }
+    // The host can use a folder above the route as the source of a mount. A
+    // command must also not move a mounted part while Halv looks for it.
+    let above = on_mounts
+        .directories
+        .iter()
+        .chain(&on_mounts.parts)
+        .flat_map(|directory| directory.ancestors().skip(1))
+        .map(std::path::Path::to_path_buf)
+        .collect::<Vec<_>>();
+    on_mounts.directories.extend(above);
+    Ok(on_mounts.inside(roots))
+}
+
+/// True when `path` is of the given type, or when a closed folder hides its
+/// type. Bubblewrap then fails, or it mounts the path if a command opened the
+/// folder again.
+#[cfg(any(target_os = "linux", test))]
+fn can_be(path: &std::path::Path, is_type: fn(&std::fs::Metadata) -> bool) -> bool {
+    match path.symlink_metadata() {
+        Ok(metadata) => is_type(&metadata),
+        Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+    }
 }
 
 /// The mounts of the write roots. The order of the map puts a folder before
@@ -158,24 +219,53 @@ pub(super) fn bubblewrap_args(
 /// A symbolic link cannot be a mount point. The folder that holds such a link
 /// is read-only, and the files and folders in it stay writable.
 #[cfg(any(target_os = "linux", test))]
-fn mounts(roots: &[&PathBuf]) -> BTreeMap<PathBuf, &'static str> {
-    let exposed = app_folders::exposed(roots);
+fn mounts(roots: &[&PathBuf]) -> std::io::Result<BTreeMap<PathBuf, &'static str>> {
+    let exposed = exposed_on_each_mount(roots)?;
+    // Halv keeps its worktrees in the app data folder. A mount can show one of
+    // them, and it stays writable when it is open as the project.
+    let parts = exposed
+        .parts
+        .into_iter()
+        .filter(|part| !roots.contains(&part));
+    let read_only = exposed
+        .folders
+        .into_iter()
+        .filter(|folder| can_be(folder, std::fs::Metadata::is_dir))
+        .chain(parts)
+        .collect::<BTreeSet<_>>();
+    // The host can also show a route again inside an app folder. The nearest
+    // folder around the path decides.
+    let is_writable = |path: &std::path::Path| {
+        path.ancestors()
+            .find_map(|folder| {
+                if read_only.contains(folder) {
+                    return Some(false);
+                }
+                roots.iter().any(|root| *root == folder).then_some(true)
+            })
+            .unwrap_or(false)
+    };
     let link_folders = exposed
         .links
         .iter()
-        .filter(|link| link.is_symlink())
+        .filter(|link| can_be(link, std::fs::Metadata::is_symlink))
         .filter_map(|link| link.parent())
+        .filter(|folder| is_writable(folder))
         .map(std::path::Path::to_path_buf)
         .collect::<BTreeSet<_>>();
 
     let mut mounts = roots
         .iter()
         .map(|root| root.to_path_buf())
-        .chain(exposed.directories)
+        .chain(
+            exposed
+                .directories
+                .into_iter()
+                .filter(|directory| is_writable(directory)),
+        )
         .map(|path| (path, "--bind"))
         .collect::<BTreeMap<_, _>>();
-    let app_folders = exposed.folders.into_iter().filter(|folder| folder.is_dir());
-    for path in link_folders.iter().cloned().chain(app_folders) {
+    for path in link_folders.iter().chain(&read_only).cloned() {
         mounts.insert(path, "--ro-bind");
     }
     for entry in link_folders
@@ -192,7 +282,7 @@ fn mounts(roots: &[&PathBuf]) -> BTreeMap<PathBuf, &'static str> {
             mounts.entry(entry.path()).or_insert("--bind-try");
         }
     }
-    mounts
+    Ok(mounts)
 }
 
 #[cfg(any(target_os = "linux", test))]
