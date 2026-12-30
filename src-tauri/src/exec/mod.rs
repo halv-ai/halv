@@ -9902,19 +9902,28 @@ while not done:
             project.home.clone(),
             closed.parent().unwrap().to_path_buf(),
         ]);
-        assert_all_covers_while_it_closes_and_opens(closed, &roots);
+        // Only the launcher has the covers of the sockets on each mount.
+        assert_all_covers_while_it_closes_and_opens(closed, || {
+            let launcher = bwrap::launcher(SandboxMode::WorkspaceWrite, &roots, &[], None, None)?;
+            Ok(launcher
+                .get_args()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect())
+        });
         println!("SECOND_MOUNT_CHECKED");
     }
 
-    /// The closed folder is above the link to the app data folder.
+    /// The closed folder is above the link to the app data folder. The launcher
+    /// examines the sockets first and then stops, so this test calls the step
+    /// that reads the route.
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_bwrap_keeps_all_covers_while_a_folder_on_the_route_closes_and_opens() {
         let project = HomeProject::with_link(Some(APP_DATA_LINKS[0]));
-        assert_all_covers_while_it_closes_and_opens(
-            &project.home.join(".local"),
-            &WorkspaceRoots::for_cwd(&project.home),
-        );
+        let roots = WorkspaceRoots::for_cwd(&project.home);
+        assert_all_covers_while_it_closes_and_opens(&project.home.join(".local"), || {
+            bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None)
+        });
     }
 
     /// Stops the other thread of a test also after a panic. The scope waits for
@@ -9931,39 +9940,80 @@ while not done:
 
     #[cfg(target_os = "linux")]
     #[track_caller]
-    fn assert_all_covers_while_it_closes_and_opens(closed: &Path, roots: &WorkspaceRoots) {
-        let arguments = || {
-            bwrap::launcher(SandboxMode::WorkspaceWrite, roots, &[], None, None).map(|launcher| {
-                launcher
-                    .get_args()
-                    .map(std::ffi::OsStr::to_os_string)
-                    .collect::<Vec<_>>()
-            })
-        };
-        let all = arguments().unwrap();
+    fn assert_all_covers_while_it_closes_and_opens(
+        closed: &Path,
+        arguments: impl Fn() -> Result<Vec<String>, String>,
+    ) {
+        let start = Instant::now();
+        let (covers, optional) = split_optional_mounts(&arguments().unwrap());
+        let one_attempt = start.elapsed();
+
         let stop = AtomicBool::new(false);
+        let is_open = AtomicBool::new(true);
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
         let (complete, incomplete, refused) = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for turn in (0..).take_while(|_| !stop.load(Ordering::Relaxed)) {
+            let closer = scope.spawn(|| {
+                for turn in (0u32..).take_while(|_| !stop.load(Ordering::SeqCst)) {
+                    // Three attempts end between two closed periods, so most
+                    // attempts give the arguments at any load of the computer.
+                    let earlier = attempts.load(Ordering::SeqCst);
+                    while attempts.load(Ordering::SeqCst) < earlier + 3 {
+                        if stop.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        std::thread::yield_now();
+                    }
+                    // Each turn closes the folder at another step of an attempt.
+                    std::thread::sleep(one_attempt * (turn % 11) / 10);
+                    is_open.store(false, Ordering::SeqCst);
                     set_mode(closed, 0o000);
-                    std::thread::sleep(Duration::from_micros(turn % 7 * 20));
+                    std::thread::sleep(Duration::from_micros(u64::from(turn % 7) * 20));
                     set_mode(closed, 0o700);
-                    std::thread::sleep(Duration::from_micros(turn % 11 * 40));
+                    is_open.store(true, Ordering::SeqCst);
                 }
             });
             let _stop = StopOnDrop(&stop);
             let mut counts = (0, 0, 0);
             for _ in 0..500 {
-                match arguments() {
-                    Ok(arguments) if arguments == all => counts.0 += 1,
+                match arguments().map(|arguments| split_optional_mounts(&arguments)) {
+                    Ok((found, writable)) if found == covers && writable.is_subset(&optional) => {
+                        counts.0 += 1;
+                    }
                     Ok(_) => counts.1 += 1,
-                    Err(_) => counts.2 += 1,
+                    Err(_) => {
+                        counts.2 += 1;
+                        while !is_open.load(Ordering::SeqCst) && !closer.is_finished() {
+                            std::thread::yield_now();
+                        }
+                    }
                 }
+                attempts.fetch_add(1, Ordering::SeqCst);
             }
             counts
         });
         println!("COVERS complete={complete} incomplete={incomplete} refused={refused}");
         assert_eq!(incomplete, 0, "complete={complete} refused={refused}");
+        assert!(complete > refused, "complete={complete} refused={refused}");
+    }
+
+    /// Separates the `--bind-try` mounts. They make the other entries of a
+    /// read-only folder writable. Without one of them, when the folder closes,
+    /// the entry stays read-only.
+    #[cfg(target_os = "linux")]
+    fn split_optional_mounts(arguments: &[String]) -> (Vec<String>, BTreeSet<String>) {
+        let mut others = Vec::new();
+        let mut optional = BTreeSet::new();
+        let mut arguments = arguments.iter();
+        while let Some(argument) = arguments.next() {
+            if argument == "--bind-try" {
+                let (from, to) = (arguments.next().unwrap(), arguments.next().unwrap());
+                assert_eq!(from, to);
+                optional.insert(to.clone());
+            } else {
+                others.push(argument.clone());
+            }
+        }
+        (others, optional)
     }
 
     #[cfg(target_os = "linux")]
@@ -10466,19 +10516,24 @@ while not done:
                             .resolve_write_path(&launcher)
                             .map(|path| path.is_writable),
                         bwrap::bubblewrap_args(SandboxMode::WorkspaceWrite, &roots, &[], None),
+                        [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite].map(|mode| {
+                            bwrap::launcher(mode, &roots, &[], None, None)
+                                .map(|launcher| format!("{launcher:?}"))
+                        }),
                     )
                 };
                 for closed in folders_above_the_link(&project, link.0) {
                     set_mode(&closed, 0o000);
-                    let (patch, arguments) = examine();
+                    let (patch, arguments, launchers) = examine();
                     // Halv needs only the search permission.
                     set_mode(&closed, 0o100);
-                    let (searched_patch, searched_arguments) = examine();
+                    let (searched_patch, searched_arguments, searched_launchers) = examine();
                     set_mode(&closed, 0o700);
 
                     let case = format!("{link:?} {:?} {closed:?}", roots.roots());
                     let mut results =
                         vec![("command", arguments.map(|arguments| arguments.join(" ")))];
+                    results.extend(launchers.map(|launcher| ("launcher", launcher)));
                     if is_in_a_root {
                         results.push(("patch", patch.map(|writable| format!("{writable}"))));
                     } else {
@@ -10498,6 +10553,9 @@ while not done:
                     }
                     assert_eq!(searched_patch, Ok(false), "{case}");
                     assert!(searched_arguments.is_ok(), "{case} {searched_arguments:?}");
+                    for launcher in searched_launchers {
+                        assert!(launcher.is_ok(), "{case} {launcher:?}");
+                    }
                 }
             }
         }
@@ -10550,7 +10608,12 @@ while not done:
                         project.protected_state() != before
                     )),
                     Err(error) => {
-                        assert!(error.to_string().contains("command not run"), "{error}");
+                        let error = error.to_string();
+                        assert!(error.contains("command not run"), "{error}");
+                        assert!(
+                            error.contains(&format!("`{}`", closed.display())),
+                            "{error}"
+                        );
                         assert_eq!(project.protected_state(), before);
                     }
                 }
