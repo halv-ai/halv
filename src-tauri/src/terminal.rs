@@ -35,6 +35,8 @@ use tauri::{AppHandle, Emitter, Manager};
 #[cfg(any(windows, test))]
 mod cursor_request;
 mod input;
+#[cfg(windows)]
+mod program_killer;
 mod restore_list;
 pub(crate) use restore_list::TerminalRestoreSource;
 use restore_list::{restore_scope_matches, TerminalList, TerminalRestoreRequest};
@@ -573,7 +575,7 @@ fn is_supervisor_version_mismatch(message: &str) -> bool {
 
 enum Backend {
     InProcess {
-        master: Mutex<Box<dyn MasterPty + Send>>,
+        master: Mutex<Option<Box<dyn MasterPty + Send>>>,
         writer: Mutex<Option<Box<dyn Write + Send>>>,
         killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     },
@@ -855,6 +857,24 @@ impl ManagedTerminal {
             completion.signal,
             completion.message,
         );
+        self.release_closed_console();
+    }
+
+    /// Lets go of the console of a closed terminal. On Windows the console
+    /// host runs until then, and the output reader waits for the host.
+    fn release_closed_console(&self) {
+        if !self.closing.load(Ordering::SeqCst) {
+            return;
+        }
+        match &self.backend {
+            Backend::InProcess { master, .. } => {
+                let console = master.lock().expect("terminal master lock poisoned").take();
+                // Windows can wait for the console host here, so the lock is free.
+                drop(console);
+            }
+            #[cfg(unix)]
+            Backend::Supervised => {}
+        }
     }
 
     fn finish_record(&self, status: &str, exit_code: Option<i32>, signal: Option<String>) {
@@ -3024,6 +3044,12 @@ fn spawn_in_process_terminal(
         .spawn_command(command)
         .map_err(|error| format!("failed to start terminal program: {error}"))?;
     let pid = child.process_id().unwrap_or(0);
+    #[cfg(windows)]
+    let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(
+        program_killer::ProgramKiller::of(child.as_ref())
+            .map_err(|error| format!("failed to attach terminal program: {error}"))?,
+    );
+    #[cfg(not(windows))]
     let killer = child.clone_killer();
     let reader = pair
         .master
@@ -3048,7 +3074,7 @@ fn spawn_in_process_terminal(
         prelude,
         continuation: Mutex::new(None),
         backend: Backend::InProcess {
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(Some(writer)),
             killer: Mutex::new(Some(killer)),
         },
@@ -4412,11 +4438,16 @@ pub fn terminal_resize(
     let size = terminal_size(cols, rows);
     match &session.backend {
         Backend::InProcess { master, .. } => {
-            master
+            // A closed terminal has no console to resize.
+            if let Some(master) = master
                 .lock()
                 .expect("terminal master lock poisoned")
-                .resize(size)
-                .map_err(|error| format!("failed to resize terminal: {error}"))?;
+                .as_ref()
+            {
+                master
+                    .resize(size)
+                    .map_err(|error| format!("failed to resize terminal: {error}"))?;
+            }
             let mut record = session
                 .record
                 .lock()
@@ -5633,6 +5664,8 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    mod close_tests;
     mod cursor_request_tests;
     mod restore_list_tests;
 
