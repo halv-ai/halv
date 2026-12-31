@@ -116,6 +116,7 @@
   "Agents run in real terminals — savings still measured.": "Agents run in real terminals — savings still measured.",
   "Aggregate local records: {conversations} conversations · {messages} messages · {projects} projects · {workspaces} workspaces · {memories} memories": "로컬 기록 합계: 대화 {conversations}개 · 메시지 {messages}개 · 프로젝트 {projects}개 · 작업 공간 {workspaces}개 · 메모리 {memories}개",
   "All": "All",
+  "All 32 agent sessions are in use. Wait for a chat to finish its reply, or close an agent terminal, then try again.": "에이전트 세션 32개가 모두 사용 중입니다. 채팅의 답변이 끝날 때까지 기다리거나 에이전트 터미널을 닫은 후 다시 시도하세요.",
   "All commands": "All commands",
   "All features. No savings cap.": "모든 기능. 절약 한도 없음.",
   "All memories cleared.": "모든 메모리를 지웠습니다.",

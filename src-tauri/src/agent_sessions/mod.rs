@@ -175,6 +175,9 @@ pub(crate) fn codex_rollout_exists(home: &Path, cli_session_id: &str) -> bool {
 }
 // A runaway backstop, not a product limit — Orca runs with no cap at all.
 const MAX_AGENT_SESSIONS: usize = 32;
+/// The refusal of a launch when no session can give its slot. The window
+/// translates this sentence, so `src/agentSlots.ts` has the same text.
+pub(crate) const AGENT_SLOTS_FULL: &str = "All 32 agent sessions are in use. Wait for a chat to finish its reply, or close an agent terminal, then try again.";
 const SAVINGS_SETTLE_ATTEMPTS: usize = 7;
 const SAVINGS_SETTLE_STABLE_SAMPLES: usize = 3;
 const SAVINGS_SETTLE_DELAY: Duration = Duration::from_millis(350);
@@ -1669,6 +1672,12 @@ pub enum AgentEvent {
     ProtocolError {
         message: String,
     },
+    /// Internal metadata: a `ProtocolError` that ended the turn, so the agent
+    /// waits for the next message. The session emits it as `ProtocolError`.
+    #[serde(skip)]
+    TurnFailed {
+        message: String,
+    },
     /// A structured usage limit signal of the provider (#126). The bridge
     /// ties it to the active conversation turn.
     UsageLimit {
@@ -2770,6 +2779,14 @@ fn split_codex_turn_event(event: AgentEvent) -> (AgentEvent, Option<String>) {
     }
 }
 
+/// Gives the public event, and whether it ended the turn with an error.
+fn split_failed_turn_event(event: AgentEvent) -> (AgentEvent, bool) {
+    match event {
+        AgentEvent::TurnFailed { message } => (AgentEvent::ProtocolError { message }, true),
+        event => (event, false),
+    }
+}
+
 fn map_agent_event_to_conversation(
     agent_kind: AgentKind,
     event: &AgentEvent,
@@ -2784,7 +2801,9 @@ fn map_agent_event_to_conversation(
             })
         }
         AgentEvent::TurnCompleted { usage } => ConversationEventMapping::Completed(usage.clone()),
-        AgentEvent::ProtocolError { message } => ConversationEventMapping::Error(message.clone()),
+        AgentEvent::ProtocolError { message } | AgentEvent::TurnFailed { message } => {
+            ConversationEventMapping::Error(message.clone())
+        }
         AgentEvent::SessionExited { code } => ConversationEventMapping::Error(format!(
             "{} exited before the turn completed{}",
             agent_kind.display_name(),
@@ -2987,6 +3006,9 @@ struct ManagedAgentSession {
     process: Mutex<Option<adapter::AdapterChild>>,
     stderr_output: Arc<Mutex<StderrTail>>,
     closing: AtomicBool,
+    /// Halv ended this idle session only to give its slot to another launch.
+    /// Its conversation can continue the native session.
+    parked: AtomicBool,
     finishing: AtomicBool,
     finished: AtomicBool,
     // True after a waiter thread owns the child reap for this session.
@@ -3404,7 +3426,8 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: !self.closing.load(Ordering::SeqCst)
+            same_launch: (!self.closing.load(Ordering::SeqCst)
+                || self.parked.load(Ordering::SeqCst))
                 && !self.handoff_stop_won.load(Ordering::SeqCst)
                 && matches!(
                     *self.handoff_native_id.lock().unwrap(),
@@ -4011,7 +4034,8 @@ impl ManagedAgentSession {
     /// `handle_event` without the app: the tests drive the same steps
     /// through a fixture host.
     fn handle_event_through(&self, host: &impl SessionEventHost, event: AgentEvent) {
-        let (mut event, provider_turn_id) = split_codex_turn_event(event);
+        let (event, provider_turn_id) = split_codex_turn_event(event);
+        let (mut event, turn_failed) = split_failed_turn_event(event);
         let session_init_id = match &event {
             AgentEvent::SessionInit { cli_session_id, .. } => {
                 if !self.begin_codex_init_flush() {
@@ -4092,6 +4116,16 @@ impl ManagedAgentSession {
                     persist_session = true;
                 }
                 _ => {}
+            }
+            // The process can exit before its last line is read. The error
+            // must not make that session live again.
+            if turn_failed && record.status == "running" {
+                record.status = "waiting_input".to_string();
+                persist_session = true;
+            }
+            // A last event of the ended process must not make it live again.
+            if self.parked.load(Ordering::SeqCst) {
+                record.status = "exited".to_string();
             }
         }
 
@@ -4690,6 +4724,9 @@ impl ManagedAgentSession {
             .conversation_turn
             .lock()
             .expect("conversation turn lock poisoned");
+        if self.parked.load(Ordering::SeqCst) {
+            return Err("agent session is exited".to_string());
+        }
         if self.handoff_stop_won.load(Ordering::SeqCst)
             || self.closing.load(Ordering::SeqCst)
             || bridge
@@ -4699,8 +4736,13 @@ impl ManagedAgentSession {
             return Ok(false);
         }
         self.write_protocol_line(line)?;
-        if let Some(turn) = bridge.as_mut() {
-            turn.prompt_written = true;
+        match bridge.as_mut() {
+            Some(turn) => turn.prompt_written = true,
+            // A prompt without a bridge shows only in the status. `park`
+            // reads it under this lock.
+            None => {
+                self.set_status("running");
+            }
         }
         Ok(true)
     }
@@ -4802,6 +4844,11 @@ impl ManagedAgentSession {
             return Ok(snapshot);
         }
 
+        self.end_process(app)?;
+        Ok(self.snapshot())
+    }
+
+    fn end_process(&self, app: &AppHandle) -> AgentSessionResult<()> {
         let had_process = self.request_kill()?;
         if !had_process {
             self.finish(app, Some(0), false);
@@ -4811,7 +4858,63 @@ impl ManagedAgentSession {
             stop_managed_child(self);
             self.finish(app, None, false);
         }
-        Ok(self.snapshot())
+        Ok(())
+    }
+
+    /// Whether nothing runs or waits in this chat session, and a later message
+    /// can continue it from its native ID.
+    fn is_idle_and_resumable(&self, snapshot: &AgentSession) -> bool {
+        snapshot.mode == SessionMode::Gui
+            && snapshot.status == "waiting_input"
+            && snapshot.cli_session_id.is_some()
+            && !self.closing.load(Ordering::SeqCst)
+            && !self.handoff_stop_won.load(Ordering::SeqCst)
+            && matches!(
+                *self.handoff_native_id.lock().unwrap(),
+                HandoffNativeId::NotPending
+            )
+            && *self.claude_restart_resume.lock().unwrap() == ClaudeRestartResume::NotPending
+            && self
+                .conversation_turn
+                .lock()
+                .expect("conversation turn lock poisoned")
+                .is_none()
+            && self
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned")
+                .is_idle_and_resumable()
+    }
+
+    /// Ends an idle session and frees its slot at once. The process can take
+    /// a moment to exit, and the launch that needs the slot must not wait.
+    /// Returns false when a turn started or the session ended meanwhile.
+    fn park(&self, app: Option<&AppHandle>) -> bool {
+        {
+            let turn = self
+                .conversation_turn
+                .lock()
+                .expect("conversation turn lock poisoned");
+            let mut record = self
+                .record
+                .lock()
+                .expect("agent session record lock poisoned");
+            if turn.is_some() || record.status != "waiting_input" {
+                return false;
+            }
+            record.status = "exited".to_string();
+            self.parked.store(true, Ordering::SeqCst);
+            self.closing.store(true, Ordering::SeqCst);
+            self.active_sessions.fetch_sub(1, Ordering::SeqCst);
+        }
+        let ended = match app {
+            Some(app) => self.end_process(app),
+            None => self.request_kill().map(|_| ()),
+        };
+        if let Err(error) = ended {
+            eprintln!("Cannot end an idle agent session: {error}");
+        }
+        true
     }
 
     /// Kills the commands that the ACP agent started through terminal/create.
@@ -4879,11 +4982,15 @@ impl ManagedAgentSession {
             .take();
 
         let was_killed = self.closing.load(Ordering::SeqCst);
-        {
+        let (parked, exit_code) = {
             let mut record = self
                 .record
                 .lock()
                 .expect("agent session record lock poisoned");
+            // `park` sets this under the same lock and frees the slot itself.
+            let parked = self.parked.load(Ordering::SeqCst);
+            // The signal that ends a parked process is not a failure.
+            let exit_code = if parked { Some(0) } else { exit_code };
             record.status = if failed_to_wait || (!was_killed && exit_code != Some(0)) {
                 "failed".to_string()
             } else {
@@ -4892,8 +4999,11 @@ impl ManagedAgentSession {
             record.last_active_at = Utc::now().to_rfc3339();
             record.exit_code = exit_code;
             record.generation = next_session_generation(record.generation);
+            (parked, exit_code)
+        };
+        if !parked {
+            self.active_sessions.fetch_sub(1, Ordering::SeqCst);
         }
-        self.active_sessions.fetch_sub(1, Ordering::SeqCst);
         if let Some(meter) = &self.savings_meter {
             if meter.shutdown_on_exit {
                 meter.sidecar.shutdown();
@@ -5256,6 +5366,7 @@ fn build_rehydrated_managed_session(
         process: Mutex::new(None),
         stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
         closing: AtomicBool::new(false),
+        parked: AtomicBool::new(false),
         finishing: AtomicBool::new(false),
         finished: AtomicBool::new(false),
         process_waiter_spawned: AtomicBool::new(false),
@@ -6143,12 +6254,31 @@ impl AgentSessionManager {
             if let Some(session) = live {
                 transport.close(session)?;
             }
-            let resume_cli_session_id = matching.as_ref().and_then(|session| {
+            let mut resume_cli_session_id = matching.as_ref().and_then(|session| {
                 let snapshot = session.snapshot();
                 (latest_session_id.as_ref() == Some(&snapshot.id))
                     .then_some(snapshot.cli_session_id)
                     .flatten()
             });
+            // A parked session returns as after an app restart: the agent
+            // already has the memories, and a missing transcript is handled.
+            if matches!(
+                agent_kind,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
+            ) && !launch.restricts_billing()
+                && matching
+                    .as_ref()
+                    .is_some_and(|session| session.parked.load(Ordering::SeqCst))
+            {
+                startup.replaced_native_id = resume_cli_session_id.take();
+            }
+            let launch_error = |error: String| {
+                if error == AGENT_SLOTS_FULL {
+                    reject_candidate(error)
+                } else {
+                    ConversationSendError::Other(actionable_agent_error(agent_kind, error))
+                }
+            };
             if verified_account.is_none() && transport.reads_account() {
                 // The launch reads the account again, but its error cannot
                 // tell a bad account from a failed agent.
@@ -6194,7 +6324,7 @@ impl AgentSessionManager {
                             verified_account,
                             Some(&startup),
                         )
-                        .map_err(|error| actionable_agent_error(agent_kind, error))?;
+                        .map_err(launch_error)?;
                     self.get(&session.id)?
                 }
                 #[cfg(test)]
@@ -6212,6 +6342,7 @@ impl AgentSessionManager {
                         launch.restricts_billing(),
                         ponytail_mode,
                     )?;
+                    self.reserve_slot(None, storage).map_err(launch_error)?;
                     let session = fixture.open(
                         self,
                         agent_kind,
@@ -6593,6 +6724,58 @@ impl AgentSessionManager {
         )
     }
 
+    /// Reserves a slot. When all are taken, ends the chat session that is idle
+    /// for the longest time: its conversation continues with its next message.
+    /// The caller holds `conversation_startup`, so no send can have selected
+    /// that session.
+    fn reserve_slot(&self, app: Option<&AppHandle>, storage: &Storage) -> AgentSessionResult<()> {
+        while let Err(full) = reserve_session_slot(&self.active_sessions) {
+            let queued = storage
+                .list_held_queues()
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|(conversation_id, _)| conversation_id)
+                .collect::<HashSet<_>>();
+            let Some(session) = self.longest_idle_session(&queued) else {
+                return Err(full);
+            };
+            session.park(app);
+        }
+        Ok(())
+    }
+
+    fn longest_idle_session(&self, queued: &HashSet<String>) -> Option<Arc<ManagedAgentSession>> {
+        let sessions = self
+            .sessions
+            .lock()
+            .expect("agent sessions lock poisoned")
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        sessions
+            .into_iter()
+            .filter_map(|session| {
+                let snapshot = session.snapshot();
+                let conversation_id = snapshot.conversation_id.as_deref()?;
+                let free = !queued.contains(conversation_id)
+                    && !self.is_preparing(conversation_id)
+                    && self.ensure_no_active_handoff(conversation_id).is_ok()
+                    && session.is_idle_and_resumable(&snapshot);
+                free.then_some((snapshot.last_active_at, session))
+            })
+            .min_by(|(left, _), (right, _)| left.cmp(right))
+            .map(|(_, session)| session)
+    }
+
+    fn is_preparing(&self, conversation_id: &str) -> bool {
+        let mut stops = self
+            .conversation_stops
+            .lock()
+            .expect("conversation stops lock poisoned");
+        stops.prune();
+        stops.preparing.contains_key(conversation_id)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn spawn_internal(
         &self,
@@ -6612,7 +6795,7 @@ impl AgentSessionManager {
         verified_account: Option<(crate::wallet::SessionAccount, Option<String>)>,
         chat: Option<&GuiChatStartup<'_>>,
     ) -> AgentSessionResult<AgentSession> {
-        reserve_session_slot(&self.active_sessions)?;
+        self.reserve_slot(Some(&app), storage)?;
         let session_id = new_uuid_v4();
         let mut session_proxy = session_proxy;
         if let Err(error) = prepare_nested_codex_home(agent_kind, &mut session_proxy, &session_id) {
@@ -6857,6 +7040,7 @@ impl AgentSessionManager {
             process: Mutex::new(child),
             stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
             closing: AtomicBool::new(false),
+            parked: AtomicBool::new(false),
             finishing: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             process_waiter_spawned: AtomicBool::new(false),
@@ -7025,6 +7209,7 @@ impl AgentSessionManager {
             process: Mutex::new(None),
             stderr_output: Arc::new(Mutex::new(StderrTail::new(AGENT_STDERR_TAIL_BYTES))),
             closing: AtomicBool::new(false),
+            parked: AtomicBool::new(false),
             finishing: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             process_waiter_spawned: AtomicBool::new(false),
@@ -7497,9 +7682,7 @@ fn reserve_session_slot(active_sessions: &AtomicUsize) -> AgentSessionResult<()>
     let mut active = active_sessions.load(Ordering::SeqCst);
     loop {
         if active >= MAX_AGENT_SESSIONS {
-            return Err(format!(
-                "at most {MAX_AGENT_SESSIONS} agent sessions can run at once; {active} are active"
-            ));
+            return Err(AGENT_SLOTS_FULL.to_string());
         }
         // Keep the declared MSRV without using the deprecated fetch_update API.
         match active_sessions.compare_exchange_weak(
@@ -8531,6 +8714,7 @@ pub async fn agent_session_create(
             .unwrap_or(DEFAULT_PERMISSION_MODE),
     )?);
     let session_proxy = session_proxy_context(agent_kind, &lane, sidecar.inner()).await?;
+    let startup = manager.conversation_startup.lock().await;
     let session = match resume_cli_session_id.clone() {
         Some(cli_session_id) => manager.resume(
             app.clone(),
@@ -8562,6 +8746,7 @@ pub async fn agent_session_create(
             account_id,
         ),
     }?;
+    drop(startup);
     let session = manager.apply_title_state(&storage, &session.id, title_state)?;
     tag_session_conversation(
         &app,
@@ -9201,7 +9386,10 @@ impl SessionLauncher<'_> {
         }
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
-        reserve_session_slot(&self.manager.active_sessions)?;
+        if reserve_session_slot(&self.manager.active_sessions).is_err() {
+            let _startup = self.manager.conversation_startup.lock().await;
+            self.manager.reserve_slot(Some(self.app), self.storage)?;
+        }
         guard.mark_slot_reserved();
         let session_proxy = guard.session_proxy().clone();
         if ask_brief_sharing {
@@ -12805,7 +12993,7 @@ mod tests {
         assert!(session.state.pending_permissions_empty());
     }
 
-    fn pending_permission(request_id: &str) -> adapter::PendingPermission {
+    pub(super) fn pending_permission(request_id: &str) -> adapter::PendingPermission {
         adapter::PendingPermission {
             request_id: request_id.to_string(),
             rpc_id: serde_json::json!(request_id),
@@ -14391,7 +14579,7 @@ mod tests {
             reserve_session_slot(&active_sessions).expect("session slot should be available");
         }
         let error = reserve_session_slot(&active_sessions).expect_err("session cap should apply");
-        assert!(error.contains(&format!("at most {MAX_AGENT_SESSIONS} agent sessions")));
+        assert!(error.contains(&format!("All {MAX_AGENT_SESSIONS} agent sessions")));
 
         active_sessions.fetch_sub(1, Ordering::SeqCst);
         reserve_session_slot(&active_sessions).expect("released session slot should be available");

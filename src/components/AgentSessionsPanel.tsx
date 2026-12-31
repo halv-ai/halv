@@ -19,6 +19,7 @@ import {
   type AgentSessionCreateLaneKind,
   type AgentSessionLaneOption,
 } from "../agentSessions";
+import { agentErrorText } from "../agentSlots";
 import { agentTerminalAppStore, agentTerminalMode } from "../agentTerminalApp";
 import { formatRelativeTimeLabel, useT, type Translate } from "../i18n/runtime";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
@@ -549,7 +550,7 @@ export function AgentSessionsPanel({
               </fieldset>
 
               {formError ? (
-                <div className="agent-session-form-error">{formError}</div>
+                <div className="agent-session-form-error">{agentErrorText(formError, t)}</div>
               ) : null}
               <button
                 className="agent-session-create-button"
@@ -563,7 +564,7 @@ export function AgentSessionsPanel({
 
           {state.error ? (
             <div className="agent-sessions-error" role="alert">
-              <span>{state.error}</span>
+              <span>{agentErrorText(state.error, t)}</span>
               <button onClick={() => agentSessionStore.clearError()} type="button">
                 {t("Dismiss")}
               </button>

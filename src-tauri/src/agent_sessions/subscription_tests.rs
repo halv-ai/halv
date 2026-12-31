@@ -247,6 +247,7 @@ impl FakeTransport {
         record.ponytail_mode = Some(ponytail_mode);
         record.model = Some(model.to_string());
         record.cli_session_id = None;
+        managed.active_sessions = manager.active_sessions.clone();
         managed.account_pinned = launch.account_id.is_some();
         managed.restricted_billing = launch.restricts_billing();
         managed.claude_token_fingerprint = token;
@@ -325,11 +326,14 @@ impl Connection {
     }
 
     fn reply(&self, reply: Value) {
+        self.reply_line(&reply.to_string());
+    }
+
+    fn reply_line(&self, line: &str) {
         let session = &self.session;
-        let parsed = session.adapter.parse_line(
-            &mut session.adapter_state.lock().unwrap(),
-            &reply.to_string(),
-        );
+        let parsed = session
+            .adapter
+            .parse_line(&mut session.adapter_state.lock().unwrap(), line);
         dispatch_parsed_turn(
             parsed,
             |_, event| panic!("unexpected approval: {event:?}"),
@@ -779,6 +783,7 @@ mod codex_init_race;
 mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
+mod idle_slots;
 mod plan_toggle;
 mod pre_submit_rejection;
 mod retry_keeps_reply;

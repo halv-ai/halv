@@ -340,6 +340,8 @@ pub(super) struct State {
     mcp_servers: Vec<Value>,
     /// The agent session of the conversation, saved from an earlier launch.
     pub(super) resume: Option<String>,
+    /// The agent can open a saved session again.
+    loads_sessions: bool,
     /// The session that session/load is opening. It becomes `session` only
     /// when the load answers, so the history that the agent replays meanwhile
     /// is not shown again: the conversation already has it.
@@ -593,6 +595,15 @@ fn terminal_sandbox(mode: CanonicalMode) -> Option<crate::exec::SandboxMode> {
 }
 
 impl State {
+    /// No prompt, mode change or command is in progress, and the agent can
+    /// load the session again.
+    pub(super) fn is_idle_and_resumable(&self) -> bool {
+        self.loads_sessions
+            && !self.pending
+            && self.mode_requests.is_empty()
+            && !self.terminals.any_running()
+    }
+
     fn file_request(
         &self,
         method: &str,
@@ -805,10 +816,9 @@ impl State {
                 }
                 self.request = 2;
                 self.pending = true;
+                self.loads_sessions = result["agentCapabilities"]["loadSession"] == true;
                 let saved = self.resume.take();
-                let resume = saved
-                    .clone()
-                    .filter(|_| result["agentCapabilities"]["loadSession"] == true);
+                let resume = saved.clone().filter(|_| self.loads_sessions);
                 self.context_lost = saved.is_some() && resume.is_none();
                 let open = match resume {
                     Some(id) => {
@@ -1142,6 +1152,7 @@ impl AgentAdapter for AcpAdapter {
             terminals: Arc::default(),
             mcp_servers: Vec::new(),
             resume: None,
+            loads_sessions: false,
             loading: None,
             context_lost: false,
             session: None,
@@ -1158,11 +1169,14 @@ impl AgentAdapter for AcpAdapter {
         if let (AdapterState::Acp(state), Ok(msg)) = (state, serde_json::from_str::<Value>(line)) {
             if msg["jsonrpc"] == "2.0" {
                 if let Err(message) = state.parse(msg, &mut out) {
-                    if state.session.is_none() {
+                    // With a session, only the answer to a prompt can fail.
+                    out.events.push(if state.session.is_some() {
+                        AgentEvent::TurnFailed { message }
+                    } else {
                         state.failure = Some(message.clone());
                         state.init.mark_failed();
-                    }
-                    out.events.push(AgentEvent::ProtocolError { message });
+                        AgentEvent::ProtocolError { message }
+                    });
                 }
             }
         }
@@ -2742,7 +2756,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"error":{"code":-1,"message":"no quota"}}"#,
         );
         assert!(
-            matches!(&out.events[..],[AgentEvent::ProtocolError{message}] if message.contains("no quota"))
+            matches!(&out.events[..],[AgentEvent::TurnFailed{message}] if message.contains("no quota"))
         );
         assert!(ADAPTER.encode_interrupt(&mut state, None, None).is_none());
     }

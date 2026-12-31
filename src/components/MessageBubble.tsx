@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { agentErrorText } from "../agentSlots";
 import { copyText } from "../clipboard";
 import { formatCompactNumber } from "../format";
 import { userMessageForkSequence } from "../forkConversation";
@@ -90,7 +91,9 @@ export const MessageBubble = memo(function MessageBubble({
     return () => window.clearTimeout(copyResetTimer.current);
   }, []);
 
-  async function copyMessage(text = message.content) {
+  const content = message.error ? agentErrorText(message.content, t) : message.content;
+
+  async function copyMessage(text = content) {
     if (await copyText(text)) {
       setCopied(true);
       window.clearTimeout(copyResetTimer.current);
@@ -289,7 +292,7 @@ export const MessageBubble = memo(function MessageBubble({
       /> : null}
 
       <div className={showTurnGutter ? "chat-turn-body relative" : "relative"} ref={bodyRef}>
-        <MarkdownMessage assistant={isAssistant} content={message.content} />
+        <MarkdownMessage assistant={isAssistant} content={content} />
         {message.streaming ? <span className="streaming-caret" /> : null}
       </div>
 
