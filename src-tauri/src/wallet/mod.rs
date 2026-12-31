@@ -375,7 +375,7 @@ pub struct WalletSelectResult {
 
 /// A live agent pane that still runs an account that is no longer active.
 /// A restart with the CLI session resumed moves it to the active account.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletStaleSession {
     pub session_id: String,
@@ -1937,6 +1937,7 @@ pub fn wallet_stale_sessions(
 #[tauri::command]
 pub async fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
+    storage: State<'_, Storage>,
     session_id: String,
     account_id: Option<String>,
     terminal_limit: Option<bool>,
@@ -1959,8 +1960,17 @@ pub async fn wallet_restart_check(
         return Ok(restart_check::WalletRestartCheck {
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
             fresh: false,
+            kept_account_id: None,
+            unanswered_switch: None,
             terminal_limit_eligible: false,
+            pinned_permission_mode: None,
         });
+    };
+    // A continuation after a usage limit replaces the pin.
+    let pin = if terminal_limit == Some(true) {
+        None
+    } else {
+        crate::agent_sessions::terminal_claude_restart_pin(storage.inner(), &session)?
     };
     let target = match account_id.as_deref() {
         None => active_home(provider),
@@ -1986,6 +1996,9 @@ pub async fn wallet_restart_check(
     let mut check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
         restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
     });
+    if account_id.is_none() {
+        add_switch_answer(&mut check, &session.id, provider);
+    }
     if terminal_limit == Some(true)
         && account_id.is_some()
         && provider == WalletProvider::Claude
@@ -2007,7 +2020,38 @@ pub async fn wallet_restart_check(
         crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
         check.terminal_limit_eligible = true;
     }
+    check.pinned_permission_mode = pin.map(|pin| pin.permission_mode);
     Ok(check)
+}
+
+/// Adds the user's answer to the account switch of a pane: the account that
+/// the user kept it on, or the switch that has no answer yet. A new sign-in
+/// of the active account has the same id and another folder, and only that
+/// sign-in can start a process.
+fn add_switch_answer(
+    check: &mut restart_check::WalletRestartCheck,
+    session_id: &str,
+    provider: WalletProvider,
+) {
+    let homes = current_launch_homes();
+    let active = with_wallet(|wallet| Ok(wallet.active_id(provider)))
+        .ok()
+        .flatten();
+    let launches = LAUNCHES.lock().expect("wallet launch lock poisoned");
+    let Some(registry) = launches.as_ref() else {
+        return;
+    };
+    check.kept_account_id = registry
+        .kept_account(session_id, &homes)
+        .filter(|kept| active.as_deref().unwrap_or(SYSTEM_ACCOUNT_ID) != kept);
+    check.unanswered_switch = registry
+        .unanswered_switch(session_id, provider, active.as_deref(), &homes)
+        .map(|launch| WalletStaleSession {
+            session_id: launch.session_id,
+            provider: launch.provider,
+            previous_account_id: launch.previous_account_id,
+            next_account_id: active,
+        });
 }
 
 /// Keeps panes on their account. They ask again after the next switch to

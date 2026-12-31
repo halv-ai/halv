@@ -120,8 +120,17 @@ export type WalletRestartCheck = {
   // The CLI session ran no turn, so no account has its transcript. The
   // restart starts it again under the same id and loses nothing.
   fresh: boolean;
+  // The account that the user kept the pane on, when it is not the active
+  // one. Only a check of the active account has it.
+  keptAccountId?: string;
+  // The account switch that the user did not answer for this pane yet. Only
+  // a check of the active account has it.
+  unansweredSwitch?: WalletStaleSession;
   // Present only when the terminal-limit preflight confirms eligibility.
   terminalLimitEligible?: boolean;
+  // The permission of the pin that the new process gets. With another
+  // permission, Rust opens the new process read-only.
+  pinnedPermissionMode?: string;
 };
 
 export const EMPTY_WALLET_STATE: WalletState = {

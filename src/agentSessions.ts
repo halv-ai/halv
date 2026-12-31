@@ -143,6 +143,8 @@ export type AgentSession = {
   // sessions always include it.
   savingsSources?: AgentSessionSavingsSources;
   acpModes?: AcpSessionModes;
+  /** Plan mode opened this terminal read-only, against the saved mode. */
+  planReadOnly?: boolean;
 };
 
 export type AgentSessionCheckpoint = {
