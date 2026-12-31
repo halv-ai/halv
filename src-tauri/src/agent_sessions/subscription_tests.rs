@@ -22,6 +22,8 @@ pub(super) struct FakeTransport {
     /// Reads the account from the wallet before a launch, as the desktop
     /// app does. Most fixtures use account IDs that no wallet has.
     pub(super) reads_account: bool,
+    /// The `before_turn_encode` gate of new sessions.
+    before_turn_encode: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Default for FakeTransport {
@@ -34,6 +36,7 @@ impl Default for FakeTransport {
             savings: Mutex::new(None),
             memories: None,
             reads_account: false,
+            before_turn_encode: None,
         }
     }
 }
@@ -250,6 +253,7 @@ impl FakeTransport {
         managed.credentials_rehydrated = false;
         managed.permission_mode = permission_mode.to_string();
         managed.terminal_savings = None;
+        managed.before_turn_encode = self.before_turn_encode.clone();
         managed.savings_meter =
             self.savings
                 .lock()
@@ -771,6 +775,7 @@ fn consecutive_codex_chat_turns_target_the_same_thread() {
 }
 
 mod claude_restart_retry;
+mod codex_init_race;
 mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
