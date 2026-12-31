@@ -78,7 +78,8 @@ for (const expected of [
         } });
       }
     }, sessionId);
-    const meter = page.locator(".terminal-header").getByRole("region", { name: "Session savings meter" }).first();
+    // The accessible name follows the locale, so the class finds the meter.
+    const meter = page.locator(".terminal-header .agent-session-savings-meter").first();
     await meter.getByText("Details", { exact: true }).click();
     await expect(meter.getByText("$0.31 last-turn cost", { exact: true })).toBeVisible();
     await expect(meter.getByText(/^\$[\d.]+ session cost$/)).toBeVisible();
