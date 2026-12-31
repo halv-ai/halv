@@ -3016,6 +3016,9 @@ struct ManagedAgentSession {
     // turn already read.
     usage_meter: Mutex<usage_meter::SessionUsageMeter>,
     pending_usage_window: Mutex<Option<usage_meter::PricedUsage>>,
+    /// Holds a send between its read of the native ID and its encode.
+    #[cfg(test)]
+    before_turn_encode: Option<Arc<tokio::sync::Notify>>,
 }
 
 fn latest_user_message_for_memory(
@@ -4500,6 +4503,10 @@ impl ManagedAgentSession {
         }
 
         let protocol_id = self.protocol_session_id();
+        #[cfg(test)]
+        if let Some(gate) = &self.before_turn_encode {
+            gate.notified().await;
+        }
         let line = {
             let mut state = self
                 .adapter_state
@@ -5271,6 +5278,8 @@ fn build_rehydrated_managed_session(
         nested_codex_home: None,
         usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(usage_kind)),
         pending_usage_window: Mutex::new(None),
+        #[cfg(test)]
+        before_turn_encode: None,
     })
 }
 
@@ -6876,6 +6885,8 @@ impl AgentSessionManager {
                 agent_kind.storage_name(),
             )),
             pending_usage_window: Mutex::new(None),
+            #[cfg(test)]
+            before_turn_encode: None,
         });
 
         if let Err(error) = managed.persist_with_storage_and_savings_paths(storage) {
@@ -7038,6 +7049,8 @@ impl AgentSessionManager {
                 agent_kind.storage_name(),
             )),
             pending_usage_window: Mutex::new(None),
+            #[cfg(test)]
+            before_turn_encode: None,
         });
         let next_turn_index = if let Some(account_id) = pinned_account_id {
             let snapshot = managed.snapshot();

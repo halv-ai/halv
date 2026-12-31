@@ -384,6 +384,8 @@ struct CodexEventParser {
     subscription_verified: bool,
     deny_permission_requests: bool,
     session_init_emitted: bool,
+    /// The thread of the last `SessionInit`.
+    thread_id: Option<String>,
     restart_resume: Option<(String, String)>,
     restarting_fresh_thread: bool,
     tool_names: HashMap<String, String>,
@@ -833,6 +835,7 @@ impl CodexEventParser {
             .unwrap_or_default()
             .to_string();
         self.session_init_emitted = true;
+        self.thread_id = Some(cli_session_id.clone());
         Some(AgentEvent::SessionInit {
             cli_session_id,
             model,
@@ -1338,10 +1341,15 @@ impl AgentAdapter for CodexAdapter {
                         return Ok(None);
                     }
                 }
-                let cli_session_id = cli_session_id.ok_or_else(|| {
-                    "Codex app-server has not initialized its thread yet".to_string()
-                })?;
-                state.encode_turn_start(text, cli_session_id)
+                // The caller read its ID before it locked this state. The
+                // thread can start between the two, so that ID can be stale.
+                let thread_id = state
+                    .parser
+                    .thread_id
+                    .clone()
+                    .or_else(|| cli_session_id.map(str::to_string))
+                    .ok_or("Codex app-server has not initialized its thread yet")?;
+                state.encode_turn_start(text, &thread_id)
             }
             TurnKind::Steer {
                 cli_session_id,
