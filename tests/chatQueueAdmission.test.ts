@@ -13,7 +13,7 @@ import {
   createHeldQueueWriter, emptyHeldQueueState, markFailedHead, parseHeldQueue, queuedAdmission as createQueuedAdmission,
   queuedMessageIsSaved, restoredQueueAppends,
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
-  withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
+  withFailedFirst, withMessageAfterFailedFirst, withMessageAfterStop, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
 import { referenceScope } from "../src/draftStash.ts";
 import { holdForSend, takeBackFailure } from "../src/sendReceipt.ts";
@@ -166,7 +166,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     refreshSavingsTotals: () => Promise.resolve(), clearConversationTurnState: noOp,
     WORKSPACE_BUSY_ERROR_TEXT: "busy", errorMessage: String,
     queuedAdmissionsRef: { current: new Map() }, lentAdmissionsRef: { current: new Map() },
-    heldQueueStateRef, withFailedFirst, withMessageAfterFailedFirst, heldQueuesToAppendRef: { current: new Set<string>() },
+    heldQueueStateRef, withFailedFirst, withMessageAfterFailedFirst, withMessageAfterStop, sentAfterStopRef: { current: new Map<string, string[]>() }, heldQueuesToAppendRef: { current: new Set<string>() },
     missedDrainsRef: { current: new Set<string>() }, waitingDraftSavesRef: { current: new Map<string, () => void>() },
     explicitRouteWrites, firstSubscriptionAttempts: { current: new Map() }, settledSubscriptionRoutes: { current: new Map() }, conversationReadClock: { current: 0 },
     models: [], setSelectedModel: noOp, setSelectedEffort: noOp, browserStorage: () => null,
@@ -1761,19 +1761,39 @@ test("the queue gets a stopped message at once, and then the draft keeps only th
 });
 
 /** Stop while the CLI does not have FIRST yet, and the user already typed TYPED. Storage is a model of the SQLite rows. */
-async function stoppedWithNewerText(t: test.TestContext) {
+function storageModel() {
   const stored = { draft: "", draftRevision: 0, rows: [] as StorageState["rows"] };
+  const accepted = new Set<string | undefined>();
   const write = (draft: string) => Object.assign(stored, { draft, draftRevision: stored.draftRevision + 1 });
-  const database: ReturnType<typeof sqliteProfile> = ({ change, draft }: { change?: HeldQueueWrite; draft?: string } = {}) => {
+  const save = (conversationId: string, queue: string | null) => {
+    const items = queue === null ? [] : parseHeldQueue(conversationId, queue).filter((item) => !accepted.has(item.id));
+    stored.rows = items.length ? [{ conversationId, queue: JSON.stringify(items) }] : [];
+  };
+  const database: ReturnType<typeof sqliteProfile> = ({ change, draft, commit }: {
+    change?: HeldQueueWrite; draft?: string; commit?: { heldQueueId?: string };
+  } = {}) => {
     if (draft !== undefined) write(draft);
+    if (commit) {
+      accepted.add(commit.heldQueueId);
+      for (const row of stored.rows) save(row.conversationId, row.queue);
+    }
     if (change) {
-      stored.rows = change.queue === null ? [] : [{ conversationId: change.conversationId, queue: change.queue }];
+      save(change.conversationId, change.queue);
       if (change.draftRevision === stored.draftRevision) write("");
     }
     return { ...stored, drafts: {} };
   };
-  const { app: opened, handlers, saved: savedQueue, rows } = busyWorkspace(t, 2, [], database);
+  return { stored, write, database };
+}
+
+async function stoppedWithNewerText(t: test.TestContext, items: QueuedMessage[] = [], agentBackend = "claude_session") {
+  const { stored, write, database } = storageModel();
+  const { app: opened, handlers, saved: savedQueue, rows } = busyWorkspace(t, 2, items, database);
   const app = { ...opened, ...handlers };
+  /** The app shows the history again after Stop. A test can hold this step. */
+  const reload = { end: Promise.resolve() };
+  app.scope.loadMessages = () => reload.end;
+  app.scope.requestSettingsForConversation = () => ({ model: "fixture", agentBackend });
   app.scope.loadConversations = () => {
     Object.assign(rows[0], { draft: stored.draft, draftRevision: stored.draftRevision });
     return Promise.resolve(rows);
@@ -1790,7 +1810,7 @@ async function stoppedWithNewerText(t: test.TestContext) {
   await app.flushConversationDraft("a");
   await app.handleCancel();
   return {
-    app, stored, savedQueue, settle,
+    app, stored, database, savedQueue, settle, reload,
     composer: () => app.scope.draftRef.current,
     /** Storage puts FIRST before the text of the draft, and then the app gets the answer. */
     answer: async () => {
@@ -2022,6 +2042,162 @@ for (const outcome of ["Stop returned", "storage refused"]) {
     assert.deepEqual(queued(), ["FIRST", "TYPED"]);
   });
 }
+
+/** Stop gave FIRST back, and the app still loads the conversation again. `finish` ends the answer to one message. */
+async function reloadingAfterStop(t: test.TestContext, newer = "", items?: QueuedMessage[], agentBackend?: string) {
+  const stopped = await stoppedWithNewerText(t, items, agentBackend);
+  const { app, database, settle, reload } = stopped;
+  const loading = deferred<void>();
+  reload.end = loading.promise;
+  app.setDraft(newer);
+  await app.flushConversationDraft("a");
+  await stopped.answer();
+  assert.equal(app.running.has("a"), true, "the stopped send still loads the conversation");
+  return {
+    ...stopped,
+    sent: () => app.calls.map((call) => call.text),
+    queued: () => app.queuedRef.current.map((item) => item.text),
+    enter: async (text?: string) => {
+      if (text !== undefined) app.setDraft(text);
+      app.submitComposer();
+      await settle();
+    },
+    loaded: async () => {
+      reload.end = Promise.resolve();
+      loading.resolve();
+      await settle();
+    },
+    finish: async (index: number) => {
+      database({ commit: app.calls[index] });
+      app.calls[index].result.resolve({ conversationId: "a" });
+      await settle();
+    },
+  };
+}
+
+for (const agentBackend of ["claude_session", "codex_session"]) {
+  test(`Enter on a returned message while the conversation loads sends it once: ${agentBackend}`, async (t) => {
+    const { composer, sent, queued, enter, loaded, finish, savedQueue } = await reloadingAfterStop(t, "", [], agentBackend);
+    assert.equal(composer(), "FIRST");
+    await enter();
+    assert.deepEqual(sent(), ["FIRST"], "the stopped send did not end");
+    await loaded();
+    assert.deepEqual(sent(), ["FIRST", "FIRST"]);
+    await finish(1);
+    assert.deepEqual(sent(), ["FIRST", "FIRST"]);
+    assert.deepEqual(queued(), []);
+    assert.deepEqual(await savedQueue(), []);
+    assert.equal(composer(), "");
+  });
+}
+
+test("the queue from before Stop goes out only after the messages that the user sends while the conversation loads", async (t) => {
+  const { sent, queued, enter, loaded, finish, savedQueue } = await reloadingAfterStop(t, "", ordinary("TAIL"));
+  await enter();
+  await enter("NEXT");
+  assert.deepEqual(queued(), ["FIRST", "NEXT", "TAIL"]);
+  assert.deepEqual(await savedQueue(), ["FIRST", "NEXT", "TAIL"]);
+  await loaded();
+  assert.deepEqual(sent(), ["FIRST", "FIRST"]);
+  for (const index of [1, 2, 3]) await finish(index);
+  assert.deepEqual(sent(), ["FIRST", "FIRST", "NEXT", "TAIL"]);
+  assert.deepEqual(queued(), []);
+});
+
+for (const change of ["does nothing", "removes the message again"]) {
+  test(`the queue from before Stop stays held when the user ${change} while the conversation loads`, async (t) => {
+    const { app, sent, queued, enter, loaded, settle } = await reloadingAfterStop(t, "", ordinary("TAIL"));
+    if (change !== "does nothing") {
+      await enter();
+      app.handleRemoveQueued(app.queuedRef.current.find((item) => item.text === "FIRST")?.id ?? "");
+    }
+    await loaded();
+    app.dispatchNextQueuedMessage("b");
+    await settle();
+    assert.deepEqual(sent(), ["FIRST"]);
+    assert.deepEqual(queued(), ["TAIL"]);
+    assert.equal(app.scope.heldQueueStateRef.current.held.has("a"), true);
+  });
+}
+
+test("Enter on newer text while the conversation loads sends the stopped message and then the newer text", async (t) => {
+  const { composer, sent, queued, enter, loaded, finish } = await reloadingAfterStop(t, "TYPED", ordinary("TAIL"));
+  assert.equal(composer(), "TYPED");
+  assert.deepEqual(queued(), ["FIRST", "TAIL"]);
+  await enter();
+  assert.deepEqual(queued(), ["FIRST", "TYPED", "TAIL"]);
+  await loaded();
+  for (const index of [1, 2, 3]) await finish(index);
+  assert.deepEqual(sent(), ["FIRST", "FIRST", "TYPED", "TAIL"]);
+});
+
+for (const refused of [false, true]) {
+  test(`Enter while the conversation loads, with a queue save that ${refused ? "fails" : "ends"} after the load`, async (t) => {
+    const { app, composer, sent, queued, enter, loaded, finish, settle } = await reloadingAfterStop(t, "", ordinary("TAIL"));
+    const transfer = deferred<void>();
+    const { setHeldQueue } = app.storage;
+    app.storage.setHeldQueue = async (change) => {
+      app.storage.setHeldQueue = setHeldQueue;
+      await transfer.promise;
+      await setHeldQueue(change);
+    };
+    await enter();
+    await loaded();
+    assert.deepEqual(sent(), ["FIRST"], "the queue waits for the save");
+    if (refused) transfer.reject(new Error("database is locked"));
+    else transfer.resolve();
+    await settle();
+    if (refused) {
+      assert.deepEqual(sent(), ["FIRST"]);
+      assert.deepEqual(queued(), ["TAIL"]);
+      assert.equal(composer(), "FIRST");
+      await enter();
+    }
+    for (const index of [1, 2]) await finish(index);
+    assert.deepEqual(sent(), ["FIRST", "FIRST", "TAIL"]);
+    assert.deepEqual(queued(), []);
+  });
+}
+
+test("a message whose save ends after the failed Stop waits behind the last message of a restored queue", async (t) => {
+  const { stored, database } = storageModel();
+  const { app: opened, handlers, saved: savedQueue } = busyWorkspace(t, 2, [], database);
+  const app = { ...opened, ...handlers };
+  const settle = async () => { for (let turn = 0; turn < 5; turn += 1) await setImmediate(); };
+  stored.rows = [{ conversationId: "a", queue: JSON.stringify(ordinary("RESTORED")) }];
+  app.restoreHeldQueues(stored.rows, new Set(["a"]));
+  app.setDraft("LAST");
+  app.submitComposer();
+  await settle();
+  database({ commit: app.calls[0] });
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await settle();
+  assert.deepEqual(app.calls.map((call) => call.text), ["RESTORED", "LAST"]);
+  assert.equal(app.scope.heldQueueStateRef.current.releasing.has("a"), true);
+
+  const transfer = deferred<void>();
+  const { setHeldQueue } = app.storage;
+  app.storage.setHeldQueue = async (change) => {
+    app.storage.setHeldQueue = setHeldQueue;
+    await transfer.promise;
+    await setHeldQueue(change);
+  };
+  app.setDraft("TAIL");
+  app.submitComposer();
+  await settle();
+  await app.handleCancel();
+  database({ commit: app.calls[1] });
+  app.calls[1].result.reject(takeBackFailed);
+  await settle();
+  assert.equal(app.running.has("a"), false, "the turn ended before the save");
+  transfer.resolve();
+  await settle();
+  assert.deepEqual(app.calls.map((call) => call.text), ["RESTORED", "LAST"], "TAIL does not go to the CLI");
+  assert.equal(app.notices.at(-1), TAKE_BACK_FAILED, "the error stays on screen");
+  assert.deepEqual(app.queuedRef.current.map((item) => item.text), ["TAIL"]);
+  assert.deepEqual(await savedQueue(), ["TAIL"]);
+  assert.equal(app.scope.heldQueueStateRef.current.held.has("a"), true);
+});
 
 test("a stopped message that the user removes from the queue leaves the draft", async (t) => {
   const { app, stored, savedQueue, composer, answer } = await stoppedWithNewerText(t);
